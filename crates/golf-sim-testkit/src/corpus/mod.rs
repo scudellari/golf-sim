@@ -435,9 +435,22 @@ impl FixtureRun {
         drift: bool,
         prepared: Option<&PreparedCourse<'_>>,
     ) -> Result<CaseOutcome> {
+        let precision_runner = matches!(
+            self.runner,
+            Runner::PhysicsFacade | Runner::PhysicsStrokes | Runner::StrokeFacade
+        );
         let resolved = match self.unsupported_sampler(case) {
             Some(reason) => Err(Box::new(CaseOutcome::Refused(reason))),
-            None => self.case_course(case),
+            None => {
+                if precision_runner && let Err(error) = precision::validate_case(self.runner, case)
+                {
+                    if let Some(scan) = &mut self.precision_scan {
+                        scan.malformed(projection::id(case), &error);
+                    }
+                    return Err(error.into());
+                }
+                self.case_course(case)
+            }
         };
         let resolved = match resolved {
             Ok(course) => course,
@@ -459,6 +472,31 @@ impl FixtureRun {
             }
         };
         let course = resolved.as_deref();
+        if precision_runner
+            && course.is_none()
+            && let Some(input) = child(case, "input")
+        {
+            let world = child(input, "world");
+            if world
+                .or(Some(input))
+                .and_then(|input| child(input, "ground"))
+                .map(unwrapped_ground)
+                .and_then(|ground| ground.get("kind"))
+                .and_then(Variant::as_str)
+                == Some("course_ground")
+            {
+                let path = if world.is_some() {
+                    "input.world.ground.course"
+                } else {
+                    "input.ground.course"
+                };
+                let error = format!("{path}: missing course identity");
+                if let Some(scan) = &mut self.precision_scan {
+                    scan.malformed(projection::id(case), &error);
+                }
+                return Err(error.into());
+            }
+        }
         let prepared = prepared
             .filter(|prepared| course.is_some_and(|course| std::ptr::eq(course, prepared.course)));
         let shared_ground = prepared.and_then(|prepared| prepared.ground.as_ref());

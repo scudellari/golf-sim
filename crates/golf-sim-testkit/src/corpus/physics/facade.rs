@@ -1214,6 +1214,88 @@ mod precision_tests {
     };
     use std::fs;
 
+    fn corrupt_field(value: &Variant, path: &str, replacement: Option<Variant>) -> Variant {
+        let (head, tail) = path
+            .split_once('.')
+            .map_or((path, None), |(head, tail)| (head, Some(tail)));
+        let fields = value.as_dict().unwrap();
+        Variant::Dict(Dict::new(
+            fields
+                .entries()
+                .iter()
+                .filter_map(|(key, value)| {
+                    if key.as_str() != Some(head) {
+                        Some((key.clone(), value.clone()))
+                    } else {
+                        tail.map(|tail| corrupt_field(value, tail, replacement.clone()))
+                            .or_else(|| replacement.clone())
+                            .map(|value| (key.clone(), value))
+                    }
+                })
+                .collect(),
+        ))
+    }
+
+    fn malformed_fields(path: &str, value: &Variant) -> Vec<(String, Variant)> {
+        let wrong_type = |value: &Variant| {
+            if matches!(value, Variant::Bool(_)) {
+                "wrong type".into()
+            } else {
+                Variant::Bool(false)
+            }
+        };
+        let mut cases = Vec::new();
+        match value {
+            Variant::Dict(fields) => {
+                for (index, (name, value)) in fields.entries().iter().enumerate() {
+                    let key = name.as_str().unwrap();
+                    if key == "id" && path.is_empty() {
+                        continue;
+                    }
+                    let field = if path.is_empty() {
+                        key.to_owned()
+                    } else {
+                        format!("{path}.{key}")
+                    };
+                    let mut removed = fields.entries().to_vec();
+                    removed.remove(index);
+                    cases.push((field.clone(), Variant::Dict(Dict::new(removed))));
+                    let replacements = [
+                        (field.clone(), Variant::Nil),
+                        (field.clone(), wrong_type(value)),
+                    ];
+                    for (path, replacement) in replacements
+                        .into_iter()
+                        .filter(|(_, replacement)| replacement != value)
+                        .chain(malformed_fields(&field, value))
+                    {
+                        let mut entries = fields.entries().to_vec();
+                        entries[index].1 = replacement;
+                        cases.push((path, Variant::Dict(Dict::new(entries))));
+                    }
+                }
+            }
+            Variant::Array(values) => {
+                for (index, value) in values.items.iter().enumerate() {
+                    let field = format!("{path}[{index}]");
+                    for (path, replacement) in [
+                        (field.clone(), Variant::Nil),
+                        (field.clone(), wrong_type(value)),
+                    ]
+                    .into_iter()
+                    .chain(malformed_fields(&field, value))
+                    {
+                        let mut items = values.items.clone();
+                        items[index] = replacement;
+                        cases.push((path, Variant::Array(Array::new(items))));
+                    }
+                }
+            }
+            _ => {}
+        }
+        cases
+    }
+
     #[test]
     fn precision_rebuild_admits_only_verified_cases_and_replaces_only_its_key() {
         let ground = PlaneGround::default();
@@ -1467,6 +1549,35 @@ ids_sha256 = [ 'other-key' ]
             "{error}"
         );
 
+        let corrupt = corrupt_field(
+            &case("proved", &reference),
+            "input.launch.ball_temperature_c",
+            Some(Variant::Nil),
+        );
+        *fixture.get_mut("cases").unwrap() = array([corrupt, case("valid", &computed)]);
+        write_fixture(&verified, Variant::Dict(fixture.clone()));
+        fs::write(testdata.join("departures.toml"), &first).unwrap();
+        let summary =
+            crate::corpus::rebuild_precision(std::slice::from_ref(&verified), None, &[], None)
+                .unwrap();
+        assert!(
+            summary.contains("2 cases, 0 proved, 0 refused, 1 failed"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("input.launch.ball_temperature_c"),
+            "{summary}"
+        );
+        let report = crate::corpus::FixtureRun::read(&verified, None, &[])
+            .unwrap()
+            .check()
+            .expect_err("malformed listed case passed")
+            .to_string();
+        assert!(
+            report.contains("input.launch.ball_temperature_c"),
+            "{report}"
+        );
+
         let matching = "matching-across-recordings";
         let duplicate = testdata.join("second.bin");
         let test_ledger = testdata.join("departures.toml");
@@ -1499,6 +1610,171 @@ ids_sha256 = [ 'other-key' ]
             "{error}"
         );
         assert!(!error.contains("replay from recorded launch"), "{error}");
+    }
+
+    #[test]
+    fn bad_fields_fail_individually_in_all_precision_runners() {
+        use crate::{
+            corpus::{FixtureRun, rebuild_precision},
+            tolerance::CheckReport,
+        };
+
+        let ground = record! {
+            kind: "plane",
+            base: record! {
+                surface: Surface::Fairway as i64,
+                height_m: 0.0,
+                normal: vector(UP),
+                firmness: 0.5,
+                moisture: 0.3,
+                green_speed_m: 3.0,
+                grass_height_m: 0.0,
+                grass_density: 0.0,
+            },
+            origin: vector(Vec3::ZERO),
+            patches: array([]),
+            trunks: array([]),
+            canopies: array([]),
+            zones: Variant::Nil,
+        };
+        let air = record! { kind: "constant_air", air: air_output(sim::standard_air()), gusts: array([]) };
+        let launch = Launch {
+            position: Vec3::new(0.0, 0.02135, 0.0),
+            velocity: Vec3::new(0.0, 0.0, 2.0),
+            ..Launch::default()
+        };
+        let ball = sim::standard_ball();
+        let strokes_input = record! {
+            launch: launch_snapshot(launch), ball: ball_output(ball),
+            conditions: air.clone(), ground: ground.clone(), cup: Variant::Nil,
+            t0: 0.0, playback: Variant::Bool(true), drop: Variant::Bool(false), step_scale: 1.0,
+        };
+        let facade_input = record! {
+            launch: launch_snapshot(launch), ball: ball_output(ball),
+            conditions: air.clone(), ground: ground.clone(), cup: Variant::Nil,
+            time_s: 0.0, playback: Variant::Bool(true),
+        };
+        let stroke_input = record! {
+            world: record! { air: air, ground: ground, cup: vector(Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY)),
+                clock_s: 0.0, lie: Variant::Nil },
+            spot: vector(Vec3::ZERO), knee_height_m: 0.50,
+        };
+        let shot = shot_snapshot(&sim::simulate_launch(
+            &launch,
+            &ball,
+            0.0,
+            &ConstantAir::new(sim::standard_air()),
+            &PlaneGround::new(
+                GroundSample {
+                    surface: Surface::Fairway,
+                    firmness: 0.5,
+                    moisture: 0.3,
+                    green_speed_m: 3.0,
+                    grass_height_m: 0.0,
+                    grass_density: 0.0,
+                    ..GroundSample::default()
+                },
+                Vec3::ZERO,
+            ),
+            None,
+            true,
+            &mut NoProbe,
+        ));
+        let dir = std::env::temp_dir().join(format!("golf-precision-fuzz-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let dir = PrecisionTestDir(dir);
+
+        for (key, call, input, output) in [
+            (
+                "physics/strokes",
+                "shot_integrator.run",
+                strokes_input,
+                shot.clone(),
+            ),
+            (
+                "physics/facade",
+                "golf_sim.simulate_launch",
+                facade_input,
+                shot,
+            ),
+            (
+                "stroke/facade",
+                "stroke.drop",
+                stroke_input,
+                record! { first: vector(Vec3::ZERO), rest: vector(Vec3::ZERO) },
+            ),
+        ] {
+            let mut valid = object([
+                ("id", "valid".into()),
+                ("call", call.into()),
+                ("input", input),
+                ("output", output),
+            ]);
+            if key == "stroke/facade" {
+                let actual =
+                    crate::corpus::stroke::facade(valid.as_dict().unwrap(), None, false).unwrap();
+                let Variant::Dict(fields) = &mut valid else {
+                    unreachable!()
+                };
+                *fields.get_mut("output").unwrap() = actual;
+            }
+            let mut diagnostics = Vec::new();
+            let corrupt = malformed_fields("", &valid).into_iter().enumerate().map(
+                |(index, (field, mut value))| {
+                    let id = format!("bad-{index:04}");
+                    let Variant::Dict(fields) = &mut value else {
+                        unreachable!()
+                    };
+                    *fields.get_mut("id").unwrap() = id.as_str().into();
+                    diagnostics.push((id, field));
+                    value
+                },
+            );
+            let cases = array(corrupt.chain(std::iter::once(valid.clone())));
+            let fixture = record! {
+                format: 1_i64, layer: key,
+                oracle: record! { versions: record! { sample: "test" }, commit: "test", hash: "test" },
+                cases: cases,
+            };
+            let path = dir.0.join("fixture.bin");
+            let payload = variant::encode(&fixture).unwrap();
+            fs::write(
+                &path,
+                [
+                    b"GSCORP01".as_slice(),
+                    &(payload.len() as u32).to_le_bytes(),
+                    &payload,
+                ]
+                .concat(),
+            )
+            .unwrap();
+            let report =
+                CheckReport::from_result(FixtureRun::read(&path, None, &[]).unwrap().check())
+                    .unwrap();
+            assert_eq!(report.checked, diagnostics.len() + 1, "{key}: {report}");
+            assert_eq!(report.failure_count(), diagnostics.len(), "{key}: {report}");
+            let messages = report.to_string();
+            for (id, field) in &diagnostics {
+                assert!(
+                    messages
+                        .lines()
+                        .any(|line| line.contains(&format!("case {id:?}")) && line.contains(field)),
+                    "{key}: {id} did not name {field}"
+                );
+            }
+            let summary = rebuild_precision(std::slice::from_ref(&path), None, &[], None).unwrap();
+            assert!(
+                summary.contains(&format!("{} failed without a departure", diagnostics.len())),
+                "{key}: {summary}"
+            );
+            for (id, field) in &diagnostics {
+                let hash = sha256_hex(id.as_bytes());
+                assert!(
+                    summary.contains(&format!("SHA-256 {hash}: {field}")),
+                    "{key}: {hash} did not name {field}"
+                );
+            }
+        }
     }
 
     struct PrecisionTestDir(std::path::PathBuf);
