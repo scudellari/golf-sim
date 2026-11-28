@@ -785,6 +785,7 @@ fn malformed_record_cases_fail_with_their_field_names() {
             "output",
             object([
                 ("bytes", Variant::PackedByteArray(bytes)),
+                ("phase", 0.into()),
                 ("strokes", 0.into()),
                 ("penalties", 0.into()),
             ]),
@@ -1048,6 +1049,7 @@ fn easy_addresses_and_records_are_refused_for_the_missing_physics_plan() {
             "output",
             object([
                 ("bytes", Variant::PackedByteArray(bytes)),
+                ("phase", 0.into()),
                 ("strokes", 0.into()),
                 ("penalties", 0.into()),
             ]),

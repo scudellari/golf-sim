@@ -995,7 +995,7 @@ mod malformed_cases {
         let optional_output: &[&str] = match key {
             "hole/advice" => &["aim"],
             "hole/observe" => &["phase", "rows", "slots"],
-            "records/holes" => &["decoded", "phase"],
+            "records/holes" => &["decoded"],
             _ => &[],
         };
         Dict::new(

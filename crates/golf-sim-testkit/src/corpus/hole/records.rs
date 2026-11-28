@@ -23,7 +23,7 @@ use golf_sim_physics::{
 };
 use golf_sim_rules::{
     relief::{self, AbnormalKind},
-    rulings::ReliefArea,
+    rulings::{Consequence, ReliefArea, Status},
 };
 use golf_sim_stroke::{
     address::Setting,
@@ -48,6 +48,9 @@ use super::{Fields, exact_stroke, id, is_easy_refusal, read_record, replay_actio
 
 const POSITION_M: Real = 0.05;
 const RELIEF_BALL_RADIUS_M: Real = 0.02135;
+const ADDRESS: i64 = 0;
+const DECIDE: i64 = 3;
+const HOLE_DONE: i64 = 4;
 
 pub(in crate::corpus) fn project(
     fixture: &mut FixtureRun,
@@ -92,6 +95,7 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
         return Err(format!("call: unknown call {call:?}").into());
     }
     let output = root.nested("output")?;
+    let expected_phase = output.integer("phase")?;
     let expected_strokes = output.integer("strokes")?;
     let expected_penalties = output.integer("penalties")?;
     let reference = read_record(case, course)?;
@@ -410,10 +414,31 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
         }
     }
     if !stopped {
+        let phase = match hole.prompt().kind {
+            PromptKind::Play => ADDRESS,
+            PromptKind::Done => HOLE_DONE,
+            _ => DECIDE,
+        };
+        if expected_phase == HOLE_DONE
+            && !hole.rules().last().is_some_and(|ruling| {
+                ruling.status == Status::Holed && ruling.consequence == Consequence::Holed
+            })
+        {
+            let message = "output.phase: expected a final holed ruling";
+            if !drift {
+                return Err(format!("{id}: {message}").into());
+            }
+            add(
+                "final_holed_ruling".into(),
+                Variant::Bool(true),
+                Variant::Bool(false),
+            );
+        }
         let strokes = hole.rules().strokes() as i64;
         let penalties = hole.rules().penalties() as i64;
         if !drift {
             for (field, expected, actual) in [
+                ("phase", expected_phase, phase),
                 ("strokes", expected_strokes, strokes),
                 ("penalties", expected_penalties, penalties),
             ] {
@@ -422,6 +447,7 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
                 }
             }
         }
+        add("phase".into(), expected_phase.into(), phase.into());
         add("strokes".into(), expected_strokes.into(), strokes.into());
         add(
             "penalties".into(),
@@ -457,10 +483,6 @@ const OTHER_MODEL: &str = "The reference implementation versions this model inde
 
 const IGNORED_RECORD_FIELDS: &[(&str, &str)] = &[
     ("id", "The fixture author assigns the case label."),
-    (
-        "output.phase",
-        "The session UI phase includes presentation states absent from core replay.",
-    ),
     ("input.profile.format", PROFILE_ENVELOPE),
     ("input.profile.version", PROFILE_ENVELOPE),
     (
@@ -719,6 +741,7 @@ fn check_record_fields(
                 | "input.info_level"
                 | "input.info_mode"
                 | "input.strokes[*].attempt"
+                | "output.phase"
                 | "output.strokes"
                 | "output.penalties"
                 | "output.bytes"
@@ -3119,7 +3142,7 @@ mod tests {
             ("stroke", "0.1.8".into()),
             ("rules", "0.3.1".into()),
         ]);
-        let case = |record: &Dict, shots: Vec<Variant>, strokes: i64, penalties: i64| {
+        let case = |record: &Dict, shots: Vec<Variant>, hole: &Hole| {
             let body = variant::encode(&Variant::Dict(record.clone())).unwrap();
             let mut bytes = bytes[..8].to_vec();
             bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
@@ -3132,20 +3155,24 @@ mod tests {
                     "output",
                     object([
                         ("bytes", Variant::PackedByteArray(bytes)),
-                        ("strokes", strokes.into()),
-                        ("penalties", penalties.into()),
+                        ("strokes", (hole.rules().strokes() as i64).into()),
+                        ("penalties", (hole.rules().penalties() as i64).into()),
+                        (
+                            "phase",
+                            match hole.prompt().kind {
+                                PromptKind::Play => ADDRESS,
+                                PromptKind::Done => HOLE_DONE,
+                                _ => DECIDE,
+                            }
+                            .into(),
+                        ),
                     ]),
                 ),
             ])
         };
         let reference_record = record.clone();
         let replay_record = |record: &Dict| {
-            let row = case(
-                record,
-                vec![object([("attempt", 0.into())])],
-                hole.rules().strokes() as i64,
-                hole.rules().penalties() as i64,
-            );
+            let row = case(record, vec![object([("attempt", 0.into())])], &hole);
             replay(row.as_dict().unwrap(), &course, &[], false)
         };
         assert!(
@@ -3158,12 +3185,7 @@ mod tests {
             ])
         };
         let replay_with_playback = |playback| {
-            let row = case(
-                &record,
-                vec![shot(playback)],
-                hole.rules().strokes() as i64,
-                hole.rules().penalties() as i64,
-            );
+            let row = case(&record, vec![shot(playback)], &hole);
             replay(row.as_dict().unwrap(), &course, &[], false)
         };
         assert!(
@@ -3311,12 +3333,7 @@ mod tests {
         let ordinary_transition = ordinary_transition.as_dict().unwrap();
         let playback = first.playback;
         let replay_with = |shot: Dict, transition: &Dict| {
-            let row = case(
-                &reference_record,
-                vec![Variant::Dict(shot)],
-                hole.rules().strokes() as i64,
-                hole.rules().penalties() as i64,
-            );
+            let row = case(&reference_record, vec![Variant::Dict(shot)], &hole);
             replay(row.as_dict().unwrap(), &course, &[transition], false)
         };
 
@@ -3417,7 +3434,7 @@ mod tests {
             }
         }
 
-        let full_case = |record: &Dict, playback, strokes, penalties| {
+        let full_case = |record: &Dict, playback, hole: &Hole| {
             let entry = raw_entry(record, 0).unwrap();
             let shot = shot(playback);
             let shot = object([
@@ -3426,7 +3443,7 @@ mod tests {
                 ("execution", get(entry, "execution").clone()),
                 ("press_usec", Variant::PackedInt64Array(vec![1, 2, 3])),
             ]);
-            let mut row = case(record, vec![shot], strokes, penalties);
+            let mut row = case(record, vec![shot], hole);
             let Variant::Dict(fields) = &mut row else {
                 unreachable!()
             };
@@ -3452,12 +3469,7 @@ mod tests {
                 Some(Variant::Dict(record.clone())),
             ))
         };
-        let ordinary_case = full_case(
-            &reference_record,
-            &playback,
-            hole.rules().strokes() as i64,
-            hole.rules().penalties() as i64,
-        );
+        let ordinary_case = full_case(&reference_record, &playback, &hole);
         let ordinary_run =
             |row: &Dict, transition: &Dict| replay(row, &course, &[transition], false);
         assert!(
@@ -3465,6 +3477,11 @@ mod tests {
             CaseOutcome::Compared { departures, .. } if departures.is_empty())
         );
         let ordinary = ordinary_case.as_dict().unwrap();
+        let claimed_completion = mutate(ordinary, "output.phase", Some(HOLE_DONE.into()));
+        let error = replay(&claimed_completion, &course, &[], false)
+            .err()
+            .expect("an in-play final ruling passed without a stroke companion");
+        assert!(error.to_string().contains("expected a final holed ruling"));
         let stroke_row =
             array(&Fields::root(ordinary).nested("input").unwrap(), "strokes").unwrap()[0].clone();
         for (rows, index) in [(vec![stroke_row.clone(), stroke_row], 1), (vec![], 0)] {
@@ -3541,12 +3558,7 @@ mod tests {
         }
 
         let future = mutate(&reference_record, "setup.future", Some(100.0.into()));
-        let future_case = full_case(
-            &future,
-            &playback,
-            hole.rules().strokes() as i64,
-            hole.rules().penalties() as i64,
-        );
+        let future_case = full_case(&future, &playback, &hole);
         let error = ordinary_run(future_case.as_dict().unwrap(), ordinary_transition)
             .err()
             .expect("matching unknown leaves passed");
@@ -3642,12 +3654,7 @@ mod tests {
             "versions",
             Some(get(&reference_record, "versions").clone()),
         );
-        let decided_case = full_case(
-            &decided_record,
-            &playback,
-            hole.rules().strokes() as i64,
-            hole.rules().penalties() as i64,
-        );
+        let decided_case = full_case(&decided_record, &playback, &hole);
         let run = |row: &Dict, transition: &Dict| {
             let transitions: Vec<_> = [ordinary_transition]
                 .into_iter()
