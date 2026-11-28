@@ -1372,6 +1372,32 @@ ids_sha256 = [ 'other-key' ]
             .to_string();
         assert!(error.contains("replay from recorded launch"), "{error}");
         assert!(error.contains("rest_position"), "{error}");
+
+        let wrong_call = first.replace(
+            "call = \"shot_integrator.run\"",
+            "call = \"golf_sim.simulate_launch\"",
+        );
+        fs::write(testdata.join("departures.toml"), wrong_call).unwrap();
+        let error = crate::corpus::FixtureRun::read(&verified, None, &[])
+            .unwrap()
+            .check()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("listed precision departure expects call"),
+            "{error}"
+        );
+
+        let conflict = format!(
+            "{first}\n[[precision_departure]]\nfixture = \"physics/strokes\"\ncall = \"shot_integrator.run\"\nthreshold = \"contact\"\nids_sha256 = [\"{}\"]\n",
+            sha256_hex(b"proved")
+        );
+        fs::write(testdata.join("departures.toml"), conflict).unwrap();
+        let error = crate::corpus::FixtureRun::read(&verified, None, &[])
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("conflicting precision rules"), "{error}");
     }
 
     struct PrecisionTestDir(std::path::PathBuf);

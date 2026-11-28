@@ -13,7 +13,7 @@ use golf_sim_base::{
 };
 use serde::Deserialize;
 
-use crate::tolerance::{CaseOutcome, CheckReport, Departures};
+use crate::tolerance::{CaseOutcome, CheckReport, Departures, PrecisionDepartureRule};
 
 use super::{FixtureRun, Result};
 
@@ -90,6 +90,37 @@ impl Precision {
         }
     }
 
+    fn finish(self, mut summary: String, write: Option<&Path>) -> Result<String> {
+        use fmt::Write as _;
+
+        for (key, rules) in &self.rules {
+            verify_unique(
+                key,
+                rules.iter().flat_map(|(&(call, threshold), ids)| {
+                    ids.iter().map(move |id| (id.as_str(), call, threshold))
+                }),
+            )?;
+            for ((call, threshold), ids) in rules {
+                writeln!(summary, "# {key} {call}, {threshold}: {} ids", ids.len())?;
+            }
+        }
+        let blocks = self.blocks();
+        if let Some(path) = write {
+            let original = fs::read_to_string(path)?;
+            let rewritten = replace_rules(&original, blocks)?;
+            if rewritten != original {
+                write_replacement(path, &rewritten)?;
+            }
+        } else {
+            for rules in blocks.into_values() {
+                for rule in rules {
+                    writeln!(summary, "\n{rule}")?;
+                }
+            }
+        }
+        Ok(summary)
+    }
+
     fn blocks(&self) -> BTreeMap<&str, Vec<String>> {
         self.rules.iter().map(|(key, rules)| {
             let blocks = rules.iter().map(|(&(call, threshold), ids)| {
@@ -144,26 +175,35 @@ pub fn rebuild_precision(
         )?;
         combined.merge(scan);
     }
-    for (key, rules) in &combined.rules {
-        for ((call, threshold), ids) in rules {
-            writeln!(summary, "# {key} {call}, {threshold}: {} ids", ids.len())?;
+    combined.finish(summary, write)
+}
+
+pub(super) fn verify_ledger(key: &str, rules: &[PrecisionDepartureRule]) -> Result<()> {
+    verify_unique(
+        key,
+        rules.iter().flat_map(|rule| {
+            rule.ids_sha256
+                .iter()
+                .map(|id| (id.as_str(), rule.call.as_str(), rule.threshold.as_str()))
+        }),
+    )
+}
+
+fn verify_unique<'a>(
+    key: &str,
+    assignments: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+) -> Result<()> {
+    let mut by_id = BTreeMap::new();
+    for (id, call, threshold) in assignments {
+        if let Some((previous_call, previous_threshold)) = by_id.insert(id, (call, threshold)) {
+            return Err(format!(
+                "conflicting precision rules for {key}, SHA-256 {id}: \
+                 {previous_call} ({previous_threshold}) and {call} ({threshold})"
+            )
+            .into());
         }
     }
-    let blocks = combined.blocks();
-    if let Some(path) = write {
-        let original = fs::read_to_string(path)?;
-        let rewritten = replace_rules(&original, blocks)?;
-        if rewritten != original {
-            write_replacement(path, &rewritten)?;
-        }
-    } else {
-        for rules in blocks.into_values() {
-            for rule in rules {
-                writeln!(summary, "\n{rule}")?;
-            }
-        }
-    }
-    Ok(summary)
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -241,4 +281,43 @@ fn write_replacement(path: &Path, rewritten: &str) -> Result<()> {
         let _ = fs::remove_file(&staged);
     }
     Ok(result?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_recordings_with_conflicting_proofs_leave_the_ledger_unchanged() {
+        let key = "physics/strokes";
+        let call = "shot_integrator.run";
+        let id = "one-stable-id";
+        let dir =
+            std::env::temp_dir().join(format!("golf-precision-conflict-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let ledger = dir.join("departures.toml");
+        let original = "# original ledger\n";
+        fs::write(&ledger, original).unwrap();
+        let mut first_recording = Precision::default();
+        first_recording.insert(key, call, "contact", id);
+        let mut second_recording = Precision::default();
+        second_recording.insert(key, call, "obstacle contact", id);
+
+        first_recording.merge(second_recording);
+        let result = first_recording.finish(String::new(), Some(&ledger));
+        let saved = fs::read_to_string(&ledger).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("conflicting precision rules for physics/strokes"),
+            "{error}"
+        );
+        assert!(error.contains(&sha256_hex(id.as_bytes())), "{error}");
+        assert!(!error.contains(id), "{error}");
+        assert!(
+            error.contains("(contact)") && error.contains("(obstacle contact)"),
+            "{error}"
+        );
+        assert_eq!(saved, original);
+    }
 }

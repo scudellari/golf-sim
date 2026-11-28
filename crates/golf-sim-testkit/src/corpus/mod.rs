@@ -181,7 +181,7 @@ impl FixtureRun {
         )
         .then(|| tolerance::Layer::for_fixture(&testdata, key))
         .transpose()?;
-        let precision_departures = if stroke_limits.is_some() {
+        let precision_departures: Vec<_> = if stroke_limits.is_some() {
             Departures::load(&testdata)?
                 .precision_departure
                 .into_iter()
@@ -190,6 +190,7 @@ impl FixtureRun {
         } else {
             Vec::new()
         };
+        precision::verify_ledger(key, &precision_departures)?;
         Ok(Self {
             runner,
             layer: fixture_layer.to_owned(),
@@ -444,15 +445,22 @@ impl FixtureRun {
             .filter(|prepared| course.is_some_and(|course| std::ptr::eq(course, prepared.course)));
         let shared_ground = prepared.and_then(|prepared| prepared.ground.as_ref());
 
-        if self.stroke_limits.is_some()
-            && let Some(call) = PrecisionCall::of(case)
-        {
+        if self.stroke_limits.is_some() {
+            let call = PrecisionCall::of(case);
             if let Some(mut scan) = self.precision_scan.take() {
-                let result = self.scan_precision(case, course, call, &mut scan);
+                let result = call.map(|call| self.scan_precision(case, course, call, &mut scan));
                 self.precision_scan = Some(scan);
-                return result;
-            }
-            if let Some(rule) = self.precision_rule(case, call) {
+                if let Some(result) = result {
+                    return result;
+                }
+            } else if let Some(rule) = self.precision_rule(case) {
+                let call = call.filter(|call| rule.call == call.name).ok_or_else(|| {
+                    format!(
+                        "listed precision departure expects call {:?}, found {:?}",
+                        rule.call,
+                        case.get("call")
+                    )
+                })?;
                 let proof = self
                     .prove_precision(case, course, call, drift)?
                     .ok_or("listed precision departure no longer has an over-bound checkpoint")?;
@@ -539,14 +547,14 @@ impl FixtureRun {
         outcome
     }
 
-    fn precision_rule(&self, case: &Dict, call: PrecisionCall) -> Option<&PrecisionDepartureRule> {
+    fn precision_rule(&self, case: &Dict) -> Option<&PrecisionDepartureRule> {
         if self.precision_departures.is_empty() {
             return None;
         }
         let digest = sha256_hex(projection::id(case).as_bytes());
         self.precision_departures
             .iter()
-            .find(|rule| rule.call == call.name && rule.ids_sha256.contains(&digest))
+            .find(|rule| rule.ids_sha256.contains(&digest))
     }
 
     fn stroke_outcome(
