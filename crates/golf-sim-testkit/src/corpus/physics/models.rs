@@ -113,24 +113,23 @@ impl AffectedEvent {
         actual: &ShotResult,
         cup_at: Cup,
         radius: Real,
-    ) -> Option<&'static str> {
-        let samples = PlaybackSamples::read(reference).ok()?;
+    ) -> Result<Option<&'static str>, String> {
+        let samples = PlaybackSamples::read(reference)?;
         let times = samples.times;
-        let finish = *times.last()?;
+        let finish = times[times.len() - 1];
         if times[0] >= self.time || finish <= self.time + EVENT_TIME_S {
-            return None;
+            return Ok(None);
         }
         let events = || samples.events.items.iter().filter_map(Variant::as_dict);
-        let terminal = match int(reference, "end_reason")? {
-            n if n == EndReason::Rest as i64 => Some(EventKind::Rest),
-            n if n == EndReason::Holed as i64 => Some(EventKind::Holed),
+        let terminal = match int(reference, "end_reason").ok_or("end_reason: expected integer")? {
+            n if n == EndReason::Rest as i64 || n == EndReason::Holed as i64 => None,
             n if n == EndReason::Water as i64 => Some(EventKind::SurfaceEntered),
             n if n == EndReason::Timeout as i64
                 && finish >= tunables::MAX_SHOT_TIME_S - EVENT_TIME_S =>
             {
                 None
             }
-            _ => return None,
+            _ => return Ok(None),
         };
         if terminal.is_some_and(|kind| {
             !events().any(|event| {
@@ -140,12 +139,10 @@ impl AffectedEvent {
                         || int(event, "surface") == Some(Surface::Water as i64))
             })
         }) {
-            return None;
+            return Ok(None);
         }
         let prefix = times.partition_point(|&time| time < self.time);
-        if prefix == 0 || self.compare_record_prefix(reference, actual).is_err() {
-            return None;
-        }
+        self.compare_record_prefix(reference, actual)?;
         let matches = match self.response {
             Response::Flagstick => {
                 times
@@ -185,7 +182,7 @@ impl AffectedEvent {
                     }
             }),
         };
-        matches.then(|| self.response.change())
+        Ok(matches.then(|| self.response.change()))
     }
 
     fn compare_record_prefix(&self, reference: &Dict, actual: &ShotResult) -> Result<(), String> {
@@ -204,10 +201,7 @@ impl AffectedEvent {
                     "times" => Variant::PackedFloat64Array(samples.times[..count].to_vec()),
                     "positions" => Variant::PackedVector3Array(positions.clone()),
                     "events" => prefix_rows(samples.events, |event, time| {
-                        time < self.time
-                            || (time == self.time
-                                && !int(event, "kind")
-                                    .is_some_and(|kind| self.response.matches(kind)))
+                        self.keep_record_event(event, time)
                     }),
                     "touchdowns" => prefix_rows(touchdowns, |_, time| time <= self.time),
                     _ => value.clone(),
@@ -221,7 +215,31 @@ impl AffectedEvent {
         ) else {
             return Err("playback: missing response evidence".into());
         };
-        compare_playback(&reference_prefix, &actual_prefix)?;
+        if let Err(error) = compare_playback(&reference_prefix, &actual_prefix) {
+            let translate = |key: &str, keep: &dyn Fn(&Dict, Real) -> bool| {
+                let tail = error.strip_prefix(key)?.strip_prefix('[')?;
+                let (index, tail) = tail.split_once(']')?;
+                let index: usize = index.parse().ok()?;
+                let Variant::Array(rows) = reference.get(key)? else {
+                    return None;
+                };
+                let (index, _) = rows
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| {
+                        row.as_dict().is_some_and(|row| {
+                            number(row, "time_s").is_some_and(|time| keep(row, time))
+                        })
+                    })
+                    .nth(index)?;
+                Some(format!("{key}[{index}]{tail}"))
+            };
+            return Err(
+                translate("events", &|event, time| self.keep_record_event(event, time))
+                    .unwrap_or(error),
+            );
+        }
 
         let samples = PlaybackSamples::read(reference)?;
         if let Ok(index) = samples
@@ -257,6 +275,12 @@ impl AffectedEvent {
             }
         }
         Ok(())
+    }
+
+    fn keep_record_event(&self, event: &Dict, time: Real) -> bool {
+        time < self.time
+            || (time == self.time
+                && !int(event, "kind").is_some_and(|kind| self.response.matches(kind)))
     }
 
     pub(crate) fn unaffected(&self, output: &Variant) -> Option<Variant> {
@@ -472,7 +496,18 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
     let samples = PlaybackSamples::read(playback)?;
     let rest = point(playback, "rest_position").ok_or("rest_position: expected finite Vector3")?;
     let end = int(playback, "end_reason").ok_or("end_reason: expected integer")?;
+    let finish = samples.times[samples.times.len() - 1];
     let last = samples.point(samples.times.len() - 1);
+    let launch = playback
+        .get("launch")
+        .and_then(Variant::as_dict)
+        .ok_or("launch: expected dictionary")?;
+    let first_sample = samples.point(0);
+    let launch_position =
+        point(launch, "position").ok_or("launch.position: expected finite Vector3")?;
+    if samples.times[0] != 0.0 || (launch_position - first_sample).length() > POSITION_M {
+        return Err("launch.position differs from initial playback sample at times[0]".into());
+    }
     // A timeout projects the rest down to the ground below the final ball centre.
     let last = if end == EndReason::Timeout as i64 {
         Vec3::new(last.x, rest.y, last.z)
@@ -485,6 +520,9 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
     let Some(Variant::Array(touchdowns)) = playback.get("touchdowns") else {
         return Err("touchdowns: expected array".into());
     };
+    let mut terminal = None;
+    let mut launch_events = 0;
+    let mut landing_events = 0;
     for (name, rows) in [("events", samples.events), ("touchdowns", touchdowns)] {
         let mut previous = 0.0;
         for (i, row) in rows.items.iter().enumerate() {
@@ -512,8 +550,34 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
                 int(row, "zone")
                     .filter(|&zone| (0..=Zone::OutOfBounds as i64).contains(&zone))
                     .ok_or_else(|| format!("{path}.zone: unknown zone"))?;
-                point(row, "spin")
+                let spin = point(row, "spin")
                     .ok_or_else(|| format!("{path}.spin: expected finite Vector3"))?;
+                if kind == EventKind::Rest as i64 {
+                    for (field, value) in [
+                        ("velocity", point(row, "velocity").unwrap()),
+                        ("spin", spin),
+                    ] {
+                        if value != Vec3::ZERO {
+                            return Err(format!("{path}.{field}: Rest must have zero {field}"));
+                        }
+                    }
+                }
+                if let Some(reason) = match kind {
+                    n if n == EventKind::Rest as i64 => Some(EndReason::Rest),
+                    n if n == EventKind::Holed as i64 => Some(EndReason::Holed),
+                    _ => None,
+                } {
+                    if time != finish {
+                        return Err(format!(
+                            "{path}.time_s: terminal event differs from final playback time"
+                        ));
+                    }
+                    if end != reason as i64 || terminal.replace(kind).is_some() {
+                        return Err(format!(
+                            "{path}.kind: terminal event disagrees with end_reason"
+                        ));
+                    }
+                }
                 let sample = samples
                     .event_position(time, kind)
                     .ok_or_else(|| format!("{path}.time_s: no matching playback sample"))?;
@@ -526,17 +590,52 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
                 {
                     return Err(format!("{path}.position differs from rest_position"));
                 }
-                // The impact event copies the initial launch velocity and spin. Samples carry no velocity.
-                if kind == EventKind::Impact as i64
-                    && let Some(launch) = playback.get("launch").and_then(Variant::as_dict)
-                {
-                    for field in ["velocity", "spin"] {
+                if kind == EventKind::Impact as i64 || kind == EventKind::Release as i64 {
+                    launch_events += 1;
+                    if i != 0 || launch_events > 1 {
+                        return Err(format!("{path}.kind: expected one initial launch event"));
+                    }
+                    if time != 0.0 {
+                        return Err(format!(
+                            "{path}.time_s: launch event must occur at time zero"
+                        ));
+                    }
+                    for field in ["position", "velocity", "spin"] {
                         if row
                             .get(field)
                             .zip(launch.get(field))
                             .is_none_or(|(a, b)| corpus::first_difference(a, b).is_some())
                         {
-                            return Err(format!("{path}.{field} differs from playback launch"));
+                            return Err(format!("{path}.{field} differs from launch.{field}"));
+                        }
+                    }
+                }
+                if kind == EventKind::Landing as i64 || kind == EventKind::Bounce as i64 {
+                    let landing = kind == EventKind::Landing as i64;
+                    landing_events += usize::from(landing);
+                    if landing_events > 1 {
+                        return Err(format!("{path}.kind: duplicate first landing"));
+                    }
+                    let touch = if landing {
+                        touchdowns.items.first().and_then(Variant::as_dict)
+                    } else {
+                        touchdowns
+                            .items
+                            .iter()
+                            .filter_map(Variant::as_dict)
+                            .find(|touch| number(touch, "time_s") == Some(time))
+                    }
+                    .ok_or_else(|| format!("{path}.time_s: no matching touchdown"))?;
+                    for field in ["time_s", "position", "surface"]
+                        .into_iter()
+                        .chain(landing.then_some("velocity"))
+                    {
+                        if row
+                            .get(field)
+                            .zip(touch.get(field))
+                            .is_none_or(|(a, b)| corpus::first_difference(a, b).is_some())
+                        {
+                            return Err(format!("{path}.{field} differs from its touchdown"));
                         }
                     }
                 }
@@ -547,8 +646,8 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
                 point(row, "contact_point")
                     .ok_or_else(|| format!("{path}.contact_point: expected finite Vector3"))?;
                 number(row, "depth_m")
-                    .filter(|n| n.is_finite())
-                    .ok_or_else(|| format!("{path}.depth_m: expected finite number"))?;
+                    .filter(|n| n.is_finite() && *n >= 0.0)
+                    .ok_or_else(|| format!("{path}.depth_m: expected finite nonnegative number"))?;
                 &[
                     "time_s",
                     "position",
@@ -567,8 +666,17 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
             })?;
         }
     }
-    if !matches!(playback.get("embedded"), Some(Variant::Bool(_))) {
-        return Err("embedded: expected boolean".into());
+    if launch_events == 0 {
+        return Err("events[0].kind: missing initial launch event".into());
+    }
+    if !touchdowns.items.is_empty() && landing_events == 0 {
+        return Err("events: missing the landing event for the first touchdown".into());
+    }
+    if (0..=EndReason::Holed as i64).contains(&end) && terminal.is_none() {
+        return Err("end_reason: missing terminal event at final playback time".into());
+    }
+    if !matches!(playback.get("embedded"), Some(Variant::Bool(false))) {
+        return Err("embedded: the recorded integrator leaves this field false".into());
     }
     Ok(())
 }

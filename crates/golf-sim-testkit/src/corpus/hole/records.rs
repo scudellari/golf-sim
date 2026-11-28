@@ -16,7 +16,7 @@ use golf_sim_conditions::{
     wear::{WearMark, WearMarkKind},
 };
 use golf_sim_course::course::Course;
-use golf_sim_physics::values::{Cup, EndReason};
+use golf_sim_physics::values::{Cup, EndReason, EventKind, Zone};
 use golf_sim_stroke::{
     address::Setting,
     results::{End, StrokeOutcome},
@@ -168,18 +168,7 @@ fn replay(
                         );
                     }
                     if let Some(playback) = playback {
-                        for (field, agrees) in [
-                            ("end", playback.end == outcome.end),
-                            ("rest_surface", playback.surface == outcome.rest_surface),
-                        ] {
-                            if !agrees {
-                                return Err(format!(
-                                    "{}{field}: differs from recorded playback",
-                                    fields.prefix
-                                )
-                                .into());
-                            }
-                        }
+                        check_playback_outcome(playback, &fields, &outcome, hole.ball_lie())?;
                     }
                     Some((fields, outcome))
                 } else {
@@ -316,21 +305,28 @@ fn replay(
                     }
                 }
                 if let Some(difference) = difference {
-                    let change = if recorded_outcome.is_some() {
-                        playback.and_then(|playback| {
-                            let cup = hole.record().setup.cup(course)?;
-                            models.first_change(probe)?.record_change(
-                                playback.fields.dict,
-                                &stroke.playback,
-                                Cup {
-                                    position: cup.position,
-                                    flagstick_in: facts.flagstick_in,
-                                },
-                                outcome.ball_radius_m,
-                            )
-                        })
-                    } else {
-                        None
+                    let change = match (
+                        playback,
+                        recorded_outcome.as_ref(),
+                        hole.record().setup.cup(course),
+                    ) {
+                        (Some(playback), Some(_), Some(cup)) => models
+                            .first_change(probe)
+                            .map(|change| {
+                                change.record_change(
+                                    playback.fields.dict,
+                                    &stroke.playback,
+                                    Cup {
+                                        position: cup.position,
+                                        flagstick_in: facts.flagstick_in,
+                                    },
+                                    outcome.ball_radius_m,
+                                )
+                            })
+                            .transpose()
+                            .map_err(|error| format!("{}{error}", playback.fields.prefix))?
+                            .flatten(),
+                        _ => None,
                     };
                     if change.is_some() {
                         let setup = &hole.record().setup;
@@ -951,6 +947,124 @@ fn recorded_playbacks<'a>(
     Ok(playbacks)
 }
 
+fn check_playback_outcome(
+    playback: &RecordedPlayback<'_>,
+    fields: &Fields<'_>,
+    outcome: &StrokeOutcome,
+    start_lie: Option<BallLie>,
+) -> Result<()> {
+    for (field, agrees) in [
+        ("end", playback.end == outcome.end),
+        ("rest_surface", playback.surface == outcome.rest_surface),
+    ] {
+        if !agrees {
+            return Err(format!("{}{field}: differs from recorded playback", fields.prefix).into());
+        }
+    }
+
+    let shot = &playback.fields;
+    let launch = shot.nested("launch")?;
+    let launch_pos = launch.point("position")?;
+    let horizontal =
+        |point: Vec3| Vec3::new(point.x - launch_pos.x, 0.0, point.z - launch_pos.z).length();
+    let touchdowns = array(shot, "touchdowns")?;
+    let landing = if touchdowns.is_empty() {
+        launch_pos
+    } else {
+        item(shot, "touchdowns", touchdowns, 0)?.point("position")?
+    };
+    for (field, expected, actual) in [
+        ("carry_m", outcome.carry_m, horizontal(landing)),
+        ("total_m", outcome.total_m, horizontal(playback.rest)),
+    ] {
+        if let Some(diff) = number_difference(field, expected, actual, POSITION_M) {
+            return Err(format!("{}{diff} computed from recorded playback", fields.prefix).into());
+        }
+    }
+
+    let mut penalty_entry = None;
+    let events = array(shot, "events")?;
+    for index in (0..events.len()).rev() {
+        let event = item(shot, "events", events, index)?;
+        if event.integer("kind")? == EventKind::ZoneEntered as i64
+            && event.integer("zone")? == Zone::PenaltyArea as i64
+        {
+            penalty_entry = Some(event.point("position")?);
+            break;
+        }
+    }
+    if match (outcome.penalty_entry, penalty_entry) {
+        (None, None) => false,
+        (Some(a), Some(b)) => position_difference("penalty_entry", a, b).is_some(),
+        _ => true,
+    } {
+        return Err(format!(
+            "{}penalty_entry: differs from recorded zone entry",
+            fields.prefix
+        )
+        .into());
+    }
+
+    let mut embedded = false;
+    let mut marks = Vec::new();
+    if let Some(lie) = start_lie
+        && let Some(start) = optional_point(&launch, "turf_contact_start")?
+        && finite_number(&launch, "turf_contact_depth_m")? > 0.0
+    {
+        marks.push(WearMark {
+            kind: WearMarkKind::Divot,
+            start,
+            end: launch.point("turf_contact_end")?,
+            depth_m: finite_number(&launch, "turf_contact_depth_m")?,
+            surface: lie.surface,
+        });
+    }
+    for index in 0..touchdowns.len() {
+        let touch = item(shot, "touchdowns", touchdowns, index)?;
+        let depth_m = finite_number(&touch, "depth_m")?;
+        let center = touch.point("position")?;
+        let contact_point = touch.point("contact_point")?;
+        if let Some(diff) = number_difference(
+            "contact_point",
+            (center - contact_point).length(),
+            outcome.ball_radius_m,
+            1e-3,
+        ) {
+            return Err(format!(
+                "{}{diff}: distance from touchdown position differs from ball_radius_m",
+                touch.prefix
+            )
+            .into());
+        }
+        let offset = contact_point - playback.rest;
+        embedded |= outcome.end == End::AtRest
+            && depth_m >= outcome.ball_radius_m * 0.25
+            && Vec3::new(offset.x, 0.0, offset.z).length() < outcome.ball_radius_m;
+        if depth_m > 0.0 {
+            marks.push(WearMark {
+                kind: WearMarkKind::PitchMark,
+                start: contact_point,
+                end: contact_point,
+                depth_m,
+                surface: choice(&touch, "surface", Surface::ALL)?,
+            });
+        }
+    }
+    if outcome.embedded != embedded {
+        return Err(format!(
+            "{}embedded: differs from recorded touchdown evidence",
+            fields.prefix
+        )
+        .into());
+    }
+    if fields.dict.get("marks").is_some()
+        && let Some(diff) = marks_difference(&outcome.marks, &marks)
+    {
+        return Err(format!("{}{diff} from recorded playback", fields.prefix).into());
+    }
+    Ok(())
+}
+
 fn checked_dict(value: &Variant) -> Option<&Variant> {
     value.as_dict().map(|_| value)
 }
@@ -1104,18 +1218,39 @@ fn check_transition_fields(call: &str, row: &Fields<'_>) -> Result<()> {
                 Some(rulings.last().unwrap_or(&Variant::Nil)),
             )?;
         }
+        let input = row.nested("input")?;
         if output
             .dict
             .get("refusal")
             .and_then(Variant::as_str)
             .is_some_and(|refusal| !refusal.is_empty())
-            && let Some(input_rules) = row.nested("input")?.dict.get("rules")
+            && let Some(input_rules) = input.dict.get("rules")
         {
             same_at(
                 &format!("{}rules", output.prefix),
                 output.get("rules")?,
                 Some(input_rules),
-            )?;
+            )
+            .map_err(|error| format!("{}refusal: {error}", output.prefix))?;
+        } else if call == "rules.after_stroke" {
+            let before = input.nested("rules")?;
+            let before = array(&before, "rulings")?;
+            if rulings.len() == before.len() + 1 {
+                let last = item(&rules, "rulings", rulings, before.len())?;
+                let outcome = input.nested("outcome")?;
+                for (key, source, field) in [
+                    ("attempt", &input, "attempt"),
+                    ("from", &outcome, "start"),
+                    ("rest", &outcome, "rest"),
+                ] {
+                    same_at(
+                        &format!("{}{key}", last.prefix),
+                        last.get(key)?,
+                        Some(source.get(field)?),
+                    )
+                    .map_err(|error| format!("{}{field}: {error}", source.prefix))?;
+                }
+            }
         }
     }
     Ok(())
@@ -1425,16 +1560,19 @@ fn finite_number(fields: &Fields<'_>, key: &str) -> Result<Real> {
     })
 }
 
-fn read_outcome(fields: &Fields<'_>) -> Result<StrokeOutcome> {
+fn optional_point(fields: &Fields<'_>, key: &str) -> Result<Option<Vec3>> {
     let no_point = [Real::INFINITY; 3];
-    let penalty_entry = fields.read("penalty_entry", "Vector3", |value| match value {
+    fields.read(key, "Vector3", |value| match value {
         Variant::Vector3(point) if point.values == no_point => Some(None),
         Variant::Vector3(point) if point.values.iter().all(|v| v.is_finite()) => {
             let [x, y, z] = point.values;
             Some(Some(Vec3::new(x, y, z)))
         }
         _ => None,
-    })?;
+    })
+}
+
+fn read_outcome(fields: &Fields<'_>) -> Result<StrokeOutcome> {
     Ok(StrokeOutcome {
         end: choice(
             fields,
@@ -1451,7 +1589,7 @@ fn read_outcome(fields: &Fields<'_>) -> Result<StrokeOutcome> {
             Variant::Bool(value) => Some(*value),
             _ => None,
         })?,
-        penalty_entry,
+        penalty_entry: optional_point(fields, "penalty_entry")?,
         marks: if fields.dict.get("marks").is_some() {
             read_marks(fields)?
         } else {
@@ -1680,7 +1818,6 @@ pub fn assert_replays(course: &std::sync::Arc<Course>, hole: &Hole) {
 mod tests {
     use super::*;
     use golf_sim_base::digest::object;
-    use golf_sim_physics::values::EventKind;
 
     fn get<'a>(dict: &'a Dict, key: &str) -> &'a Variant {
         dict.get(key).unwrap_or_else(|| panic!("missing {key}"))
@@ -2224,6 +2361,9 @@ mod tests {
         outcome.end = End::AtRest;
         outcome.rest = lie.spot;
         outcome.rest_surface = lie.surface;
+        let launch = first.playback.launch.unwrap().position;
+        let direction = outcome.rest - launch;
+        outcome.total_m = Vec3::new(direction.x, 0.0, direction.z).length();
         let mut settled = before.clone();
         settled.apply_recorded_stroke(entry, &outcome, lie).unwrap();
         let transition = object([
@@ -2405,6 +2545,25 @@ mod tests {
             }
         }
 
+        let terminal = playback.events.len() - 1;
+        for (field, velocity, spin) in [
+            ("velocity", Vec3::new(100.0, 0.0, 0.0), Vec3::ZERO),
+            ("spin", Vec3::ZERO, Vec3::new(0.0, 100.0, 0.0)),
+        ] {
+            let mut changed = playback.clone();
+            changed.events[terminal].velocity = velocity;
+            changed.events[terminal].spin = spin;
+            let error = check(&finished, &changed)
+                .err()
+                .expect("moving Rest event passed");
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("events[{terminal}].{field}")),
+                "{error}"
+            );
+        }
+
         let mut truncated = playback.clone();
         truncated.times.pop();
         truncated.positions.pop();
@@ -2438,7 +2597,7 @@ mod tests {
             (
                 "missing terminal event",
                 check(&finished, &no_finish_event),
-                "rest_surface",
+                "end_reason",
             ),
             (
                 "changed settled sit",
