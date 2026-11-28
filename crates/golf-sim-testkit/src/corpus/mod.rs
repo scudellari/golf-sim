@@ -211,9 +211,9 @@ impl FixtureRun {
         }
         if self.runner.projects() {
             let mut projected = self.project(&header, false)?;
-            return projected.fixture().check(&self.layer, |case| {
+            return projected.fixture().check_cases(&self.layer, |case| {
                 observe(case);
-                Ok::<_, std::convert::Infallible>(projected.actual(case))
+                projected.outcome(case)
             });
         }
         let prepared = self.primary_course(&header);
@@ -240,9 +240,9 @@ impl FixtureRun {
         let header = std::mem::take(&mut self.header);
         if self.runner.projects() {
             let mut projected = self.project(&header, true)?;
-            return projected.fixture().drift(&self.layer, |case| {
-                Ok::<_, std::convert::Infallible>(projected.actual(case))
-            });
+            return projected
+                .fixture()
+                .drift_cases(&self.layer, |case| projected.outcome(case));
         }
         let prepared = self.primary_course(&header);
         let prepared = prepared
@@ -268,14 +268,29 @@ impl FixtureRun {
     fn project(&mut self, header: &Dict, drift: bool) -> Result<projection::Projection> {
         // Recorded actions can diverge after a model change, before the projected values are compared.
         let listed = Departures::load(&self.testdata)?;
-        let listed = listed.cases_for(&self.key);
-        let replay = (!listed.is_empty()).then(|| projection::replay_header(header, &listed));
+        let mut excluded = std::collections::BTreeMap::new();
+        for (id, _) in listed.cases_for(&self.key) {
+            excluded.insert(id, CaseOutcome::from(Variant::Nil));
+        }
+        if self.runner == Runner::RulesRelief {
+            for case in projection::rows(header) {
+                let id = projection::id(case);
+                if !excluded.contains_key(id)
+                    && let Err(refusal) = self.case_course(case)
+                {
+                    excluded.insert(id, *refusal);
+                }
+            }
+        }
+        let replay = (!excluded.is_empty()).then(|| projection::replay_header(header, &excluded));
         let replay = replay.as_ref().unwrap_or(header);
         let (pairs, tolerance_layer) = match self.runner {
             Runner::MathPrims | Runner::SeedStreams | Runner::GeometryCases => (
                 projection::rows(replay)
-                    .map(|case| foundation::project(self.runner, case, drift))
-                    .collect::<Result<_>>()?,
+                    .map(|case| {
+                        foundation::project(self.runner, case, drift).map(projection::compared)
+                    })
+                    .collect(),
                 None,
             ),
             Runner::RulesRelief => (rules::project(self, replay, drift)?, Some("relief")),
@@ -299,7 +314,7 @@ impl FixtureRun {
             tolerance_layer,
             pairs,
             departures,
-            &listed,
+            excluded,
         )
     }
 
@@ -317,7 +332,10 @@ impl FixtureRun {
             .find(|path| path.is_file())
             .unwrap_or_else(|| self.testdata.join(key).join("fixture.bin"));
         let companion =
-            corpus::read(&path).map_err(|error| format!("companion {key:?}: {error}"))?;
+            corpus::read(&path).map_err(|error| format!(
+                "companion {key:?}: {error}. Expected corpus layout <root>/{key}/fixture.bin beside <root>/{}/fixture.bin",
+                self.key,
+            ))?;
         if companion
             .as_dict()
             .and_then(|header| header.get("layer"))
@@ -337,13 +355,39 @@ impl FixtureRun {
     }
 
     fn resolve_course(&mut self, case: &Dict) -> Result<Option<Arc<Course>>> {
+        self.case_course(case).map_err(|outcome| match *outcome {
+            CaseOutcome::Refused(reason) => reason.into(),
+            CaseOutcome::ModifiedCourse { course, revision } => {
+                format!("modified copy of {course}, revision {revision:?}").into()
+            }
+            _ => unreachable!("course lookup returns only refusals"),
+        })
+    }
+
+    fn case_course(
+        &mut self,
+        case: &Dict,
+    ) -> std::result::Result<Option<Arc<Course>>, Box<CaseOutcome>> {
         let Some(identity) = course_identity(case).or(self.header_course.as_ref()) else {
             return Ok(None);
         };
-        self.courses
-            .open(identity)?
-            .map(Some)
-            .ok_or_else(|| missing_course(identity).into())
+        if let Some(course) = self
+            .courses
+            .open(identity)
+            .map_err(|reason| Box::new(CaseOutcome::Refused(reason)))?
+        {
+            return Ok(Some(course));
+        }
+        let id = identity.get("id").and_then(Variant::as_str).unwrap();
+        let revision = identity.get("revision").and_then(Variant::as_str).unwrap();
+        if self.courses.is_modified_copy(id, revision) {
+            Err(Box::new(CaseOutcome::ModifiedCourse {
+                course: id.to_owned(),
+                revision: revision.to_owned(),
+            }))
+        } else {
+            Err(Box::new(CaseOutcome::Refused(missing_course(identity))))
+        }
     }
 
     fn primary_course(&mut self, header: &Dict) -> Option<Arc<Course>> {
@@ -369,27 +413,9 @@ impl FixtureRun {
         if let Some(reason) = self.unsupported_sampler(case) {
             return Ok(CaseOutcome::Refused(reason));
         }
-        let resolved = if let Some(identity) = course_identity(case).or(self.header_course.as_ref())
-        {
-            let course = match self.courses.open(identity) {
-                Ok(Some(course)) => course,
-                Err(reason) => return Ok(CaseOutcome::Refused(reason)),
-                Ok(None) => {
-                    let id = identity.get("id").and_then(Variant::as_str).unwrap();
-                    let revision = identity.get("revision").and_then(Variant::as_str).unwrap();
-                    return Ok(if self.courses.is_modified_copy(id, revision) {
-                        CaseOutcome::ModifiedCourse {
-                            course: id.to_owned(),
-                            revision: revision.to_owned(),
-                        }
-                    } else {
-                        CaseOutcome::Refused(missing_course(identity))
-                    });
-                }
-            };
-            Some(course)
-        } else {
-            None
+        let resolved = match self.case_course(case) {
+            Ok(course) => course,
+            Err(refusal) => return Ok(*refusal),
         };
         let course = resolved.as_deref();
         let prepared = prepared

@@ -57,6 +57,7 @@ pub fn assert_last_stroke(report: Option<&ShotReport>, result: Option<&StrokeRes
 
 struct Comparison<'a> {
     id: &'a str,
+    failure: Option<String>,
     reference: Vec<(Variant, Variant)>,
     actual: Vec<(Variant, Variant)>,
 }
@@ -103,17 +104,15 @@ impl Comparison<'_> {
         );
         if expected_tick != actual_tick {
             let boundary = (expected_tick.min(actual_tick) as Real + 0.5) * step;
-            assert_eq!(
-                expected_tick.abs_diff(actual_tick),
-                1,
-                "{}: {name}",
-                self.id
-            );
-            assert!(
-                (reference - boundary).abs() <= bound && (actual - boundary).abs() <= bound,
-                "{}: {name}",
-                self.id
-            );
+            if expected_tick.abs_diff(actual_tick) != 1
+                || (reference - boundary).abs() > bound
+                || (actual - boundary).abs() > bound
+            {
+                self.failure.get_or_insert_with(|| {
+                    format!("output.{name}: rounded distance {expected_tick} -> {actual_tick}")
+                });
+                return;
+            }
             println!(
                 "{} {name}: boundary {boundary:.9} m, Rust {actual:.9} m, reference {reference:.9} m",
                 self.id
@@ -122,9 +121,14 @@ impl Comparison<'_> {
     }
 }
 
-fn compare<'a>(case: &'a Dict, reading: &Observation) -> Comparison<'a> {
+fn compare<'a>(
+    case: &'a Dict,
+    reading: &Observation,
+    mode: golf_sim::setup::Mode,
+) -> Comparison<'a> {
     let mut cmp = Comparison {
         id: id(case),
+        failure: None,
         reference: Vec::new(),
         actual: Vec::new(),
     };
@@ -155,11 +159,7 @@ fn compare<'a>(case: &'a Dict, reading: &Observation) -> Comparison<'a> {
         vector(reference_aim_point),
         vector(read.aim_point),
     );
-    cmp.field(
-        "mode",
-        get(input, "info_mode").clone(),
-        (reading.mode as i64).into(),
-    );
+    cmp.field("mode", (mode as i64).into(), (reading.mode as i64).into());
     cmp.distance(
         "target_distance_m",
         number(hud, "target_distance_m"),
@@ -337,12 +337,10 @@ fn compare_preview(
         }
         let displayed = preview.displayed_plays_like_yd.map(|yd| yd as Real * YARD);
         let recorded = number(hud, "plays_like_m");
-        assert_eq!(
-            recorded.is_finite(),
-            displayed.is_some(),
-            "{} plays-like visibility",
-            cmp.id
-        );
+        if recorded.is_finite() != displayed.is_some() {
+            cmp.failure
+                .get_or_insert_with(|| "output.hud.plays_like_m: visibility differs".into());
+        }
         cmp.fields(
             hud,
             [
@@ -362,12 +360,14 @@ fn compare_preview(
         let actual = &preview.putt_line;
         let shared = actual.len().min(reference.values.len());
         if actual.len() != reference.values.len() {
-            assert_eq!(
-                actual.len().abs_diff(reference.values.len()),
-                1,
-                "{} putt line",
-                cmp.id
-            );
+            if shared == 0 || actual.len().abs_diff(reference.values.len()) != 1 {
+                cmp.field(
+                    "putt_line",
+                    vectors(reference.values.clone()),
+                    vectors(actual.clone()),
+                );
+                return;
+            }
             let range = |p: [Real; 3], start: [Real; 3]| {
                 (Vec3::new(p[0], p[1], p[2]) - Vec3::new(start[0], start[1], start[2])).length()
             };
@@ -375,14 +375,18 @@ fn compare_preview(
             let oracle = range(reference.values[shared - 1], reference.values[0]);
             let rust_last = range(*actual.last().unwrap(), actual[0]);
             let oracle_last = range(*reference.values.last().unwrap(), reference.values[0]);
-            assert!(
-                (rust - 0.9).abs() <= 0.05
-                    && (oracle - 0.9).abs() <= 0.05
-                    && (rust < 0.9) == (actual.len() > reference.values.len())
-                    && (oracle < 0.9) == (reference.values.len() > actual.len()),
-                "{} putt line",
-                cmp.id
-            );
+            if (rust - 0.9).abs() > 0.05
+                || (oracle - 0.9).abs() > 0.05
+                || (rust < 0.9) != (actual.len() > reference.values.len())
+                || (oracle < 0.9) != (reference.values.len() > actual.len())
+            {
+                cmp.field(
+                    "putt_line",
+                    vectors(reference.values.clone()),
+                    vectors(actual.clone()),
+                );
+                return;
+            }
             println!(
                 "{} putt line: cutoff 0.9 m, shared Rust {rust:.9} m and reference {oracle:.9} m, last Rust {rust_last:.9} m and reference {oracle_last:.9} m",
                 cmp.id
@@ -393,9 +397,13 @@ fn compare_preview(
             vectors(reference.values[..shared].to_vec()),
             vectors(actual[..shared].to_vec()),
         );
-    } else {
-        assert!(
-            matches!(get(hud, "putt_line"), Variant::PackedVector3Array(points) if points.values.is_empty())
+    } else if let Variant::PackedVector3Array(reference) = get(hud, "putt_line")
+        && !reference.values.is_empty()
+    {
+        cmp.field(
+            "putt_line",
+            vectors(reference.values.clone()),
+            vectors(Vec::new()),
         );
     }
 }
@@ -437,14 +445,17 @@ pub(super) fn run(
     case: &Dict,
     mode: golf_sim::setup::Mode,
     last_stroke: Option<&StrokeResult>,
-) -> super::Pair {
+) -> super::Result<super::Pair> {
     let bytes = hole.record().to_bytes().unwrap();
     let reading = hole.observe(mode);
     assert_eq!(hole.record().to_bytes().unwrap(), bytes);
     assert_last_stroke(reading.last_stroke.as_ref(), last_stroke, id(case));
-    let comparison = compare(case, &reading);
-    (
+    let comparison = compare(case, &reading, mode);
+    if let Some(error) = comparison.failure {
+        return Err(error.into());
+    }
+    Ok((
         Variant::Dict(Dict::new(comparison.reference)),
         Variant::Dict(Dict::new(comparison.actual)),
-    )
+    ))
 }

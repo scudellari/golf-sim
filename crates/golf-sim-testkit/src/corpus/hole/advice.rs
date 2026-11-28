@@ -23,14 +23,21 @@ fn same_option(offered: &Action, played: &Action) -> bool {
     }
 }
 
-fn check_address(hole: &Hole, case: &Dict, mode: Mode, cup: Vec3, tee: &Tee, drift: bool) -> Pair {
+fn check_address(
+    hole: &Hole,
+    case: &Dict,
+    mode: Mode,
+    cup: Vec3,
+    tee: &Tee,
+    drift: bool,
+) -> super::Result<Pair> {
     let id = id(case);
     let result = hole.advice().unwrap();
     let expected = dict(case, "output");
     let club = ClubId::from_name(get(expected, "club_id").as_str().unwrap()).unwrap();
     let (reference_aim, actual_aim) = first_aim(hole, case, result.first_aim, cup, tee);
     if !drift {
-        assert_position(id, actual_aim, reference_aim);
+        check_position(actual_aim, reference_aim)?;
     }
     let snapshot = |club: ClubId, aim| {
         object([
@@ -45,10 +52,10 @@ fn check_address(hole: &Hole, case: &Dict, mode: Mode, cup: Vec3, tee: &Tee, dri
             ActionRefusal::PreviewUnavailable,
             "{id}"
         );
-        return (
+        return Ok((
             snapshot(club, reference_aim),
             snapshot(result.club, actual_aim),
-        );
+        ));
     }
     let preview = hole.preview(&choice(result.club)).unwrap();
     assert!(
@@ -88,10 +95,10 @@ fn check_address(hole: &Hole, case: &Dict, mode: Mode, cup: Vec3, tee: &Tee, dri
     } else {
         result.club
     };
-    (
+    Ok((
         snapshot(club, reference_aim),
         snapshot(actual_club, actual_aim),
-    )
+    ))
 }
 
 fn first_aim(hole: &Hole, case: &Dict, actual: Vec3, cup: Vec3, tee: &Tee) -> (Vec3, Vec3) {
@@ -126,13 +133,16 @@ fn first_aim(hole: &Hole, case: &Dict, actual: Vec3, cup: Vec3, tee: &Tee) -> (V
     )
 }
 
-fn assert_position(id: &str, actual: Vec3, reference: Vec3) {
+fn check_position(actual: Vec3, reference: Vec3) -> super::Result<()> {
     let magnitude = |vector: Vec3| vector.x.abs().max(vector.y.abs()).max(vector.z.abs());
     let tolerance = HOLE_POSITION_STEPS * magnitude(actual).max(magnitude(reference)).max(1.0);
-    assert!(
-        magnitude(actual - reference) <= tolerance,
-        "{id}: aim {actual:?} vs {reference:?}, tolerance {tolerance:.9}"
-    );
+    if magnitude(actual - reference) > tolerance {
+        return Err(format!(
+            "output.first_aim: core {actual:?}, reference {reference:?}, tolerance {tolerance:.9}"
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn flat(point: Vec3) -> Vec3 {
@@ -145,20 +155,18 @@ pub(super) fn run(
     case: &Dict,
     mode: Mode,
     drift: bool,
-) -> super::Pair {
+) -> super::Result<Pair> {
     let setup = &hole.record().setup;
     let cup = setup.cup(course).unwrap().position;
     let tee = setup.tee(course).unwrap();
     let bytes = hole.record().to_bytes().unwrap();
     let delta = hole.ball_lie().unwrap().spot - vector(dict(case, "input"), "ball_position");
-    assert!(
-        delta.length() <= STROKE_POSITION_M || drift,
-        "{} spot differs by {delta:?}",
-        id(case)
-    );
-    let pair = check_address(hole, case, mode, cup, tee, drift);
+    if !drift && delta.length() > STROKE_POSITION_M {
+        return Err(format!("input.ball_position differs by {delta:?}").into());
+    }
+    let pair = check_address(hole, case, mode, cup, tee, drift)?;
     assert_eq!(hole.record().to_bytes().unwrap(), bytes, "{}", id(case));
-    pair
+    Ok(pair)
 }
 
 pub(super) fn check_actions(
@@ -166,7 +174,7 @@ pub(super) fn check_actions(
     course: &std::sync::Arc<Course>,
     action: Option<&Action>,
     at: &str,
-) {
+) -> super::Result<()> {
     let actions = hole.legal();
     let bytes = hole.record().to_bytes().unwrap();
     assert_eq!(hole.prompt(), hole.rules().prompt(), "{at}");
@@ -198,10 +206,10 @@ pub(super) fn check_actions(
     if hole.prompt().kind != PromptKind::Play {
         assert_eq!(hole.advice(), None, "{at}");
     }
-    if let Some(action) = action {
-        assert!(
-            actions.iter().any(|offered| same_option(offered, action)),
-            "{at}: recorded action {action:?} missing from {actions:?}"
-        );
+    if let Some(action) = action
+        && !actions.iter().any(|offered| same_option(offered, action))
+    {
+        return Err(format!("{at}: recorded action {action:?} missing from {actions:?}").into());
     }
+    Ok(())
 }

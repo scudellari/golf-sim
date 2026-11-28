@@ -50,6 +50,35 @@ struct CommittedStroke {
     result: StrokeResult,
 }
 
+struct WithTrace<'a, P> {
+    probe: &'a mut P,
+    trace: &'a mut Trace,
+}
+
+impl<P: Probe> Probe for WithTrace<'_, P> {
+    const ENABLED: bool = true;
+
+    fn begin_phase(&mut self, phase: Phase) {
+        if P::ENABLED {
+            self.probe.begin_phase(phase);
+        }
+        self.trace.begin_phase(phase);
+    }
+
+    fn value(&mut self, name: &str, value: Real, unit: &str, source: Source) {
+        if P::ENABLED {
+            self.probe.value(name, value, unit, source.clone());
+        }
+        self.trace.value(name, value, unit, source);
+    }
+
+    fn boundary(&mut self, name: &'static str, time_s: Real) {
+        if P::ENABLED {
+            self.probe.boundary(name, time_s);
+        }
+    }
+}
+
 impl Hole {
     pub(super) fn resolve(&self, action: Action) -> Result<Entry, Refusal> {
         let (kind, option, point, footprint) = match action {
@@ -127,10 +156,19 @@ impl Hole {
         })))
     }
 
-    pub(super) fn apply(&mut self, mut entry: Entry, replay: bool) -> Result<Step, Refusal> {
+    pub(super) fn apply(&mut self, entry: Entry, replay: bool) -> Result<Step, Refusal> {
+        self.apply_with_probe(entry, replay, &mut NoProbe)
+    }
+
+    pub(super) fn apply_with_probe(
+        &mut self,
+        mut entry: Entry,
+        replay: bool,
+        probe: &mut impl Probe,
+    ) -> Result<Step, Refusal> {
         let _span = log::hole(self.record.setup.hole as u32).entered();
         let stroke = match &mut entry {
-            Entry::Stroke(stroke) => Some(self.apply_stroke(stroke, replay)?),
+            Entry::Stroke(stroke) => Some(self.apply_stroke(stroke, replay, probe)?),
             Entry::Decision(decision) => {
                 self.apply_decision(decision, replay)?;
                 None
@@ -144,6 +182,7 @@ impl Hole {
         &mut self,
         entry: &mut StrokeEntry,
         replay: bool,
+        probe: &mut impl Probe,
     ) -> Result<StrokeResult, Refusal> {
         if entry.facts.attempt != self.attempt as i64 {
             return Err(self.diverged("attempt"));
@@ -175,10 +214,18 @@ impl Hole {
         input.gust_time_s = entry.facts.gust_time_s;
         let execution = entry.facts.execution;
         let (committed, trace) = if self.trace_limit == 0 {
-            (self.play(&input, execution, &world, &mut NoProbe), None)
+            (self.play(&input, execution, &world, probe), None)
         } else {
             let mut trace = Trace::default();
-            let committed = self.play(&input, execution, &world, &mut trace);
+            let committed = self.play(
+                &input,
+                execution,
+                &world,
+                &mut WithTrace {
+                    probe,
+                    trace: &mut trace,
+                },
+            );
             (committed, Some(trace))
         };
         let CommittedStroke {

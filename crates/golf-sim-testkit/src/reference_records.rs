@@ -2,7 +2,7 @@
 
 use golf_sim::{
     records::hole::{DecisionEntry, DecisionKind, Refusal, StrokeFacts, decode_envelope},
-    setup::{HoleSetup, PlaySettings},
+    setup::{HoleSetup, Mode, PlaySettings},
 };
 use golf_sim_base::{
     Error,
@@ -42,7 +42,11 @@ pub fn decode_hole(bytes: &[u8], course_id: &str) -> Result<ReferenceHoleRecord,
         string_field(versions, key, &format!("versions.{key}"))?;
     }
     let revision = string_field(&dictionary, "course_revision", "course_revision")?;
-    let settings = PlaySettings::from_dict(dict_field(&dictionary, "settings", "settings")?);
+    let recorded_settings = dict_field(&dictionary, "settings", "settings")?;
+    let mut settings = PlaySettings::from_dict(recorded_settings);
+    if recorded_settings.get("info_level").is_some() {
+        settings.info_mode = info_mode(recorded_settings, "settings")?;
+    }
     let setup = dict_field(&dictionary, "setup", "setup")?;
     let setup = Dict::new(
         [("course_id".into(), course_id.into())]
@@ -91,6 +95,25 @@ pub fn decode_hole(bytes: &[u8], course_id: &str) -> Result<ReferenceHoleRecord,
     })
 }
 
+pub(crate) fn info_mode(fields: &Dict, path: &str) -> Result<Mode, Error> {
+    let (name, choices): (_, &[_]) = if fields.get("info_level").is_some() {
+        ("info_level", &[Mode::Caddie, Mode::Caddie, Mode::Tour])
+    } else {
+        ("info_mode", &[Mode::Caddie, Mode::Tour])
+    };
+    let path = format!("{path}.{name}");
+    let Variant::Int(code) = field(fields, name, &path)? else {
+        return Err(wrong_type(&path, "integer"));
+    };
+    usize::try_from(code.value())
+        .ok()
+        .and_then(|index| choices.get(index).copied())
+        .ok_or_else(|| Error::Malformed {
+            path,
+            message: format!("unknown information level {}", code.value()),
+        })
+}
+
 fn field<'a>(dict: &'a Dict, key: &str, path: &str) -> Result<&'a Variant, Error> {
     dict.get(key)
         .ok_or_else(|| Error::MissingKey { path: path.into() })
@@ -113,5 +136,43 @@ fn wrong_type(path: &str, expected: &'static str) -> Error {
     Error::WrongType {
         path: path.into(),
         expected,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use golf_sim_base::digest::object;
+
+    #[test]
+    fn reads_three_information_levels_and_the_legacy_modes() {
+        for (field, code, expected) in [
+            ("info_level", 0, Mode::Caddie),
+            ("info_level", 1, Mode::Caddie),
+            ("info_level", 2, Mode::Tour),
+            ("info_mode", 0, Mode::Caddie),
+            ("info_mode", 1, Mode::Tour),
+        ] {
+            let input = object([(field, code.into())]);
+            assert_eq!(
+                info_mode(input.as_dict().unwrap(), "input").unwrap(),
+                expected
+            );
+        }
+        for (input, message) in [
+            (object([]), "input.info_mode"),
+            (
+                object([("info_level", 3.into())]),
+                "unknown information level 3",
+            ),
+            (object([("info_level", "bad".into())]), "input.info_level"),
+        ] {
+            assert!(
+                info_mode(input.as_dict().unwrap(), "input")
+                    .unwrap_err()
+                    .to_string()
+                    .contains(message)
+            );
+        }
     }
 }

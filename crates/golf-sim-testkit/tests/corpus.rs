@@ -596,6 +596,127 @@ fn golf_names_the_first_different_stroke_in_a_record() {
     }
 }
 
+#[test]
+fn golf_relief_refuses_a_modified_revision_and_checks_the_next_case() {
+    let work = TempDir::new();
+    let courses = workspace().join("testdata/courses");
+    let course = golf_sim_course::course::Course::open(&courses.join("test-course")).unwrap();
+    let ground = |revision: &str| {
+        object([
+            ("id", course.data().id.as_str().into()),
+            ("revision", revision.into()),
+        ])
+    };
+    let case = |id: &str, revision: &str| {
+        object([
+            ("id", id.into()),
+            ("call", "relief_area.flat".into()),
+            (
+                "input",
+                object([
+                    ("course", ground(revision)),
+                    (
+                        "point",
+                        Variant::Vector3(Components {
+                            values: [3.0, 9.0, 4.0],
+                            width: FloatWidth::Double,
+                        }),
+                    ),
+                ]),
+            ),
+            (
+                "output",
+                Variant::Vector2(Components {
+                    values: [3.0, 4.0],
+                    width: FloatWidth::Double,
+                }),
+            ),
+        ])
+    };
+    let path = work.0.join("relief.bin");
+    write_fixture(
+        &path,
+        &fixture(
+            "rules/relief",
+            vec![
+                case("edited", "synthetic-edit"),
+                case("baked", course.revision()),
+            ],
+        ),
+    );
+    let run =
+        golf_sim_testkit::corpus::FixtureRun::read(&path, None, std::slice::from_ref(&courses))
+            .unwrap();
+    let result = run.check().unwrap();
+    assert_eq!(result.checked, 1);
+    assert_eq!(result.refused.len(), 1);
+    assert_eq!(result.refused[0].id, "edited");
+    assert!(
+        result
+            .to_string()
+            .contains("revision \"synthetic-edit\": 1 cases")
+    );
+    let run = golf_sim_testkit::corpus::FixtureRun::read(&path, None, &[courses]).unwrap();
+    assert_eq!(run.drift().unwrap().refused.len(), 1);
+}
+
+#[test]
+fn golf_names_the_companion_layout_and_reports_bad_information_levels_per_case() {
+    let work = TempDir::new();
+    let record = work.0.join("records/holes/fixture.bin");
+    let advice = work.0.join("hole/advice/fixture.bin");
+    for path in [&record, &advice] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+    write_fixture(&record, &fixture("records/holes", vec![]));
+    let missing = Command::new(golf_binary())
+        .current_dir(&work.0)
+        .args(["corpus", "check"])
+        .arg(&record)
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    let message = text(&missing.stderr);
+    assert!(
+        message.contains("<root>/rules/transitions/fixture.bin"),
+        "{message}"
+    );
+    assert!(
+        message.contains("<root>/records/holes/fixture.bin"),
+        "{message}"
+    );
+
+    let case = |id: &str, input| {
+        object([
+            ("id", id.into()),
+            ("call", "hole_session.advice".into()),
+            ("input", input),
+            ("output", Variant::Nil),
+        ])
+    };
+    write_fixture(
+        &advice,
+        &fixture(
+            "hole/advice",
+            vec![
+                case(
+                    "synthetic/address/000",
+                    object([("info_level", 42_i64.into())]),
+                ),
+                case("synthetic/address/001", object([])),
+            ],
+        ),
+    );
+    let error = golf_sim_testkit::corpus::FixtureRun::read(&advice, None, &[])
+        .unwrap()
+        .check()
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unknown information level 42"), "{error}");
+    assert!(error.contains("input.info_mode"), "{error}");
+    assert!(error.contains("failed 2 cases"), "{error}");
+}
+
 fn fixture_paths(root: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(root).unwrap() {

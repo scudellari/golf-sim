@@ -6,7 +6,7 @@ use golf_sim::{
     records::hole::{DecisionKind, Entry},
 };
 use golf_sim_base::{
-    PromptKind, Real,
+    PromptKind, Real, Vec3,
     corpus::{self, Tolerance},
     variant::{Dict, Variant},
 };
@@ -15,13 +15,15 @@ use golf_sim_course::course::Course;
 use crate::{
     corpus::{
         FixtureRun, Result,
-        projection::rows,
+        physics::models::{ModelProbe, Versions},
+        projection::{Projected, rows},
         rules::{self, OPTIONS, PROMPTS},
     },
     reference_records::ReferenceEntry,
+    tolerance::{CaseOutcome, FieldDeparture},
 };
 
-use super::{Pair, dict, exact_stroke, get, id, integer, read_record, replay_action};
+use super::{dict, exact_stroke, get, id, integer, read_record, replay_action, vector};
 
 const POSITION_M: Real = 0.05;
 
@@ -29,7 +31,7 @@ pub(in crate::corpus) fn project(
     fixture: &mut FixtureRun,
     header: &Dict,
     drift: bool,
-) -> Result<Vec<Pair>> {
+) -> Result<Vec<Projected>> {
     let companion = fixture.companion("rules/transitions")?;
     let mut by_record = BTreeMap::<_, Vec<_>>::new();
     for row in rows(companion.as_dict().unwrap()) {
@@ -37,16 +39,22 @@ pub(in crate::corpus) fn project(
             by_record.entry(record).or_default().push(row);
         }
     }
-    rows(header)
+    Ok(rows(header)
         .map(|case| {
             let course = fixture.require_course(case)?;
             let transitions = by_record.get(id(case)).map_or(&[][..], Vec::as_slice);
-            replay(case, &course, transitions, drift)
+            replay(case, &course, transitions, fixture.stroke_models, drift)
         })
-        .collect()
+        .collect())
 }
 
-fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool) -> Result<Pair> {
+fn replay(
+    case: &Dict,
+    course: &Arc<Course>,
+    transitions: &[&Dict],
+    models: Versions,
+    drift: bool,
+) -> Projected {
     let id = id(case);
     let reference = read_record(case, course)?;
     let mut hole = Hole::start(Arc::clone(course), reference.setup)?;
@@ -56,56 +64,73 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
         expected_fields.push((name.clone(), expected));
         actual_fields.push((name, actual));
     };
-    let mut stopped = false;
+    let mut departures = Vec::new();
     let mut previous_rules = None;
+    let mut stopped = false;
     for (index, entry) in reference.entries.into_iter().enumerate() {
         let at = format!("{id}/entries[{index}]");
-        let (row, stroke) = match entry {
+        let mut change = None;
+        let row = match entry {
             ReferenceEntry::Stroke(facts) => {
-                let row = transition(
-                    transitions,
-                    "rules.after_stroke",
-                    |input| integer(get(input, "attempt")) == facts.attempt,
-                    &at,
-                )?;
-                let outcome = &hole
-                    .act(exact_stroke(&facts))
+                let attempt = facts.attempt;
+                let row = transitions.iter().copied().find(|row| {
+                    get(row, "call").as_str() == Some("rules.after_stroke")
+                        && integer(get(dict(row, "input"), "attempt")) == attempt
+                });
+                let expected = row.map(|row| dict(dict(row, "input"), "outcome"));
+                let mut probe = ModelProbe::default();
+                let stroke = hole
+                    .act_with_probe(exact_stroke(&facts), &mut probe)
                     .map_err(|error| format!("{at}: {error}"))?
                     .stroke
-                    .ok_or_else(|| format!("{at}: missing stroke result"))?
-                    .outcome;
+                    .ok_or_else(|| format!("{at}: missing stroke result"))?;
+                let outcome = &stroke.outcome;
+                if let Some(expected) = expected {
+                    let start = vector(expected, "start");
+                    if let Some(difference) = position_difference("start", start, outcome.start) {
+                        return Err(format!("{at}.{difference}").into());
+                    }
+                }
                 let Entry::Stroke(actual) = hole.record().entries.last().unwrap() else {
                     return Err(format!("{at}: missing stroke").into());
                 };
-                let expected = dict(dict(row, "input"), "outcome");
-                let differences = [
-                    ("end", outcome.end as i64, integer(get(expected, "end"))),
-                    (
-                        "rest_surface",
-                        outcome.rest_surface as i64,
-                        integer(get(expected, "rest_surface")),
-                    ),
-                    (
-                        "lie.surface",
-                        actual.facts.lie.surface as i64,
-                        facts.lie.surface as i64,
-                    ),
-                ]
-                .into_iter()
-                .filter(|&(_, actual, expected)| actual != expected)
-                .map(|(field, actual, expected)| format!("{field} {expected} -> {actual}"))
-                .collect::<Vec<_>>();
-                if !differences.is_empty() {
-                    let name = format!("stroke {}: {}", facts.attempt, differences.join(", "));
-                    add(name, Variant::Bool(true), Variant::Bool(false));
+                let mut difference = first_stroke_difference(
+                    expected,
+                    facts.lie.surface as i64,
+                    actual.facts.lie.surface as i64,
+                    outcome.end as i64,
+                    outcome.rest_surface as i64,
+                );
+                for (field, expected, actual) in [
+                    ("rest", facts.rest, outcome.rest),
+                    ("lie_spot", facts.lie.spot, actual.facts.lie.spot),
+                ] {
+                    if drift {
+                        add(
+                            format!("stroke_{attempt}_{field}"),
+                            rules::point_value(expected),
+                            rules::point_value(actual),
+                        );
+                    }
+                    if difference.is_none() {
+                        difference = position_difference(field, expected, actual);
+                    }
+                }
+                change = models.record_change(probe);
+                if let Some(difference) = difference {
+                    match record_departure(id, attempt, &difference, change) {
+                        Ok(departure) => departures.push(departure),
+                        Err(error) if !drift => return Err(error),
+                        Err(_) => add(
+                            format!("stroke {attempt}: {difference}"),
+                            Variant::Bool(true),
+                            Variant::Bool(false),
+                        ),
+                    }
                     stopped = true;
                     break;
                 }
-                let positions = [
-                    ("rest", facts.rest, outcome.rest),
-                    ("lie_spot", facts.lie.spot, actual.facts.lie.spot),
-                ];
-                (row, Some((facts.attempt, positions)))
+                row
             }
             ReferenceEntry::Decision(decision) => {
                 let call = match decision.kind {
@@ -140,36 +165,38 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
                         })
                         == last_attempt
                 });
-                let first = candidates
-                    .next()
-                    .ok_or_else(|| format!("{at}: missing {call} transition"))?;
-                let row = std::iter::once(first)
-                    .chain(candidates)
-                    .find(|row| {
-                        previous_rules.is_some_and(|previous| {
-                            corpus::first_difference(previous, get(dict(row, "input"), "rules"))
-                                .is_none()
+                let row = candidates.next().map(|first| {
+                    std::iter::once(first)
+                        .chain(candidates)
+                        .find(|row| {
+                            previous_rules.is_some_and(|previous| {
+                                corpus::first_difference(previous, get(dict(row, "input"), "rules"))
+                                    .is_none()
+                            })
                         })
-                    })
-                    .unwrap_or(first);
-                let expected_ruling = Variant::Dict(decision.ruling.clone());
+                        .unwrap_or(first)
+                });
+                let expected = Variant::Dict(decision.ruling.clone());
                 hole.act(replay_action(ReferenceEntry::Decision(decision)))
                     .map_err(|error| format!("{at}: {error}"))?;
                 let Entry::Decision(actual) = hole.record().entries.last().unwrap() else {
                     return Err(format!("{at}: missing decision").into());
                 };
-                let actual_ruling = Variant::Dict(actual.ruling.clone());
-                if drift {
-                    add(
-                        format!("entry_{index}_ruling"),
-                        expected_ruling,
-                        actual_ruling,
-                    );
-                } else if let Some(path) = reference_difference(&expected_ruling, &actual_ruling) {
+                let actual = Variant::Dict(actual.ruling.clone());
+                if !drift && let Some(path) = reference_difference(&expected, &actual) {
                     return Err(format!("{at}.ruling.{path}").into());
                 }
-                (row, None)
+                if drift {
+                    add(format!("entry_{index}_ruling"), expected, actual);
+                }
+                row
             }
+        };
+        // The public recorder samples transitions to fit its fixture byte budget.
+        // The record still carries rest, lie, decisions, and final counts for every entry.
+        let Some(row) = row else {
+            previous_rules = None;
+            continue;
         };
         let snapshot = dict(row, "output");
         let expected_rules = get(snapshot, "rules");
@@ -184,45 +211,32 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
             .sum();
         let expected_strokes = rulings.len() as i64 + penalties;
         let actual_strokes = hole.rules().strokes() as i64;
-
-        let discrete = if expected_prompt != actual_prompt {
+        let difference = if expected_prompt != actual_prompt {
             Some(format!("prompt {expected_prompt:?} -> {actual_prompt:?}"))
         } else if expected_strokes != actual_strokes {
             Some(format!("strokes {expected_strokes} -> {actual_strokes}"))
         } else {
-            discrete_difference(expected_rules, &actual_rules).map(|field| format!("rules.{field}"))
+            discrete_difference(expected_rules, &actual_rules)
+                .or_else(|| reference_difference(expected_rules, &actual_rules))
+                .map(|field| format!("rules.{field}"))
         };
-        if let Some(difference) = discrete {
-            if let Some((attempt, _)) = stroke {
-                add(
-                    format!("stroke {attempt}: {difference}"),
-                    Variant::Bool(true),
-                    Variant::Bool(false),
-                );
+        if let Some(difference) = difference {
+            if get(row, "call").as_str() == Some("rules.after_stroke") {
+                let attempt = integer(get(dict(row, "input"), "attempt"));
+                match record_departure(id, attempt, &difference, change) {
+                    Ok(departure) => departures.push(departure),
+                    Err(error) if !drift => return Err(error),
+                    Err(_) => add(
+                        format!("stroke {attempt}: {difference}"),
+                        Variant::Bool(true),
+                        Variant::Bool(false),
+                    ),
+                }
                 stopped = true;
                 break;
             }
             if !drift {
                 return Err(format!("{at}: {difference}").into());
-            }
-            add(
-                format!("entry {index}: {difference}"),
-                Variant::Bool(true),
-                Variant::Bool(false),
-            );
-        }
-        if let Some((attempt, positions)) = stroke {
-            for (field, expected, actual) in positions {
-                let delta = (expected - actual).length();
-                if drift {
-                    add(
-                        format!("stroke_{attempt}_{field}"),
-                        rules::point_value(expected),
-                        rules::point_value(actual),
-                    );
-                } else if delta > POSITION_M {
-                    return Err(format!("{at}.{field} differs by {delta:.6} m").into());
-                }
             }
         }
         if drift {
@@ -231,8 +245,6 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
                 expected_rules.clone(),
                 actual_rules,
             );
-        } else if let Some(path) = reference_difference(expected_rules, &actual_rules) {
-            return Err(format!("{at}.rules.{path}").into());
         }
     }
     if !stopped {
@@ -267,19 +279,58 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
                 .collect(),
         ))
     };
-    Ok((snapshot(expected_fields), snapshot(actual_fields)))
+    Ok((
+        snapshot(expected_fields),
+        CaseOutcome::Compared {
+            actual: snapshot(actual_fields),
+            departures,
+        },
+    ))
 }
 
-fn transition<'a>(
-    rows: &[&'a Dict],
-    call: &str,
-    matches: impl Fn(&Dict) -> bool,
-    at: &str,
-) -> Result<&'a Dict> {
-    rows.iter()
-        .copied()
-        .find(|row| get(row, "call").as_str() == Some(call) && matches(dict(row, "input")))
-        .ok_or_else(|| format!("{at}: missing {call} transition").into())
+fn first_stroke_difference(
+    expected: Option<&Dict>,
+    expected_lie: i64,
+    actual_lie: i64,
+    end: i64,
+    rest_surface: i64,
+) -> Option<String> {
+    expected
+        .into_iter()
+        .flat_map(|expected| {
+            [
+                ("end", integer(get(expected, "end")), end),
+                (
+                    "rest_surface",
+                    integer(get(expected, "rest_surface")),
+                    rest_surface,
+                ),
+            ]
+        })
+        .chain([("lie.surface", expected_lie, actual_lie)])
+        .find_map(|(field, expected, actual)| {
+            (actual != expected).then(|| format!("{field} {expected} -> {actual}"))
+        })
+}
+
+fn position_difference(field: &str, expected: Vec3, actual: Vec3) -> Option<String> {
+    let delta = (expected - actual).length();
+    (delta > POSITION_M).then(|| format!("{field} differs by {delta:.6} m"))
+}
+
+fn record_departure(
+    id: &str,
+    attempt: i64,
+    difference: &str,
+    change: Option<&str>,
+) -> Result<FieldDeparture> {
+    let field = format!("stroke {attempt}: {difference}");
+    let change = change.ok_or_else(|| format!("{id}: {field}"))?;
+    Ok(FieldDeparture {
+        id: id.to_owned(),
+        field,
+        change: change.into(),
+    })
 }
 
 fn discrete_difference(expected: &Variant, actual: &Variant) -> Option<String> {
@@ -318,4 +369,46 @@ pub fn assert_replays(course: &std::sync::Arc<Course>, hole: &Hole) {
     assert_eq!(hole.rules(), replay.rules());
     assert_eq!(hole.ball_lie(), replay.ball_lie());
     assert_eq!(hole.clock_s().to_bits(), replay.clock_s().to_bits());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use golf_sim_base::{
+        digest::object,
+        trace::{Phase, Probe, Source},
+    };
+
+    #[test]
+    fn a_record_mismatch_requires_evidence_of_an_applicable_response_change() {
+        let version = |text: &str| {
+            object([(
+                "oracle",
+                object([("versions", object([("tunables.VERSION", text.into())]))]),
+            )])
+        };
+        let mut probe = ModelProbe::default();
+        probe.begin_phase(Phase::Bounce);
+        probe.value("iron_landing_load", 1.0, "", Source::Computed);
+        probe.boundary("terrain_contact_s", 1.0);
+        let models = Versions::for_fixture(version("0.9.1").as_dict().unwrap());
+        let departure = record_departure(
+            "record",
+            2,
+            "rest_surface 2 -> 3",
+            models.record_change(probe),
+        )
+        .unwrap();
+        assert_eq!(departure.field, "stroke 2: rest_surface 2 -> 3");
+        assert!(departure.change.contains("green bounce"));
+        assert!(
+            record_departure(
+                "record",
+                2,
+                "rest_surface 2 -> 3",
+                models.record_change(ModelProbe::default())
+            )
+            .is_err()
+        );
+    }
 }

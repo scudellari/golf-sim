@@ -9,11 +9,16 @@ use std::{
 
 use golf_sim_base::variant::{Array, Dict, Variant};
 
-use crate::tolerance::{Departure, Fixture};
+use crate::tolerance::{CaseOutcome, Fixture};
 
 use super::Result;
 
 pub(super) type Pair = (Variant, Variant);
+pub(super) type Projected = Result<(Variant, CaseOutcome)>;
+
+pub(super) fn compared((expected, actual): Pair) -> (Variant, CaseOutcome) {
+    (expected, actual.into())
+}
 
 pub(super) fn rows(header: &Dict) -> impl ExactSizeIterator<Item = &Dict> {
     let Some(Variant::Array(cases)) = header.get("cases") else {
@@ -26,20 +31,20 @@ pub(super) fn id(case: &Dict) -> &str {
     case.get("id").and_then(Variant::as_str).unwrap()
 }
 
-pub(super) fn replay_header(header: &Dict, listed: &BTreeMap<&str, &Departure>) -> Dict {
+pub(super) fn replay_header(header: &Dict, excluded: &BTreeMap<&str, CaseOutcome>) -> Dict {
     let mut replay = header.clone();
     let Some(Variant::Array(cases)) = replay.get_mut("cases") else {
         unreachable!("validated fixture cases");
     };
     cases
         .items
-        .retain(|case| !listed.contains_key(id(case.as_dict().unwrap())));
+        .retain(|case| !excluded.contains_key(id(case.as_dict().unwrap())));
     replay
 }
 
 pub(super) struct Projection {
     dir: PathBuf,
-    actual: Vec<Variant>,
+    outcomes: Vec<Option<std::result::Result<CaseOutcome, String>>>,
     header: Dict,
 }
 
@@ -48,24 +53,26 @@ impl Projection {
         header: &Dict,
         testdata: &Path,
         tolerance_layer: Option<&str>,
-        pairs: impl IntoIterator<Item = Pair>,
+        pairs: impl IntoIterator<Item = Projected>,
         departures: Vec<(&str, &str)>,
-        listed: &BTreeMap<&str, &Departure>,
+        mut excluded: BTreeMap<&str, CaseOutcome>,
     ) -> Result<Self> {
         let dir = Self::scratch_dir()?;
         let mut projection = Self {
             dir,
-            actual: Vec::new(),
+            outcomes: Vec::new(),
             header: header.clone(),
         };
         fs::create_dir(projection.dir.join("testdata"))?;
         let mut cases = Vec::new();
         let mut pairs = pairs.into_iter();
         for case in rows(header) {
-            let (expected, actual) = if listed.contains_key(id(case)) {
-                (Variant::Nil, Variant::Nil)
-            } else {
-                pairs.next().ok_or("missing projected case")?
+            let (expected, outcome) = match excluded.remove(id(case)) {
+                Some(outcome) => (Variant::Nil, Ok(outcome)),
+                None => match pairs.next().ok_or("missing projected case")? {
+                    Ok((expected, outcome)) => (expected, Ok(outcome)),
+                    Err(error) => (Variant::Nil, Err(error.to_string())),
+                },
             };
             let mut case = case.entries().to_vec();
             case.retain(|(key, _)| {
@@ -74,10 +81,10 @@ impl Projection {
             case.push(("output".into(), expected));
             case.push((
                 "corpus_projection_index".into(),
-                (projection.actual.len() as i64).into(),
+                (projection.outcomes.len() as i64).into(),
             ));
             cases.push(Variant::Dict(Dict::new(case)));
-            projection.actual.push(actual);
+            projection.outcomes.push(Some(outcome));
         }
         *projection.header.get_mut("cases").unwrap() = Variant::Array(Array::new(cases));
 
@@ -126,11 +133,13 @@ impl Projection {
         Ok(projection)
     }
 
-    pub(super) fn actual(&self, case: &Dict) -> Variant {
+    pub(super) fn outcome(&mut self, case: &Dict) -> std::result::Result<CaseOutcome, String> {
         let Some(Variant::Int(index)) = case.get("corpus_projection_index") else {
             unreachable!("projected case index");
         };
-        self.actual[index.value() as usize].clone()
+        self.outcomes[index.value() as usize]
+            .take()
+            .expect("projected case evaluated once")
     }
 
     pub(super) fn fixture(&mut self) -> Fixture {

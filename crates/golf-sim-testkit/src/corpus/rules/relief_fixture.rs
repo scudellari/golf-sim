@@ -93,7 +93,7 @@ use golf_sim_course::course::Course;
 use super::ground::{CartPaths, FixtureWorld, replay_cart_path, replay_world};
 use crate::corpus::{
     FixtureRun, Result,
-    projection::{Pair, id, rows},
+    projection::{Pair, Projected, compared, id, rows},
     stroke,
 };
 
@@ -101,7 +101,7 @@ pub(in crate::corpus) fn project(
     fixture: &mut FixtureRun,
     header: &Dict,
     drift: bool,
-) -> Result<Vec<Pair>> {
+) -> Result<Vec<Projected>> {
     let mut paths = BTreeMap::<_, (Arc<Course>, CartPaths)>::new();
     let mut world_outputs = BTreeMap::new();
     let world_cases = rows(header)
@@ -110,13 +110,16 @@ pub(in crate::corpus) fn project(
     let (drops, outlines): (Vec<_>, Vec<_>) =
         world_cases.partition(|(_, case)| call(case) == "relief_ground.drop_spots");
     for (index, case) in outlines.into_iter().chain(drops) {
-        let course = fixture.require_course(case)?;
-        let start = FixtureWorld::read(dict(field(case, "input")), &course)
-            .map_err(|error| format!("{}: {error}", id(case)))?;
-        let (_, paths) = paths
-            .entry((course.data().id.clone(), course.revision().to_owned()))
-            .or_insert_with(|| (Arc::clone(&course), CartPaths::default()));
-        world_outputs.insert(index, replay_world(case, &start, &course, paths));
+        let pair = (|| -> Result<Pair> {
+            let course = fixture.require_course(case)?;
+            let start = FixtureWorld::read(dict(field(case, "input")), &course)
+                .map_err(|error| format!("{}: {error}", id(case)))?;
+            let (_, paths) = paths
+                .entry((course.data().id.clone(), course.revision().to_owned()))
+                .or_insert_with(|| (Arc::clone(&course), CartPaths::default()));
+            Ok(replay_world(case, &start, &course, paths))
+        })();
+        world_outputs.insert(index, pair);
     }
 
     let mut dependent = 0;
@@ -124,7 +127,7 @@ pub(in crate::corpus) fn project(
         .enumerate()
         .map(|(index, case)| {
             if let Some(pair) = world_outputs.remove(&index) {
-                return Ok(pair);
+                return pair;
             }
 
             let output = field(case, "output");
@@ -182,7 +185,8 @@ pub(in crate::corpus) fn project(
             }
             Ok((expected, actual))
         })
-        .collect::<Result<Vec<_>>>()?;
+        .map(|pair| pair.map(compared))
+        .collect();
     if dependent != 0 {
         println!("Compared {dependent} cases with computed cart-path outlines.");
     }

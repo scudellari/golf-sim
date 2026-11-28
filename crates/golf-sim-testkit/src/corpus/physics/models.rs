@@ -24,8 +24,14 @@ impl Versions {
         }
     }
 
-    fn predates(self, model: Version) -> bool {
-        self.recorded.is_some_and(|earlier| earlier < model) && model <= self.current
+    fn applies(self, model: Version) -> bool {
+        // These three responses are exclusive to golf-sim.
+        self.recorded.is_some() && model <= self.current
+    }
+
+    pub(in crate::corpus) fn record_change(self, probe: ModelProbe) -> Option<&'static str> {
+        self.first_change(probe)
+            .map(|first| first.response.change())
     }
 
     pub(in crate::corpus) fn run(
@@ -38,25 +44,28 @@ impl Versions {
     }
 
     fn classify(self, probe: ModelProbe, actual: Variant) -> CaseOutcome {
-        let changes = [
-            (probe.flagstick, (0, 9, 0), Response::Flagstick),
-            (probe.slope, (0, 10, 0), Response::SlopeCapture),
-            (probe.green, (0, 11, 0), Response::GreenBounce),
-        ];
-        let first = changes
-            .into_iter()
-            .filter(|(_, version, _)| self.predates(*version))
-            .filter_map(|(time, _, response)| time.map(|time| (time, response)))
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((time, response)) = first {
+        if let Some(first) = self.first_change(probe) {
+            let change = first.response.change();
             CaseOutcome::ModelDeparture {
                 actual,
-                first: AffectedEvent { time, response },
-                change: response.change(),
+                first,
+                change,
             }
         } else {
             actual.into()
         }
+    }
+
+    fn first_change(self, probe: ModelProbe) -> Option<AffectedEvent> {
+        [
+            (probe.flagstick, (0, 9, 0), Response::Flagstick),
+            (probe.slope, (0, 10, 0), Response::SlopeCapture),
+            (probe.green, (0, 11, 0), Response::GreenBounce),
+        ]
+        .into_iter()
+        .filter(|(_, version, _)| self.applies(*version))
+        .filter_map(|(time, _, response)| time.map(|time| AffectedEvent { time, response }))
+        .min_by(|a, b| a.time.total_cmp(&b.time))
     }
 }
 
@@ -298,7 +307,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_real_ground_flagstick_contact_marks_only_an_older_fixture() {
+    fn a_real_ground_flagstick_contact_marks_both_reference_versions() {
         use golf_sim_base::{Surface, Vec3};
         use golf_sim_physics::{
             integrator::{self, Options},
@@ -349,7 +358,10 @@ mod tests {
             matches!(run((0, 8, 0), true), CaseOutcome::ModelDeparture { change, .. }
             if change == "physics 0.9.0: flagstick rim response")
         );
-        assert!(matches!(run((0, 9, 0), true), CaseOutcome::Compared { .. }));
+        assert!(matches!(
+            run((0, 9, 1), true),
+            CaseOutcome::ModelDeparture { .. }
+        ));
         assert!(matches!(
             run((0, 8, 0), false),
             CaseOutcome::Compared { .. }
@@ -433,7 +445,7 @@ mod tests {
             run(Some((0, 8, 0)), 1.0),
             CaseOutcome::ModelDeparture { change, .. } if change.contains("green bounce")
         ));
-        for (recorded, load) in [(None, 1.0), (Some((0, 11, 0)), 1.0), (Some((0, 8, 0)), 0.0)] {
+        for (recorded, load) in [(None, 1.0), (Some((0, 8, 0)), 0.0)] {
             assert!(matches!(run(recorded, load), CaseOutcome::Compared { .. }));
         }
     }
