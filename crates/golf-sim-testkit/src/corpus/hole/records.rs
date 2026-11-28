@@ -11,7 +11,10 @@ use golf_sim_base::{
     trace::NoProbe,
     variant::{Dict, Variant},
 };
-use golf_sim_conditions::lies::BallLie;
+use golf_sim_conditions::{
+    lies::BallLie,
+    wear::{WearMark, WearMarkKind},
+};
 use golf_sim_course::course::Course;
 use golf_sim_physics::values::{Cup, EndReason};
 use golf_sim_stroke::{
@@ -98,14 +101,43 @@ fn replay(
     let playbacks = recorded_playbacks(&input, reference.dictionary())?;
     let transitions = transitions
         .iter()
-        .map(|row| {
+        .enumerate()
+        .map(|(index, row)| {
             let fields = Fields {
                 dict: row,
-                prefix: "transition.".into(),
+                prefix: format!("transition[{index}]."),
             };
-            Ok((fields.read("call", "string", Variant::as_str)?, fields))
+            let call = fields.read("call", "string", Variant::as_str)?;
+            check_transition_fields(call, &fields)?;
+            Ok((call, fields))
         })
         .collect::<Result<Vec<_>>>()?;
+    let mut stroke_rows = BTreeMap::new();
+    for (call, row) in &transitions {
+        if *call == "rules.start_hole" {
+            let input = row.nested("input")?;
+            if let Some(diff) =
+                position_difference("tee_spot", input.point("tee_spot")?, hole.rules().tee)
+            {
+                return Err(format!("{}{diff}", input.prefix).into());
+            }
+            if let Some(diff) = rules_difference(row, &hole)? {
+                return Err(diff.into());
+            }
+        }
+        if *call == "rules.after_stroke" {
+            let input = row.nested("input")?;
+            let attempt = input.integer("attempt")?;
+            if stroke_rows.insert(attempt, row).is_some() {
+                return Err(format!("{}attempt: duplicate stroke transition", input.prefix).into());
+            }
+            if !reference.entries.iter().any(
+                |entry| matches!(entry, ReferenceEntry::Stroke(facts) if facts.attempt == attempt),
+            ) {
+                return Err(format!("{}attempt: no matching recorded stroke", input.prefix).into());
+            }
+        }
+    }
     let mut expected_fields = Vec::new();
     let mut actual_fields = Vec::new();
     let mut add = |name: String, expected: Variant, actual: Variant| {
@@ -122,24 +154,34 @@ fn replay(
         let row = match entry {
             ReferenceEntry::Stroke(facts) => {
                 let attempt = facts.attempt;
-                let mut row = None;
-                for (call, fields) in &transitions {
-                    if *call == "rules.after_stroke"
-                        && fields.nested("input")?.integer("attempt")? == attempt
-                    {
-                        row = Some(fields);
-                        break;
-                    }
-                }
+                let row = stroke_rows.get(&attempt).copied();
+                let playback = playbacks.get(&attempt);
                 let recorded_outcome = if let Some(row) = row {
+                    check_input_rules(row, &hole)?;
                     let input = row.nested("input")?;
-                    let expected_rules = input.read("rules", "dictionary", checked_dict)?;
-                    if let Some(path) =
-                        reference_difference(expected_rules, &rules::rules_value(hole.rules()))
-                    {
-                        return Err(format!("{at}.input.rules.{path}").into());
+                    check_stroke_context(&input, &hole, course)?;
+                    let fields = input.nested("outcome")?;
+                    let outcome = read_outcome(&fields)?;
+                    if let Some(diff) = position_difference("rest", outcome.rest, facts.rest) {
+                        return Err(
+                            format!("{}{diff} from recorded stroke rest", fields.prefix).into()
+                        );
                     }
-                    Some(read_outcome(&input.nested("outcome")?)?)
+                    if let Some(playback) = playback {
+                        for (field, agrees) in [
+                            ("end", playback.end == outcome.end),
+                            ("rest_surface", playback.surface == outcome.rest_surface),
+                        ] {
+                            if !agrees {
+                                return Err(format!(
+                                    "{}{field}: differs from recorded playback",
+                                    fields.prefix
+                                )
+                                .into());
+                            }
+                        }
+                    }
+                    Some((fields, outcome))
                 } else {
                     None
                 };
@@ -148,7 +190,6 @@ fn replay(
                 {
                     return Err(format!("{at}.input.{difference}").into());
                 }
-                let playback = playbacks.get(&attempt);
                 let before = (followed_recording || playback.is_some()).then(|| hole.clone());
                 let mut probe = ModelProbe::default();
                 let stroke = hole
@@ -157,11 +198,20 @@ fn replay(
                     .stroke
                     .ok_or_else(|| format!("{at}: missing stroke result"))?;
                 let outcome = &stroke.outcome;
-                if let Some(expected) = &recorded_outcome
-                    && let Some(difference) =
+                if let Some((fields, expected)) = &recorded_outcome {
+                    if let Some(difference) =
                         position_difference("start", expected.start, outcome.start)
-                {
-                    return Err(format!("{at}.{difference}").into());
+                    {
+                        return Err(format!("{}{difference}", fields.prefix).into());
+                    }
+                    if let Some(difference) = number_difference(
+                        "ball_radius_m",
+                        expected.ball_radius_m,
+                        outcome.ball_radius_m,
+                        1e-6,
+                    ) {
+                        return Err(format!("{}{difference}", fields.prefix).into());
+                    }
                 }
                 let Entry::Stroke(actual) = hole.record().entries.last().unwrap() else {
                     return Err(format!("{at}: missing stroke").into());
@@ -232,8 +282,21 @@ fn replay(
                 {
                     return Err(format!("{at}.{difference}").into());
                 }
-                let difference = first_outcome_difference(recorded_outcome.as_ref(), outcome)
+                let difference = recorded_outcome
+                    .as_ref()
+                    .and_then(|(fields, expected)| {
+                        first_outcome_difference(expected, outcome).map(
+                            |(field, expected, actual)| {
+                                format!("{field} {expected} -> {actual} ({}{field})", fields.prefix)
+                            },
+                        )
+                    })
                     .or_else(|| position_difference("rest", facts.rest, outcome.rest))
+                    .or_else(|| {
+                        recorded_outcome.as_ref().and_then(|(fields, expected)| {
+                            other_outcome_difference(fields, expected, outcome)
+                        })
+                    })
                     .or_else(|| lie_difference(facts.lie, lie))
                     .or(row
                         .map(|row| rules_difference(row, &hole))
@@ -253,15 +316,9 @@ fn replay(
                     }
                 }
                 if let Some(difference) = difference {
-                    let change = playback.zip(recorded_outcome.as_ref()).and_then(
-                        |(playback, reference)| {
+                    let change = if recorded_outcome.is_some() {
+                        playback.and_then(|playback| {
                             let cup = hole.record().setup.cup(course)?;
-                            if position_difference("rest", reference.rest, facts.rest).is_some()
-                                || playback.surface != reference.rest_surface
-                                || playback.end != reference.end
-                            {
-                                return None;
-                            }
                             models.first_change(probe)?.record_change(
                                 playback.fields.dict,
                                 &stroke.playback,
@@ -271,8 +328,10 @@ fn replay(
                                 },
                                 outcome.ball_radius_m,
                             )
-                        },
-                    );
+                        })
+                    } else {
+                        None
+                    };
                     if change.is_some() {
                         let setup = &hole.record().setup;
                         let world = setup
@@ -307,7 +366,8 @@ fn replay(
                 if followed_recording {
                     let mut continuation =
                         before.expect("recorded continuation has a pre-stroke state");
-                    let mut recorded_outcome = recorded_outcome.unwrap_or_else(|| outcome.clone());
+                    let mut recorded_outcome =
+                        recorded_outcome.map_or_else(|| outcome.clone(), |(_, outcome)| outcome);
                     recorded_outcome.rest = facts.rest;
                     continuation
                         .apply_recorded_stroke(actual.clone(), &recorded_outcome, facts.lie)
@@ -371,6 +431,10 @@ fn replay(
                     }
                 }
                 let row = matching.or(first);
+                if let Some(row) = row {
+                    check_input_rules(row, &hole)?;
+                    check_decision_input(row, decision, reference.dictionary(), course)?;
+                }
                 let expected = Variant::Dict(decision.ruling.clone());
                 hole.act(replay_action(ReferenceEntry::Decision(decision.clone())))
                     .map_err(|error| format!("{at}: {error}"))?;
@@ -522,7 +586,15 @@ fn ignored_record_field(path: &str) -> bool {
 fn same_at(path: &str, recorded: &Variant, other: Option<&Variant>) -> Result<()> {
     let other = other.ok_or_else(|| format!("{path}: missing matching recorded field"))?;
     if let Some(difference) = corpus::first_difference(recorded, other) {
-        return Err(format!("{path}: {difference} differs from matching recorded field").into());
+        let dot = if difference.starts_with('[') || difference == "$" {
+            ""
+        } else {
+            "."
+        };
+        let difference = if difference == "$" { "" } else { &difference };
+        return Err(
+            format!("{path}{dot}{difference}: differs from matching recorded field").into(),
+        );
     }
     Ok(())
 }
@@ -789,6 +861,18 @@ fn audit_fields(
                 }
                 Ok(())
             }
+            Variant::Array(array) if key.starts_with("transition.") && !array.items.is_empty() => {
+                for (index, value) in array.items.iter().enumerate() {
+                    let path = format!("{path}[{index}]");
+                    let pattern = format!("{key}[*]");
+                    if let Some(fields) = value.as_dict() {
+                        audit_fields(fields, &path, &pattern, classified)?;
+                    } else if !classified(&pattern, value) {
+                        return Err(unclassified(&path));
+                    }
+                }
+                Ok(())
+            }
             Variant::Array(array) if !array.items.is_empty() => Err(unclassified(path)),
             _ => classified(&key, value)
                 .then_some(())
@@ -902,6 +986,445 @@ fn choice<T: Copy>(fields: &Fields<'_>, key: &str, choices: &[T]) -> Result<T> {
         .ok_or_else(|| format!("{}{key}: unknown value {value}", fields.prefix).into())
 }
 
+fn check_transition_fields(call: &str, row: &Fields<'_>) -> Result<()> {
+    let (inputs, step): (&[&str], bool) = match call {
+        "rules.start_hole" => (&["tee_spot"], true),
+        "rules.after_stroke" => (
+            &["rules", "outcome", "legal", "hole", "attempt", "doubtful"],
+            true,
+        ),
+        "rules.status" => (&["outcome", "legal"], false),
+        "rules.consequence" => (&["found"], false),
+        "rules.provisional_available" | "rules.penalty_options" => (&["rules"], false),
+        "rules.unplayable_options" => (&["rules", "in_bunker", "in_penalty"], false),
+        "rules.relief_available" => (&["rules", "legal", "area", "condition"], false),
+        "rules.embedded_available" => (&["rules", "legal", "area"], false),
+        "rules.go_forward" | "rules.choose_penalty" | "rules.declare_provisional" => {
+            (&["rules", "area", "from_area"], true)
+        }
+        "rules.declare_unplayable" => (&["rules", "legal", "area", "from_area"], true),
+        "rules.ask_relief" | "rules.embedded_relief" => (&["rules", "legal", "area"], true),
+        "rules.after_drop" => (
+            &["rules", "legal", "drop", "course", "setup", "world"],
+            true,
+        ),
+        "rules.place" => (&["rules", "spot", "course", "setup", "world"], true),
+        _ => return Err(format!("{}call: unknown call {call:?}", row.prefix).into()),
+    };
+    audit_fields(
+        row.dict,
+        row.prefix.trim_end_matches('.'),
+        "transition",
+        &|path, value| {
+            let path = path.strip_prefix("transition.").unwrap();
+            if let Some(path) = path.strip_prefix("input.") {
+                let key = path.split('.').next().unwrap();
+                return inputs.contains(&key) && transition_input_field(path, value);
+            }
+            if step {
+                if let Some(path) = path.strip_prefix("output.rules.") {
+                    return rules_field(path, value);
+                }
+                if let Some(path) = path.strip_prefix("output.prompt.ruling.") {
+                    return ruling_field(path, value);
+                }
+                if path == "output.prompt.ruling" {
+                    return matches!(value, Variant::Nil);
+                }
+                if path == "output.prompt" {
+                    return matches!(value, Variant::Dict(_));
+                }
+                if path == "output.prompt.kind" {
+                    return matches!(value, Variant::Int(_));
+                }
+                if path == "output.refusal" {
+                    return value.as_str().is_some();
+                }
+            } else {
+                // These queries have no separate action in hole replay. Their schema is
+                // still audited, and their behaviour belongs to the transitions runner.
+                return match call {
+                    "rules.status" | "rules.consequence" => {
+                        path == "output" && matches!(value, Variant::Int(_))
+                    }
+                    "rules.unplayable_options" | "rules.penalty_options" => matches!(
+                        (path, value),
+                        ("output[*]", Variant::Int(_)) | ("output", Variant::Array(_))
+                    ),
+                    _ => path == "output" && matches!(value, Variant::Bool(_)),
+                } || matches!(path, "call" | "id") && value.as_str().is_some();
+            }
+            matches!(path, "call" | "id") && value.as_str().is_some()
+        },
+    )?;
+    if step {
+        let output = row.nested("output")?;
+        let rules = output.nested("rules")?;
+        let rulings = array(&rules, "rulings")?;
+        let prompt = output.nested("prompt")?;
+        let expected_kind = match rulings.last() {
+            Some(ruling) => {
+                let ruling = ruling
+                    .as_dict()
+                    .ok_or_else(|| format!("{}rulings: expected dictionaries", rules.prefix))?;
+                match ruling.get("next") {
+                    Some(Variant::Int(n)) => match n.value() {
+                        0 => PromptKind::Done,
+                        1 | 3 | 6 | 8 => PromptKind::Play,
+                        2 => PromptKind::MaybeLost,
+                        4 => PromptKind::Drop,
+                        5 => PromptKind::Place,
+                        7 => PromptKind::Choose,
+                        _ => {
+                            return Err(format!(
+                                "{}rulings: unknown next consequence",
+                                rules.prefix
+                            )
+                            .into());
+                        }
+                    },
+                    _ => {
+                        return Err(
+                            format!("{}rulings: missing next consequence", rules.prefix).into()
+                        );
+                    }
+                }
+            }
+            None => PromptKind::Play,
+        };
+        if choice(&prompt, "kind", PROMPTS)? != expected_kind {
+            return Err(
+                format!("{}kind: disagrees with output.rules.rulings", prompt.prefix).into(),
+            );
+        }
+        if let Some(ruling) = prompt.dict.get("ruling") {
+            same_at(
+                &format!("{}ruling", prompt.prefix),
+                ruling,
+                Some(rulings.last().unwrap_or(&Variant::Nil)),
+            )?;
+        }
+        if output
+            .dict
+            .get("refusal")
+            .and_then(Variant::as_str)
+            .is_some_and(|refusal| !refusal.is_empty())
+            && let Some(input_rules) = row.nested("input")?.dict.get("rules")
+        {
+            same_at(
+                &format!("{}rules", output.prefix),
+                output.get("rules")?,
+                Some(input_rules),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn transition_input_field(path: &str, value: &Variant) -> bool {
+    if let Some(path) = path.strip_prefix("rules.") {
+        return rules_field(path, value);
+    }
+    if let Some(path) = path.strip_prefix("outcome.") {
+        return matches!(
+            (path, value),
+            (
+                "end" | "rest_surface" | "marks[*].kind" | "marks[*].surface",
+                Variant::Int(_)
+            ) | (
+                "start" | "rest" | "penalty_entry" | "marks[*].start" | "marks[*].end",
+                Variant::Vector3(_),
+            ) | (
+                "ball_radius_m" | "carry_m" | "total_m" | "marks[*].depth_m",
+                Variant::Float(_)
+            ) | ("embedded", Variant::Bool(_))
+                | ("marks", Variant::Array(_))
+        );
+    }
+    if let Some(path) = path.strip_prefix("area.") {
+        return area_field(path, value);
+    }
+    if let Some(path) = path.strip_prefix("world.") {
+        return world_descriptor_field(path, value);
+    }
+    if let Some(path) = path.strip_prefix("setup.") {
+        return setup_field(path, value);
+    }
+    matches!(
+        (path, value),
+        ("attempt" | "found" | "from_area", Variant::Int(_))
+            | ("doubtful" | "in_bunker" | "in_penalty", Variant::Bool(_))
+            | (
+                "tee_spot" | "hole" | "spot" | "drop.first" | "drop.rest",
+                Variant::Vector3(_)
+            )
+            | ("area", Variant::Nil)
+            | (
+                "legal.course.id"
+                    | "legal.course.revision"
+                    | "course.id"
+                    | "course.revision"
+                    | "condition.name",
+                Variant::String(_)
+            )
+            | (
+                "legal.in_bounds"
+                    | "legal.out_of_bounds"
+                    | "legal.lost_ball"
+                    | "legal.bunkers"
+                    | "legal.penalty_areas",
+                Variant::Array(_)
+            )
+            | (
+                "legal.in_bounds[*]"
+                    | "legal.out_of_bounds[*]"
+                    | "legal.lost_ball[*]"
+                    | "legal.bunkers[*]"
+                    | "legal.penalty_areas[*].outline"
+                    | "condition.outline",
+                Variant::PackedVector2Array(_)
+            )
+            | ("legal.penalty_areas[*].red", Variant::Bool(_))
+    )
+}
+
+fn rules_field(path: &str, value: &Variant) -> bool {
+    match path.strip_prefix("rulings[*].") {
+        Some(path) => ruling_field(path, value),
+        None => matches!(
+            (path, value),
+            ("tee", Variant::Vector3(_)) | ("rulings", Variant::Array(_))
+        ),
+    }
+}
+
+fn ruling_field(path: &str, value: &Variant) -> bool {
+    if let Some(path) = path.strip_prefix("provisional.") {
+        return rules_field(path, value);
+    }
+    if let Some(path) = path.strip_prefix("relief.") {
+        return area_field(path, value);
+    }
+    matches!(
+        (path, value),
+        (
+            "status" | "next" | "attempt" | "drops" | "penalty_strokes",
+            Variant::Int(_)
+        ) | (
+            "embedded" | "playable_in_penalty_area" | "provisional_from_last" | "penalty_area.red",
+            Variant::Bool(_)
+        ) | (
+            "from" | "rest" | "spot" | "place_at" | "penalty_entry",
+            Variant::Vector3(_)
+        ) | ("relief" | "penalty_area" | "provisional", Variant::Nil)
+            | ("penalty_area.outline", Variant::PackedVector2Array(_))
+    )
+}
+
+fn area_field(path: &str, value: &Variant) -> bool {
+    matches!(
+        (path, value),
+        ("option" | "required_area", Variant::Int(_))
+            | ("reference" | "hole", Variant::Vector3(_))
+            | ("club_length_m" | "ball_radius_m", Variant::Float(_))
+            | (
+                "bunker"
+                    | "tee"
+                    | "green"
+                    | "footprint"
+                    | "penalty_area.outline"
+                    | "condition.outline",
+                Variant::PackedVector2Array(_)
+            )
+            | ("green_placement" | "penalty_area.red", Variant::Bool(_))
+            | ("penalty_area" | "condition", Variant::Nil)
+            | ("condition.name", Variant::String(_))
+    )
+}
+
+fn setup_field(path: &str, value: &Variant) -> bool {
+    matches!(
+        (path, value),
+        ("cup_id" | "pin_zone" | "tee_id", Variant::String(_))
+            | ("hole" | "seed", Variant::Int(_))
+            | (
+                "firmness"
+                    | "green_speed_m"
+                    | "humidity"
+                    | "moisture"
+                    | "pressure_pa"
+                    | "tee_time_s"
+                    | "temperature_c",
+                Variant::Float(_)
+            )
+            | ("wind_mps", Variant::Vector3(_))
+    )
+}
+
+fn world_descriptor_field(path: &str, value: &Variant) -> bool {
+    if let Some(path) = path.strip_prefix("setup.") {
+        return setup_field(path, value);
+    }
+    matches!(
+        (path, value),
+        (
+            "kind"
+                | "air.kind"
+                | "ground.kind"
+                | "course.id"
+                | "course.revision"
+                | "ground.course.id"
+                | "ground.course.revision",
+            Variant::String(_)
+        ) | (
+            "cup" | "air.air.gust_mps" | "air.air.mean_wind_mps",
+            Variant::Vector3(_)
+        ) | (
+            "clock_s"
+                | "ground.firmness"
+                | "ground.moisture"
+                | "ground.green_speed_m"
+                | "air.air.pressure_pa"
+                | "air.air.relative_humidity"
+                | "air.air.roughness_length_m"
+                | "air.air.temperature_c"
+                | "air.air.wind_reference_height_m",
+            Variant::Float(_)
+        ) | ("air.gusts", Variant::Array(_))
+    )
+}
+
+fn check_input_rules(row: &Fields<'_>, hole: &Hole) -> Result<()> {
+    let input = row.nested("input")?;
+    let expected = input.read("rules", "dictionary", checked_dict)?;
+    if let Some(path) = reference_difference(expected, &rules::rules_value(hole.rules())) {
+        return Err(format!("{}rules.{path}: differs from replay", input.prefix).into());
+    }
+    Ok(())
+}
+
+fn check_stroke_context(input: &Fields<'_>, hole: &Hole, course: &Course) -> Result<()> {
+    if let Some(doubtful) = input.dict.get("doubtful") {
+        same_at(
+            &format!("{}doubtful", input.prefix),
+            doubtful,
+            Some(&Variant::Bool(false)),
+        )?;
+    }
+    if input.dict.get("hole").is_some()
+        && let Some(cup) = hole.record().setup.cup(course)
+    {
+        let expected = input.point("hole")?;
+        if let Some(diff) = position_difference("hole", expected, cup.position) {
+            return Err(format!("{}{diff}", input.prefix).into());
+        }
+    }
+    check_course_copy(input, "legal", course)
+}
+
+fn check_course_copy(input: &Fields<'_>, parent: &str, course: &Course) -> Result<()> {
+    let identity = if parent.is_empty() {
+        input
+            .dict
+            .get("course")
+            .map(|_| input.nested("course"))
+            .transpose()?
+    } else if let Some(fields) = input.dict.get(parent).and_then(Variant::as_dict)
+        && fields.get("course").is_some()
+    {
+        Some(input.nested(parent)?.nested("course")?)
+    } else {
+        None
+    };
+    if let Some(identity) = identity {
+        for (key, expected) in [
+            ("id", course.data().id.as_str()),
+            ("revision", course.revision()),
+        ] {
+            same_at(
+                &format!("{}{key}", identity.prefix),
+                identity.get(key)?,
+                Some(&expected.into()),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn check_decision_input(
+    row: &Fields<'_>,
+    decision: &golf_sim::records::hole::DecisionEntry,
+    record: &Dict,
+    course: &Course,
+) -> Result<()> {
+    let input = row.nested("input")?;
+    if decision.kind == DecisionKind::Place {
+        same_at(
+            &format!("{}spot", input.prefix),
+            input.get("spot")?,
+            Some(&rules::point_value(decision.point)),
+        )?;
+    }
+    if decision.kind == DecisionKind::Drop {
+        let drop = input.nested("drop")?;
+        for name in ["first", "rest"] {
+            same_at(
+                &format!("{}{name}", drop.prefix),
+                drop.get(name)?,
+                decision.ruling.get(name),
+            )?;
+        }
+    }
+    if let Some(setup) = input.dict.get("setup") {
+        same_at(
+            &format!("{}setup", input.prefix),
+            setup,
+            record.get("setup"),
+        )?;
+    }
+    if let Some(world) = input.dict.get("world").and_then(Variant::as_dict)
+        && let Some(setup) = world.get("setup")
+    {
+        same_at(
+            &format!("{}world.setup", input.prefix),
+            setup,
+            record.get("setup"),
+        )?;
+    }
+    check_course_copy(&input, "", course)?;
+    check_course_copy(&input, "legal", course)?;
+    check_course_copy(&input, "world", course)?;
+    Ok(())
+}
+
+fn read_marks(fields: &Fields<'_>) -> Result<Vec<WearMark>> {
+    let marks = array(fields, "marks")?;
+    (0..marks.len())
+        .map(|index| {
+            let mark = item(fields, "marks", marks, index)?;
+            Ok(WearMark {
+                kind: choice(
+                    &mark,
+                    "kind",
+                    &[WearMarkKind::Divot, WearMarkKind::PitchMark],
+                )?,
+                start: mark.point("start")?,
+                end: mark.point("end")?,
+                depth_m: finite_number(&mark, "depth_m")?,
+                surface: choice(&mark, "surface", Surface::ALL)?,
+            })
+        })
+        .collect()
+}
+
+fn finite_number(fields: &Fields<'_>, key: &str) -> Result<Real> {
+    fields.number(key).and_then(|n| {
+        n.is_finite()
+            .then_some(n)
+            .ok_or_else(|| format!("{}{key}: expected finite number", fields.prefix).into())
+    })
+}
+
 fn read_outcome(fields: &Fields<'_>) -> Result<StrokeOutcome> {
     let no_point = [Real::INFINITY; 3];
     let penalty_entry = fields.read("penalty_entry", "Vector3", |value| match value {
@@ -921,26 +1444,39 @@ fn read_outcome(fields: &Fields<'_>) -> Result<StrokeOutcome> {
         start: fields.point("start")?,
         rest: fields.point("rest")?,
         rest_surface: choice(fields, "rest_surface", Surface::ALL)?,
-        ball_radius_m: fields.number("ball_radius_m")?,
-        carry_m: fields.number("carry_m")?,
-        total_m: fields.number("total_m")?,
+        ball_radius_m: finite_number(fields, "ball_radius_m")?,
+        carry_m: finite_number(fields, "carry_m")?,
+        total_m: finite_number(fields, "total_m")?,
         embedded: fields.read("embedded", "boolean", |value| match value {
             Variant::Bool(value) => Some(*value),
             _ => None,
         })?,
         penalty_entry,
-        marks: Vec::new(),
+        marks: if fields.dict.get("marks").is_some() {
+            read_marks(fields)?
+        } else {
+            Vec::new()
+        },
     })
 }
 
 fn rules_difference(row: &Fields<'_>, hole: &Hole) -> Result<Option<String>> {
     let snapshot = row.nested("output")?;
     let expected_rules = snapshot.read("rules", "dictionary", checked_dict)?;
+    if let Some(refusal) = snapshot.dict.get("refusal")
+        && refusal.as_str() != Some("")
+    {
+        return Ok(Some(format!(
+            "{}refusal: recorded refusal for an applied transition",
+            snapshot.prefix
+        )));
+    }
     let expected_prompt = choice(&snapshot.nested("prompt")?, "kind", PROMPTS)?;
     let actual_prompt = hole.prompt().kind;
     if expected_prompt != actual_prompt {
         return Ok(Some(format!(
-            "prompt {expected_prompt:?} -> {actual_prompt:?}"
+            "{}prompt.kind: {expected_prompt:?} -> {actual_prompt:?}",
+            snapshot.prefix
         )));
     }
     let rules = snapshot.nested("rules")?;
@@ -956,20 +1492,20 @@ fn rules_difference(row: &Fields<'_>, hole: &Hole) -> Result<Option<String>> {
     let actual_strokes = hole.rules().strokes() as i64;
     if expected_strokes != actual_strokes {
         return Ok(Some(format!(
-            "strokes {expected_strokes} -> {actual_strokes}"
+            "{}rules.rulings: strokes {expected_strokes} -> {actual_strokes}",
+            snapshot.prefix
         )));
     }
     let actual_rules = rules::rules_value(hole.rules());
     Ok(discrete_difference(expected_rules, &actual_rules)
         .or_else(|| reference_difference(expected_rules, &actual_rules))
-        .map(|field| format!("rules.{field}")))
+        .map(|field| format!("{}rules.{field}", snapshot.prefix)))
 }
 
 fn first_outcome_difference(
-    expected: Option<&StrokeOutcome>,
+    expected: &StrokeOutcome,
     actual: &StrokeOutcome,
-) -> Option<String> {
-    let expected = expected?;
+) -> Option<(&'static str, i64, i64)> {
     [
         ("end", expected.end as i64, actual.end as i64),
         (
@@ -979,9 +1515,57 @@ fn first_outcome_difference(
         ),
     ]
     .into_iter()
-    .find_map(|(field, expected, actual)| {
-        (actual != expected).then(|| format!("{field} {expected} -> {actual}"))
+    .find_map(|(field, expected, actual)| (actual != expected).then_some((field, expected, actual)))
+}
+
+fn number_difference(field: &str, expected: Real, actual: Real, tolerance: Real) -> Option<String> {
+    let delta = (expected - actual).abs();
+    (!delta.is_finite() || delta > tolerance).then(|| format!("{field}: {expected} -> {actual}"))
+}
+
+fn other_outcome_difference(
+    fields: &Fields<'_>,
+    expected: &StrokeOutcome,
+    actual: &StrokeOutcome,
+) -> Option<String> {
+    let diff = [
+        ("carry_m", expected.carry_m, actual.carry_m),
+        ("total_m", expected.total_m, actual.total_m),
+    ]
+    .into_iter()
+    .find_map(|(field, expected, actual)| number_difference(field, expected, actual, POSITION_M))
+    .or_else(|| (expected.embedded != actual.embedded).then(|| "embedded differs".into()))
+    .or_else(|| match (expected.penalty_entry, actual.penalty_entry) {
+        (Some(expected), Some(actual)) => position_difference("penalty_entry", expected, actual),
+        (None, None) => None,
+        _ => Some("penalty_entry differs".into()),
     })
+    .or_else(|| {
+        fields
+            .dict
+            .get("marks")
+            .and_then(|_| marks_difference(&expected.marks, &actual.marks))
+    });
+    diff.map(|diff| format!("{}{diff}", fields.prefix))
+}
+
+fn marks_difference(expected: &[WearMark], actual: &[WearMark]) -> Option<String> {
+    if expected.len() != actual.len() {
+        return Some("marks: count differs".into());
+    }
+    expected
+        .iter()
+        .zip(actual)
+        .enumerate()
+        .find_map(|(index, (expected, actual))| {
+            let difference = (expected.kind != actual.kind)
+                .then(|| "kind differs".into())
+                .or_else(|| position_difference("start", expected.start, actual.start))
+                .or_else(|| position_difference("end", expected.end, actual.end))
+                .or_else(|| number_difference("depth_m", expected.depth_m, actual.depth_m, 1e-4))
+                .or_else(|| (expected.surface != actual.surface).then(|| "surface differs".into()));
+            difference.map(|diff| format!("marks[{index}].{diff}"))
+        })
 }
 
 fn position_difference(field: &str, expected: Vec3, actual: Vec3) -> Option<String> {
@@ -1749,6 +2333,21 @@ mod tests {
             matches!(check(&finished, &playback).unwrap().1, CaseOutcome::Compared { departures, .. }
                 if departures.len() == 1 && departures[0].change.contains("flagstick"))
         );
+
+        for (path, value) in [
+            (
+                "input.outcome.rest",
+                rules::point_value(lie.spot + Vec3::new(100.0, 0.0, 0.0)),
+            ),
+            ("input.outcome.ball_radius_m", 100.0.into()),
+            ("input.outcome.future", 100.0.into()),
+        ] {
+            let bad = mutate(transition, path, Some(value));
+            let error = replay_with(&finished, shot(&playback).as_dict().unwrap().clone(), &bad)
+                .err()
+                .expect("unchecked companion field passed");
+            assert!(error.to_string().contains(path), "{error}");
+        }
 
         for path in [
             "call",
