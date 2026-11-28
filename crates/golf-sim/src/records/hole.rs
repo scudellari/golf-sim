@@ -611,10 +611,17 @@ impl DecisionEntry {
         if option < 0 {
             return Err(malformed(&fields.key("option"), "negative relief option"));
         }
+        let point = fields.raw_vector3("point")?;
+        let no_point = Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY);
+        if !(point.is_finite()
+            || matches!(kind, DecisionKind::GoForward | DecisionKind::Relief) && point == no_point)
+        {
+            return Err(wrong_type(fields.key("point"), "finite Vector3"));
+        }
         Ok(Self {
             kind,
             option,
-            point: fields.vector3("point")?,
+            point,
             footprint: footprint
                 .values
                 .iter()
@@ -754,10 +761,21 @@ impl<'a> Fields<'a> {
         };
         self.check_width(key, point.width)?;
         let [x, y] = point.values;
+        if !x.is_finite() || !y.is_finite() {
+            return Err(wrong_type(self.key(key), "finite Vector2"));
+        }
         Ok(Vec2::new(x, y))
     }
 
     pub(crate) fn vector3(&self, key: &str) -> Result<Vec3, Error> {
+        let point = self.raw_vector3(key)?;
+        if !point.is_finite() {
+            return Err(wrong_type(self.key(key), "finite Vector3"));
+        }
+        Ok(point)
+    }
+
+    fn raw_vector3(&self, key: &str) -> Result<Vec3, Error> {
         let Variant::Vector3(point) = self.get(key)? else {
             return Err(wrong_type(self.key(key), "Vector3"));
         };

@@ -299,7 +299,7 @@ impl<'a> Fields<'a> {
     }
 
     fn point(&self, key: &str) -> Result<Vec3> {
-        self.read(key, "Vector3", |value| match value {
+        self.read(key, "finite Vector3", |value| match value {
             Variant::Vector3(point) if point.values.iter().all(|v| v.is_finite()) => {
                 let [x, y, z] = point.values;
                 Some(Vec3::new(x, y, z))

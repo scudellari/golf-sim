@@ -310,10 +310,18 @@ fn compare_preview(
     hud: &Fields<'_>,
     preview: Option<&golf_sim::observe::PreviewReading>,
 ) -> Result<()> {
-    let line = hud.read("putt_line", "PackedVector3Array", |value| match value {
-        Variant::PackedVector3Array(line) => Some(line),
-        _ => None,
-    })?;
+    let line = hud.read(
+        "putt_line",
+        "PackedVector3Array with finite coordinates",
+        |value| match value {
+            Variant::PackedVector3Array(line)
+                if line.values.iter().flatten().all(|v| v.is_finite()) =>
+            {
+                Some(line)
+            }
+            _ => None,
+        },
+    )?;
     let source = match input.get("preview")? {
         Variant::Nil => None,
         _ => Some(input.nested("preview")?),

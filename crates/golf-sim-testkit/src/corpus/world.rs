@@ -64,20 +64,25 @@ fn boolean(value: &Variant) -> bool {
     *value
 }
 
-fn vector2(value: &Variant) -> Vec2 {
-    let Variant::Vector2(vector) = value else {
-        panic!("expected a Vector2");
-    };
-    let [x, y] = vector.values;
-    Vec2::new(x, y)
+fn vector2(input: &Dict, name: &str, path: &str) -> Result<Vec2, String> {
+    if let Some(Variant::Vector2(Components { values: [x, y], .. })) = input.get(name)
+        && x.is_finite()
+        && y.is_finite()
+    {
+        return Ok(Vec2::new(*x, *y));
+    }
+    Err(format!("{path}.{name}: expected a finite Vector2"))
 }
 
-fn vector3(value: &Variant) -> Vec3 {
-    let Variant::Vector3(vector) = value else {
-        panic!("expected a Vector3");
-    };
-    let [x, y, z] = vector.values;
-    Vec3::new(x, y, z)
+fn vector3(input: &Dict, name: &str, path: &str) -> Result<Vec3, String> {
+    if let Some(Variant::Vector3(vector)) = input.get(name) {
+        let [x, y, z] = vector.values;
+        let point = Vec3::new(x, y, z);
+        if point.is_finite() {
+            return Ok(point);
+        }
+    }
+    Err(format!("{path}.{name}: expected a finite Vector3"))
 }
 
 fn vector(point: Vec3) -> Variant {
@@ -91,42 +96,43 @@ fn array(values: impl IntoIterator<Item = Variant>) -> Variant {
     Variant::Array(Array::new(values.into_iter().collect()))
 }
 
-fn ground_sample(input: &Dict) -> GroundSample {
-    GroundSample {
+fn ground_sample(input: &Dict, path: &str) -> Result<GroundSample, String> {
+    Ok(GroundSample {
         surface: Surface::ALL[code(field(input, "surface"))],
         height_m: number(input, "height_m"),
-        normal: vector3(field(input, "normal")),
+        normal: vector3(input, "normal", path)?,
         firmness: number(input, "firmness"),
         moisture: number(input, "moisture"),
         green_speed_m: number(input, "green_speed_m"),
         grass_height_m: number(input, "grass_height_m"),
         grass_density: number(input, "grass_density"),
-    }
+    })
 }
 
-fn plane(input: &Dict) -> PlaneGround {
+fn plane(input: &Dict, path: &str) -> Result<PlaneGround, String> {
     assert_eq!(field(input, "kind").as_str(), Some("plane"));
     let mut ground = PlaneGround::new(
-        ground_sample(dict(field(input, "base"))),
-        vector3(field(input, "origin")),
+        ground_sample(dict(field(input, "base")), &format!("{path}.base"))?,
+        vector3(input, "origin", path)?,
     );
-    for patch in items(field(input, "patches")).iter().map(dict) {
+    for (index, patch) in items(field(input, "patches")).iter().map(dict).enumerate() {
+        let path = format!("{path}.patches[{index}]");
         ground.add_patch(
-            vector2(field(patch, "min")),
-            vector2(field(patch, "max")),
-            ground_sample(dict(field(patch, "sample"))),
+            vector2(patch, "min", &path)?,
+            vector2(patch, "max", &path)?,
+            ground_sample(dict(field(patch, "sample")), &format!("{path}.sample"))?,
         );
     }
-    for trunk in items(field(input, "trunks")).iter().map(dict) {
+    for (index, trunk) in items(field(input, "trunks")).iter().map(dict).enumerate() {
         ground.add_trunk(
-            vector2(field(trunk, "c")),
+            vector2(trunk, "c", &format!("{path}.trunks[{index}]"))?,
             number(trunk, "r"),
             number(trunk, "h"),
         );
     }
-    for canopy in items(field(input, "canopies")).iter().map(dict) {
+    for (index, canopy) in items(field(input, "canopies")).iter().map(dict).enumerate() {
         ground.add_canopy(
-            vector3(field(canopy, "c")),
+            vector3(canopy, "c", &format!("{path}.canopies[{index}]"))?,
             number(canopy, "r"),
             number(canopy, "d"),
         );
@@ -139,10 +145,20 @@ fn plane(input: &Dict) -> PlaneGround {
         };
         let polygons = items(field(zones, "polygons"));
         assert_eq!(codes.len(), polygons.len());
-        for (&kind, polygon) in codes.iter().zip(polygons) {
+        for (index, (&kind, polygon)) in codes.iter().zip(polygons).enumerate() {
             let Variant::PackedVector2Array(polygon) = polygon else {
                 panic!("expected a zone polygon");
             };
+            if !polygon
+                .values
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite())
+            {
+                return Err(format!(
+                    "{path}.zones.polygons[{index}]: expected finite coordinates"
+                ));
+            }
             let &[[x0, z0], lower_right, [x1, z1], upper_left] = polygon.values.as_slice() else {
                 panic!("expected a rectangular zone");
             };
@@ -155,29 +171,29 @@ fn plane(input: &Dict) -> PlaneGround {
             );
         }
     }
-    ground
+    Ok(ground)
 }
 
-fn air(input: &Dict) -> ConstantAir {
+fn air(input: &Dict) -> Result<ConstantAir, String> {
     assert_eq!(field(input, "kind").as_str(), Some("constant_air"));
     let sample = dict(field(input, "air"));
     let mut air = ConstantAir::new(AirSample {
         temperature_c: number(sample, "temperature_c"),
         pressure_pa: number(sample, "pressure_pa"),
         relative_humidity: number(sample, "relative_humidity"),
-        mean_wind_mps: vector3(field(sample, "mean_wind_mps")),
-        gust_mps: vector3(field(sample, "gust_mps")),
+        mean_wind_mps: vector3(sample, "mean_wind_mps", "input.world.air.air")?,
+        gust_mps: vector3(sample, "gust_mps", "input.world.air.air")?,
         wind_reference_height_m: number(sample, "wind_reference_height_m"),
         roughness_length_m: number(sample, "roughness_length_m"),
     });
-    for gust in items(field(input, "gusts")).iter().map(dict) {
+    for (index, gust) in items(field(input, "gusts")).iter().map(dict).enumerate() {
         air.add_gust(
             number(gust, "start"),
             number(gust, "end"),
-            vector3(field(gust, "gust")),
+            vector3(gust, "gust", &format!("input.world.air.gusts[{index}]"))?,
         );
     }
-    air
+    Ok(air)
 }
 
 pub(super) fn world<'a>(input: &Dict, course: Option<&'a Course>) -> Result<World<'a>, String> {
@@ -190,9 +206,11 @@ fn world_with_ground<'a>(
     shared_ground: Option<&CourseGround<'a>>,
 ) -> Result<World<'a>, String> {
     let ground = dict(field(input, "ground"));
-    let air = air(dict(field(input, "air")));
-    let cup = vector3(field(input, "cup"));
-    let cup = cup.is_finite().then_some(cup);
+    let air = air(dict(field(input, "air")))?;
+    let cup = match input.get("cup") {
+        Some(Variant::Vector3(cup)) if cup.values == [Real::INFINITY; 3] => None,
+        _ => Some(vector3(input, "cup", "input.world")?),
+    };
     let clock = number(input, "clock_s");
     Ok(match field(ground, "kind").as_str().unwrap() {
         "course_ground" => {
@@ -207,10 +225,14 @@ fn world_with_ground<'a>(
             World::on_course(ground, air, cup, clock)
         }
         "practice_ground" => {
-            let mut practice = PracticeGround::new(plane(dict(field(ground, "plane"))));
-            let gradient = vector2(field(ground, "pad_gradient"));
+            let path = "input.world.ground";
+            let mut practice = PracticeGround::new(plane(
+                dict(field(ground, "plane")),
+                "input.world.ground.plane",
+            )?);
+            let gradient = vector2(ground, "pad_gradient", path)?;
             practice.tilt_pad(
-                vector3(field(ground, "pad_centre")),
+                vector3(ground, "pad_centre", path)?,
                 Vec3::new(gradient.x, 0.0, gradient.y),
                 gradient.length(),
                 number(ground, "flat_radius_m"),
@@ -218,7 +240,13 @@ fn world_with_ground<'a>(
             );
             World::practice(practice, air, practice_lie(input)?, cup, clock)
         }
-        "plane" => World::practice(plane(ground), air, practice_lie(input)?, cup, clock),
+        "plane" => World::practice(
+            plane(ground, "input.world.ground")?,
+            air,
+            practice_lie(input)?,
+            cup,
+            clock,
+        ),
         kind => return Err(format!("input.world.ground: unknown ground {kind}")),
     })
 }
@@ -240,15 +268,11 @@ fn ball_lie(value: Option<&Variant>, path: &str) -> Result<BallLie, String> {
         _ => None,
     };
     let real = |name| match input.get(name) {
-        Some(Variant::Float(n)) => Ok(n.value()),
+        Some(Variant::Float(n)) if n.value().is_finite() => Ok(n.value()),
         _ => Err(invalid(name)),
     };
-    let Some(Variant::Vector3(spot)) = input.get("spot") else {
-        return Err(invalid("spot"));
-    };
-    let [x, y, z] = spot.values;
     Ok(BallLie {
-        spot: Vec3::new(x, y, z),
+        spot: vector3(input, "spot", path)?,
         surface: *code("surface")
             .and_then(|code| Surface::ALL.get(code))
             .ok_or_else(|| invalid("surface"))?,
@@ -286,34 +310,44 @@ fn ball_snapshot(ball: BallLie) -> Variant {
     }
 }
 
-fn wear(input: &Dict) -> Wear {
-    Wear::new(
+fn wear(input: &Dict) -> Result<Wear, String> {
+    Ok(Wear::new(
         items(field(input, "divots"))
             .iter()
             .map(dict)
-            .map(|divot| Divot {
-                hole: integer(field(divot, "hole")),
-                position: vector3(field(divot, "position")),
-                bearing_rad: number(divot, "bearing_rad"),
-                length_m: number(divot, "length_m"),
-                width_m: number(divot, "width_m"),
-                depth_m: number(divot, "depth_m"),
-                state: [DivotState::Fresh, DivotState::Old, DivotState::SandFilled]
-                    [code(field(divot, "state"))],
-                own: boolean(field(divot, "own")),
+            .enumerate()
+            .map(|(index, divot)| {
+                Ok(Divot {
+                    hole: integer(field(divot, "hole")),
+                    position: vector3(divot, "position", &format!("input.wear.divots[{index}]"))?,
+                    bearing_rad: number(divot, "bearing_rad"),
+                    length_m: number(divot, "length_m"),
+                    width_m: number(divot, "width_m"),
+                    depth_m: number(divot, "depth_m"),
+                    state: [DivotState::Fresh, DivotState::Old, DivotState::SandFilled]
+                        [code(field(divot, "state"))],
+                    own: boolean(field(divot, "own")),
+                })
             })
-            .collect(),
+            .collect::<Result<_, String>>()?,
         items(field(input, "ball_marks"))
             .iter()
             .map(dict)
-            .map(|mark| BallMark {
-                hole: integer(field(mark, "hole")),
-                position: vector3(field(mark, "position")),
-                depth_m: number(mark, "depth_m"),
-                own: boolean(field(mark, "own")),
+            .enumerate()
+            .map(|(index, mark)| {
+                Ok(BallMark {
+                    hole: integer(field(mark, "hole")),
+                    position: vector3(
+                        mark,
+                        "position",
+                        &format!("input.wear.ball_marks[{index}]"),
+                    )?,
+                    depth_m: number(mark, "depth_m"),
+                    own: boolean(field(mark, "own")),
+                })
             })
-            .collect(),
-    )
+            .collect::<Result<_, String>>()?,
+    ))
 }
 
 fn divot_snapshot(divot: &Divot) -> Variant {
@@ -476,10 +510,10 @@ pub(super) fn replay(
     let input = dict(field(case, "input"));
     let world_input = dict(field(input, "world"));
     let world = world_with_ground(world_input, course, shared_ground)?;
-    let spot = |name| vector3(field(input, name));
+    let spot = |name| vector3(input, name, "input");
     Ok(match field(case, "call").as_str().unwrap() {
         "course_ground.sample_ground" | "practice_ground.sample_ground" => {
-            let position = spot("position");
+            let position = spot("position")?;
             let sample = world.ground().sample_ground(position.x, position.z);
             record! {
                 surface: sample.surface as i64,
@@ -494,7 +528,7 @@ pub(super) fn replay(
         }
         "world.settle" => {
             let seed = Seed(integer(field(input, "seed_value")));
-            let spot = spot("spot");
+            let spot = spot("spot")?;
             let without_trace = ball_snapshot(world.settle(spot, seed, &mut NoProbe));
             let traced = ball_snapshot(world.settle(spot, seed, &mut Trace::default()));
             assert_eq!(corpus::first_difference(&without_trace, &traced), None);
@@ -502,14 +536,14 @@ pub(super) fn replay(
         }
         "world.address_lie" => {
             let footprint = dict(field(input, "footprint"));
-            let offset = |name| vector2(field(footprint, name));
+            let offset = |name| vector2(footprint, name, "input.footprint");
             let footprint = StanceFootprint {
-                lead_foot_m: offset("lead_foot_m"),
-                trail_foot_m: offset("trail_foot_m"),
-                club_entry_m: offset("club_entry_m"),
+                lead_foot_m: offset("lead_foot_m")?,
+                trail_foot_m: offset("trail_foot_m")?,
+                club_entry_m: offset("club_entry_m")?,
             };
             let ball = ball_lie(input.get("ball_lie"), "input.ball_lie")?;
-            let aim = spot("aim");
+            let aim = spot("aim")?;
             let address = world.address_lie(ball, &footprint, aim);
             let mut output = record! {
                 ball: ball_snapshot(address.ball),
@@ -537,7 +571,7 @@ pub(super) fn replay(
             output
         }
         "world.wind_readout" => {
-            let wind = world.wind_readout(spot("spot"), number(input, "gust_time_s"));
+            let wind = world.wind_readout(spot("spot")?, number(input, "gust_time_s"));
             let records_treetop = dict(field(case, "output")).get("treetop_mps").is_some();
             wind_readout_snapshot(wind, records_treetop)
         }
@@ -545,29 +579,34 @@ pub(super) fn replay(
             let Variant::PackedFloat32Array(heights) = field(input, "heights_m") else {
                 panic!("expected packed heights");
             };
-            let wind = world.wind_at_heights(spot("spot"), number(input, "gust_time_s"), heights);
+            let wind = world.wind_at_heights(spot("spot")?, number(input, "gust_time_s"), heights);
             Variant::PackedVector3Array(Components {
                 values: wind.iter().map(|v| [v.x, v.y, v.z]).collect(),
                 width: FloatWidth::Double,
             })
         }
-        "wear.divot_at" => wear(dict(field(input, "wear")))
-            .divot_at(spot("spot"))
+        "wear.divot_at" => wear(dict(field(input, "wear")))?
+            .divot_at(spot("spot")?)
             .map_or(Variant::Nil, divot_snapshot),
         "wear.with_marks" => {
             let marks: Vec<_> = items(field(input, "marks"))
                 .iter()
                 .map(dict)
-                .map(|mark| WearMark {
-                    kind: [WearMarkKind::Divot, WearMarkKind::PitchMark][code(field(mark, "kind"))],
-                    start: vector3(field(mark, "start")),
-                    end: vector3(field(mark, "end")),
-                    depth_m: number(mark, "depth_m"),
-                    surface: Surface::ALL[code(field(mark, "surface"))],
+                .enumerate()
+                .map(|(index, mark)| {
+                    let path = format!("input.marks[{index}]");
+                    Ok(WearMark {
+                        kind: [WearMarkKind::Divot, WearMarkKind::PitchMark]
+                            [code(field(mark, "kind"))],
+                        start: vector3(mark, "start", &path)?,
+                        end: vector3(mark, "end", &path)?,
+                        depth_m: number(mark, "depth_m"),
+                        surface: Surface::ALL[code(field(mark, "surface"))],
+                    })
                 })
-                .collect();
+                .collect::<Result<_, String>>()?;
             let next =
-                wear(dict(field(input, "wear"))).with_marks(&marks, integer(field(input, "hole")));
+                wear(dict(field(input, "wear")))?.with_marks(&marks, integer(field(input, "hole")));
             record! {
                 divots: array(next.divots().iter().map(divot_snapshot)),
                 ball_marks: array(next.ball_marks().iter().map(|mark| record! {
@@ -622,6 +661,103 @@ mod tests {
                 "input.world.lie: expected a lie dictionary"
             );
         }
+    }
+
+    #[test]
+    fn settle_rejects_invalid_fields_even_when_it_replaces_the_recorded_position() {
+        let spot = Vec3::new(1.0, 2.0, 3.0);
+        let lie = BallLie::on(Surface::Fairway, Sit::Normal, spot);
+        let sample = GroundSample::default();
+        let air = AirSample::default();
+        let case = record! {
+            call: "world.settle",
+            input: record! {
+                seed_value: 80,
+                spot: vector(spot),
+                world: record! {
+                    cup: vector(Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY)),
+                    clock_s: 0.0,
+                    lie: ball_snapshot(lie),
+                    ground: record! {
+                        kind: "plane",
+                        origin: vector(Vec3::ZERO),
+                        base: record! {
+                            surface: sample.surface as i64,
+                            height_m: sample.height_m,
+                            normal: vector(sample.normal),
+                            firmness: sample.firmness,
+                            moisture: sample.moisture,
+                            green_speed_m: sample.green_speed_m,
+                            grass_height_m: sample.grass_height_m,
+                            grass_density: sample.grass_density,
+                        },
+                        patches: array([]),
+                        trunks: array([]),
+                        canopies: array([]),
+                        zones: Variant::Nil,
+                    },
+                    air: record! {
+                        kind: "constant_air",
+                        gusts: array([]),
+                        air: record! {
+                            temperature_c: air.temperature_c,
+                            pressure_pa: air.pressure_pa,
+                            relative_humidity: air.relative_humidity,
+                            mean_wind_mps: vector(air.mean_wind_mps),
+                            gust_mps: vector(air.gust_mps),
+                            wind_reference_height_m: air.wind_reference_height_m,
+                            roughness_length_m: air.roughness_length_m,
+                        },
+                    },
+                },
+            },
+        };
+        let replay_case = |case: &Variant| replay(dict(case), None, None, false);
+        assert_eq!(
+            replay_case(&case).unwrap(),
+            ball_snapshot(BallLie {
+                spot: Vec3::new(spot.x, 0.0, spot.z),
+                ..lie
+            }),
+        );
+        let mut failures = Vec::new();
+        for (path, bad) in [
+            (
+                "input.world.lie.spot",
+                vector(Vec3::new(Real::INFINITY, spot.y, spot.z)),
+            ),
+            ("input.world.lie.surface", 99.into()),
+            ("input.world.lie.sit", 99.into()),
+            ("input.world.lie.ball_height_m", Real::INFINITY.into()),
+            ("input.world.lie.grass_height_m", Real::NAN.into()),
+            ("input.world.lie.grass_density", Real::NEG_INFINITY.into()),
+            ("input.world.lie.sand_firmness", Real::NAN.into()),
+            ("input.world.lie.divot", (-1).into()),
+            (
+                "input.world.cup",
+                vector(Vec3::new(0.0, Real::INFINITY, 0.0)),
+            ),
+            (
+                "input.spot",
+                vector(Vec3::new(spot.x, Real::INFINITY, spot.z)),
+            ),
+        ] {
+            let mut changed = case.clone();
+            let mut field = &mut changed;
+            for key in path.split('.') {
+                let Variant::Dict(dict) = field else {
+                    unreachable!();
+                };
+                field = dict.get_mut(key).unwrap();
+            }
+            *field = bad;
+            match replay_case(&changed) {
+                Err(error) if error.starts_with(path) => {}
+                Err(error) => failures.push(format!("{path}: {error}")),
+                Ok(_) => failures.push(format!("{path}: invalid value passed")),
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]

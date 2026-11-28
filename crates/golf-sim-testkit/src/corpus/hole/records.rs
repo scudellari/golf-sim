@@ -409,16 +409,25 @@ fn recorded_playbacks<'a>(input: &Fields<'a>) -> Result<BTreeMap<i64, RecordedPl
             Variant::PackedFloat64Array(values) => Some(values),
             _ => None,
         })?;
-        fields.read("positions", "PackedVector3Array", |value| match value {
-            Variant::PackedVector3Array(values) => Some(values),
-            _ => None,
-        })?;
+        fields.read(
+            "positions",
+            "PackedVector3Array with finite coordinates",
+            |value| match value {
+                Variant::PackedVector3Array(values)
+                    if values.values.iter().flatten().all(|v| v.is_finite()) =>
+                {
+                    Some(values)
+                }
+                _ => None,
+            },
+        )?;
         let events = array(&fields, "events")?;
         for index in 0..events.len() {
             let event = item(&fields, "events", events, index)?;
             event.integer("kind")?;
             event.number("time_s")?;
             event.integer("surface")?;
+            event.point("position")?;
         }
         let end = match fields.integer("end_reason")? {
             0 => End::AtRest,
@@ -822,6 +831,37 @@ mod tests {
         assert!(
             matches!(replay_record(&record).unwrap().1, CaseOutcome::Compared { departures, .. } if departures.is_empty())
         );
+        for (path, bad) in [
+            (
+                "aim",
+                rules::point_value(Vec3::new(direction.x, Real::NAN, direction.z)),
+            ),
+            (
+                "lie.spot",
+                rules::point_value(Vec3::new(0.0, Real::INFINITY, 0.0)),
+            ),
+            (
+                "execution.strike_m",
+                Variant::Vector2(variant::Components {
+                    values: [Real::INFINITY, 0.0],
+                    width: variant::FloatWidth::Double,
+                }),
+            ),
+        ] {
+            let mut changed = record.clone();
+            let Variant::Array(entries) = changed.get_mut("entries").unwrap() else {
+                unreachable!()
+            };
+            entries.items[0] =
+                Variant::Dict(mutate(entries.items[0].as_dict().unwrap(), path, Some(bad)));
+            let error = replay_record(&changed)
+                .err()
+                .unwrap_or_else(|| panic!("entries[0].{path}: invalid vector passed"));
+            assert!(
+                error.to_string().contains(&format!("entries[0].{path}")),
+                "{error}"
+            );
+        }
         let Variant::Array(entries) = record.get_mut("entries").unwrap() else {
             unreachable!()
         };
