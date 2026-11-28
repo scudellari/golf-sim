@@ -228,6 +228,20 @@ pub(super) fn items_at<'a>(dict: &'a Dict, key: &str) -> Read<&'a [Variant]> {
     at(dict, key, items)
 }
 
+/// Reads every item of `dict[key]` and names any failure by `key` and the item's index.
+pub(super) fn list_at<'a, T>(
+    dict: &'a Dict,
+    key: &str,
+    read: impl Fn(&'a Variant) -> Read<T>,
+) -> Read<Vec<T>> {
+    at(dict, key, |value| {
+        let items = items(value)?;
+        (0..items.len())
+            .map(|index| item(items, index, &read))
+            .collect()
+    })
+}
+
 pub(super) fn text_at<'a>(dict: &'a Dict, key: &str) -> Read<&'a str> {
     at(dict, key, text)
 }

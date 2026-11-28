@@ -1,5 +1,9 @@
+use super::{
+    read::{self, FieldError, Read},
+    rules::choice,
+};
 use golf_sim_base::{
-    Real, Seed, Vec2,
+    Seed, Vec2,
     digest::object,
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
@@ -8,72 +12,11 @@ use golf_sim_swing::{
     session::{Phase, SwingSession, SwingView},
     spec::{StrikeMode, SwingSpec},
 };
+
 macro_rules! record {
     ($($key:ident: $value:expr),+ $(,)?) => {
         object([$( (stringify!($key), ($value).into()) ),+])
     };
-}
-
-fn field<'a>(dict: &'a Dict, key: &str) -> &'a Variant {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    dict.get(key).unwrap_or_else(|| panic!("missing {key}"))
-}
-
-fn dict(value: &Variant) -> &Dict {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    value.as_dict().unwrap()
-}
-
-fn items(value: &Variant) -> &[Variant] {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Array(array) = value else {
-        panic!("expected an array");
-    };
-    &array.items
-}
-
-fn integer(input: &Dict, key: &str) -> i64 {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Int(value) = field(input, key) else {
-        panic!("expected an integer at {key}");
-    };
-    value.value()
-}
-
-fn number(input: &Dict, key: &str) -> Real {
-    match field(input, key) {
-        Variant::Float(value) => value.value(),
-        Variant::Int(value) => value.value() as Real,
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        _ => panic!("expected a number at {key}"),
-    }
-}
-
-fn vec2(input: &Dict, key: &str) -> Vec2 {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Vector2(vector) = field(input, key) else {
-        panic!("expected a Vector2 at {key}");
-    };
-    let [x, y] = vector.values;
-    Vec2::new(x, y)
 }
 
 fn vector(point: Vec2) -> Variant {
@@ -83,57 +26,69 @@ fn vector(point: Vec2) -> Variant {
     })
 }
 
-fn spec(input: &Dict) -> SwingSpec {
-    SwingSpec {
-        target_power: number(input, "target_power"),
-        power_cap: number(input, "power_cap"),
-        meter_rate_per_s: number(input, "meter_rate_per_s"),
-        tempo_ratio: number(input, "tempo_ratio"),
-        ring_min_s: number(input, "ring_min_s"),
-        ring_max_s: number(input, "ring_max_s"),
-        window_early_s: number(input, "window_early_s"),
-        window_late_s: number(input, "window_late_s"),
-        timeout_after_s: number(input, "timeout_after_s"),
-        strike_mode: match integer(input, "strike_mode") {
-            0 => StrikeMode::Reticle,
-            1 => StrikeMode::None,
-            #[allow(
-                clippy::panic,
-                reason = "the corpus preflight validates these required fields before replay"
-            )]
-            value => panic!("unknown strike mode {value}"),
-        },
-        drift_bias_m: vec2(input, "drift_bias_m"),
-        drift_start_sd_m: vec2(input, "drift_start_sd_m"),
-        drift_slide_sd_mps: vec2(input, "drift_slide_sd_mps"),
-        steer_vertical: match field(input, "steer_vertical") {
-            Variant::Bool(value) => *value,
-            #[allow(
-                clippy::panic,
-                reason = "the corpus preflight validates these required fields before replay"
-            )]
-            _ => panic!("expected a boolean at steer_vertical"),
-        },
-        downswing_slide_gain: number(input, "downswing_slide_gain"),
-        wobble_m: vec2(input, "wobble_m"),
-    }
+fn spec(input: &Dict) -> Read<SwingSpec> {
+    let number = |key| read::real_at(input, key);
+    let vec2 = |key| read::vec2_at(input, key);
+    Ok(SwingSpec {
+        target_power: number("target_power")?,
+        power_cap: number("power_cap")?,
+        meter_rate_per_s: number("meter_rate_per_s")?,
+        tempo_ratio: number("tempo_ratio")?,
+        ring_min_s: number("ring_min_s")?,
+        ring_max_s: number("ring_max_s")?,
+        window_early_s: number("window_early_s")?,
+        window_late_s: number("window_late_s")?,
+        timeout_after_s: number("timeout_after_s")?,
+        strike_mode: read::at(input, "strike_mode", |code| {
+            choice(&[StrikeMode::Reticle, StrikeMode::None], code)
+        })?,
+        drift_bias_m: vec2("drift_bias_m")?,
+        drift_start_sd_m: vec2("drift_start_sd_m")?,
+        drift_slide_sd_mps: vec2("drift_slide_sd_mps")?,
+        steer_vertical: read::boolean_at(input, "steer_vertical")?,
+        downswing_slide_gain: number("downswing_slide_gain")?,
+        wobble_m: vec2("wobble_m")?,
+    })
 }
 
-struct Stream<'a> {
+enum Action {
+    Press,
+    Steer(Vec2),
+    Advance,
+}
+
+struct Event {
+    usec: i64,
+    action: Action,
+}
+
+fn event(value: &Variant) -> Read<Event> {
+    let event = read::dict(value)?;
+    let usec = read::integer_at(event, "usec")?;
+    let action = match read::text_at(event, "kind")? {
+        "press" => Action::Press,
+        "steer" => Action::Steer(read::vec2_at(event, "delta_m")?),
+        "advance" => Action::Advance,
+        kind => return Err(FieldError::new("kind", format!("unknown event {kind}"))),
+    };
+    Ok(Event { usec, action })
+}
+
+struct Stream {
     spec: SwingSpec,
     start_usec: i64,
     seed: Seed,
-    events: &'a [Variant],
+    events: Vec<Event>,
 }
 
-impl<'a> Stream<'a> {
-    fn read(input: &'a Dict) -> Self {
-        Self {
-            spec: spec(dict(field(input, "spec"))),
-            start_usec: integer(input, "start_usec"),
-            seed: Seed(integer(input, "seed")),
-            events: items(field(input, "events")),
-        }
+impl Stream {
+    fn read(input: &Dict) -> Read<Self> {
+        Ok(Self {
+            spec: read::at(input, "spec", |spec| self::spec(read::dict(spec)?))?,
+            start_usec: read::integer_at(input, "start_usec")?,
+            seed: Seed(read::integer_at(input, "seed")?),
+            events: read::list_at(input, "events", event)?,
+        })
     }
 
     fn session(&self) -> SwingSession {
@@ -141,21 +96,11 @@ impl<'a> Stream<'a> {
     }
 }
 
-fn apply(session: &mut SwingSession, event: &Dict) {
-    let time = integer(event, "usec");
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    match field(event, "kind").as_str().unwrap() {
-        "press" => session.press(time),
-        "steer" => session.steer(time, vec2(event, "delta_m")),
-        "advance" => session.advance(time),
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        kind => panic!("unknown event {kind}"),
+fn apply(session: &mut SwingSession, event: &Event) {
+    match event.action {
+        Action::Press => session.press(event.usec),
+        Action::Steer(delta) => session.steer(event.usec, delta),
+        Action::Advance => session.advance(event.usec),
     }
 }
 
@@ -203,10 +148,30 @@ fn view_snapshot(view: SwingView) -> Variant {
     }
 }
 
-fn replay(id: &str, stream: Stream<'_>, expected: &Dict) -> Result<Variant, String> {
+struct View {
+    usec: i64,
+    phase: i64,
+}
+
+fn view(value: &Variant) -> Read<View> {
+    let query = read::dict(value)?;
+    // The recorder stores the query stamp in the view envelope.
+    Ok(View {
+        usec: read::integer_at(query, "usec")?,
+        phase: read::at(query, "view", |view| {
+            read::integer_at(read::dict(view)?, "phase")
+        })?,
+    })
+}
+
+fn replay(id: &str, stream: Stream, expected: &Dict) -> Result<Variant, String> {
     let mut session = stream.session();
-    let states = items(field(expected, "states"));
-    let queries = items(field(expected, "views"));
+    let output = |error: FieldError| error.within("output");
+    let states = read::list_at(expected, "states", |state| {
+        read::integer_at(read::dict(state)?, "close_usec")
+    })
+    .map_err(output)?;
+    let queries = read::list_at(expected, "views", view).map_err(output)?;
     if states.len() != stream.events.len() {
         return Err(format!(
             "{id}: output.states: count differs from input.events"
@@ -214,12 +179,10 @@ fn replay(id: &str, stream: Stream<'_>, expected: &Dict) -> Result<Variant, Stri
     }
     let mut actual_states = Vec::new();
     let mut actual_views = Vec::new();
-    let mut observe = |session: &SwingSession, query: &Variant| {
-        // The recorder stores the query stamp in the view envelope.
-        let query = dict(query);
-        let stamp = integer(query, "usec");
+    let mut observe = |session: &SwingSession, query: &View| {
+        let stamp = query.usec;
         let view = session.view_at(stamp);
-        if phase_code(view.phase) != integer(dict(field(query, "view")), "phase") {
+        if phase_code(view.phase) != query.phase {
             return Err(format!("{id}: output.views: phase differs at {stamp}"));
         }
         actual_views.push(record! {
@@ -230,19 +193,13 @@ fn replay(id: &str, stream: Stream<'_>, expected: &Dict) -> Result<Variant, Stri
         Ok(())
     };
     let mut queries = queries.iter().peekable();
-    for (index, event) in stream.events.iter().enumerate() {
-        let event = dict(event);
-        let stamp = integer(event, "usec");
-        while let Some(query) = queries.next_if(|query| integer(dict(query), "usec") < stamp) {
+    for (index, (event, &recorded_close)) in stream.events.iter().zip(&states).enumerate() {
+        while let Some(query) = queries.next_if(|query| query.usec < event.usec) {
             observe(&session, query)?;
         }
         apply(&mut session, event);
         let close = session.close_usec();
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "the replay checked that states and events have equal lengths"
-        )]
-        if close != integer(dict(&states[index]), "close_usec") {
+        if close != recorded_close {
             return Err(format!("{id}: output.states[{index}].close_usec differs"));
         }
         actual_states.push(record! {
@@ -258,11 +215,14 @@ fn replay(id: &str, stream: Stream<'_>, expected: &Dict) -> Result<Variant, Stri
             .get("execution")
             .and_then(Variant::as_dict)
             .ok_or_else(|| format!("{id}: output.execution: expected execution"))?;
-        if actual.impact_usec != integer(expected, "impact_usec") {
+        let within = |error: FieldError| output(error.within("execution"));
+        if actual.impact_usec != read::integer_at(expected, "impact_usec").map_err(within)? {
             return Err(format!("{id}: output.execution.impact_usec differs"));
         }
         if actual.timing_fault.partial_cmp(&0.0)
-            != number(expected, "timing_fault").partial_cmp(&0.0)
+            != read::real_at(expected, "timing_fault")
+                .map_err(within)?
+                .partial_cmp(&0.0)
         {
             return Err(format!(
                 "{id}: output.execution.timing_fault: fault side differs"
@@ -279,27 +239,28 @@ fn replay(id: &str, stream: Stream<'_>, expected: &Dict) -> Result<Variant, Stri
     })
 }
 
-pub(super) fn run(case: &Dict) -> Result<Variant, String> {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let id = field(case, "id").as_str().unwrap();
-    let stream = Stream::read(dict(field(case, "input")));
-    replay(id, stream, dict(field(case, "output")))
+fn read_case(case: &Dict) -> Read<(&str, Stream)> {
+    Ok((
+        read::text_at(case, "id")?,
+        read::at(case, "input", |input| Stream::read(read::dict(input)?))?,
+    ))
 }
 
-fn at_cadence(stream: &Stream<'_>, end_usec: i64, step: Option<i64>) -> Option<Execution> {
+pub(super) fn run(case: &Dict) -> Result<Variant, String> {
+    let (id, stream) = read_case(case)?;
+    replay(id, stream, read::dict_at(case, "output")?)
+}
+
+fn at_cadence(stream: &Stream, end_usec: i64, step: Option<i64>) -> Option<Execution> {
     let mut session = stream.session();
     let mut next = stream.start_usec;
-    for event in stream.events.iter().map(dict) {
+    for event in &stream.events {
         if let Some(step) = step {
-            let time = integer(event, "usec");
-            while next <= time {
+            while next <= event.usec {
                 session.advance(next);
                 next += step;
             }
-        } else if field(event, "kind").as_str() == Some("advance") {
+        } else if matches!(event.action, Action::Advance) {
             continue;
         }
         apply(&mut session, event);
@@ -317,17 +278,12 @@ fn at_cadence(stream: &Stream<'_>, end_usec: i64, step: Option<i64>) -> Option<E
 
 pub fn check_cadence(case: &Dict) -> Result<(), String> {
     super::case_fields::validate(super::Runner::SwingStreams, case)?;
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let id = field(case, "id").as_str().unwrap();
-    let stream = Stream::read(dict(field(case, "input")));
+    let (id, stream) = read_case(case)?;
     let mut recorded = stream.session();
     let mut end_usec = stream.start_usec;
-    for event in stream.events.iter().map(dict) {
+    for event in &stream.events {
         apply(&mut recorded, event);
-        end_usec = end_usec.max(integer(event, "usec"));
+        end_usec = end_usec.max(event.usec);
     }
     let expected = recorded.execution();
     for cadence in [None, Some(1_000)] {

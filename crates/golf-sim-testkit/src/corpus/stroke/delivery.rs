@@ -1,5 +1,5 @@
 use golf_sim_base::{
-    ClubId, Real, Seed, Surface, Vec2, Vec3,
+    ClubId, Seed, Surface,
     digest::object,
     trace::NoProbe,
     variant::{Dict, Variant},
@@ -11,141 +11,95 @@ use golf_sim_stroke::{
 };
 use golf_sim_swing::execution::Execution;
 
-fn field<'a>(record: &'a Dict, name: &str) -> &'a Variant {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    record.get(name).unwrap_or_else(|| panic!("missing {name}"))
+use crate::corpus::{
+    read::{self, FieldError, Read},
+    rules::choice,
+};
+
+fn surface(record: &Dict, name: &str) -> Read<Surface> {
+    read::at(record, name, |code| choice(Surface::ALL, code))
 }
 
-fn dict<'a>(record: &'a Dict, name: &str) -> &'a Dict {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    field(record, name).as_dict().unwrap()
+fn ball_lie(ball: &Dict) -> Read<BallLie> {
+    let number = |name| read::real_at(ball, name);
+    Ok(BallLie {
+        spot: read::vec3_at(ball, "spot")?,
+        surface: surface(ball, "surface")?,
+        sit: read::at(ball, "sit", |code| {
+            choice(&[Sit::Up, Sit::Normal, Sit::Down], code)
+        })?,
+        ball_height_m: number("ball_height_m")?,
+        grass_height_m: number("grass_height_m")?,
+        grass_density: number("grass_density")?,
+        sand_firmness: number("sand_firmness")?,
+        divot: read::at(ball, "divot", |code| {
+            choice(
+                &[
+                    DivotLie::None,
+                    DivotLie::Fresh,
+                    DivotLie::Old,
+                    DivotLie::SandFilled,
+                ],
+                code,
+            )
+        })?,
+    })
 }
 
-fn integer(record: &Dict, name: &str) -> i64 {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Int(value) = field(record, name) else {
-        panic!("expected integer at {name}");
-    };
-    value.value()
+fn address_lie(lie: &Dict) -> Read<AddressLie> {
+    let number = |name| read::real_at(lie, name);
+    Ok(AddressLie {
+        ball: read::at(lie, "ball", |ball| ball_lie(read::dict(ball)?))?,
+        slope_along_rad: number("slope_along_rad")?,
+        slope_across_rad: number("slope_across_rad")?,
+        ball_slope_along_rad: number("ball_slope_along_rad")?,
+        lead_foot_surface: surface(lie, "lead_foot_surface")?,
+        trail_foot_surface: surface(lie, "trail_foot_surface")?,
+        club_entry_surface: surface(lie, "club_entry_surface")?,
+    })
 }
 
-fn number(record: &Dict, name: &str) -> Real {
-    match field(record, name) {
-        Variant::Int(value) => value.value() as Real,
-        Variant::Float(value) => value.value(),
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        _ => panic!("expected number at {name}"),
-    }
+fn delivery_input(input: &Dict) -> Read<DeliveryInput> {
+    Ok(DeliveryInput {
+        club: read::at(input, "club_id", |name| {
+            let name = read::text(name)?;
+            ClubId::from_name(name)
+                .ok_or_else(|| FieldError::new("", format!("unknown club {name:?}")))
+        })?,
+        address: Address::from_dict(read::dict_at(input, "address")?),
+        lie: read::at(input, "lie", |lie| address_lie(read::dict(lie)?))?,
+        attempt_seed: Seed(read::integer_at(input, "attempt_seed")?),
+    })
 }
 
-fn boolean(record: &Dict, name: &str) -> bool {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Bool(value) = field(record, name) else {
-        panic!("expected bool at {name}");
-    };
-    *value
-}
-
-fn surface(record: &Dict, name: &str) -> Surface {
-    #[allow(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        reason = "field validation bounds the recorded enum code before replay"
-    )]
-    Surface::ALL[usize::try_from(integer(record, name)).unwrap()]
-}
-
-pub fn read_case(case: &Dict) -> Result<(DeliveryInput, Execution, bool), String> {
-    crate::corpus::case_fields::validate(crate::corpus::Runner::StrokeDelivery, case)?;
-
-    let args = dict(case, "input");
-    let input = dict(args, "input");
-    let lie = dict(input, "lie");
-    let ball = dict(lie, "ball");
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Vector3(spot) = field(ball, "spot") else {
-        panic!("expected ball spot");
-    };
-    let [x, y, z] = spot.values;
-    let ball = BallLie {
-        spot: Vec3::new(x, y, z),
-        surface: surface(ball, "surface"),
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "field validation bounds the recorded enum code before replay"
-        )]
-        sit: [Sit::Up, Sit::Normal, Sit::Down][integer(ball, "sit") as usize],
-        ball_height_m: number(ball, "ball_height_m"),
-        grass_height_m: number(ball, "grass_height_m"),
-        grass_density: number(ball, "grass_density"),
-        sand_firmness: number(ball, "sand_firmness"),
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "field validation bounds the recorded enum code before replay"
-        )]
-        divot: [
-            DivotLie::None,
-            DivotLie::Fresh,
-            DivotLie::Old,
-            DivotLie::SandFilled,
-        ][integer(ball, "divot") as usize],
-    };
-    let input = DeliveryInput {
-        #[allow(
-            clippy::unwrap_used,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        club: ClubId::from_name(field(input, "club_id").as_str().unwrap()).unwrap(),
-        address: Address::from_dict(dict(input, "address")),
-        lie: AddressLie {
-            ball,
-            slope_along_rad: number(lie, "slope_along_rad"),
-            slope_across_rad: number(lie, "slope_across_rad"),
-            ball_slope_along_rad: number(lie, "ball_slope_along_rad"),
-            lead_foot_surface: surface(lie, "lead_foot_surface"),
-            trail_foot_surface: surface(lie, "trail_foot_surface"),
-            club_entry_surface: surface(lie, "club_entry_surface"),
-        },
-        attempt_seed: Seed(integer(input, "attempt_seed")),
-    };
-    let execution = dict(args, "execution");
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Vector2(strike) = field(execution, "strike_m") else {
-        panic!("expected strike on the face");
-    };
-    let [toe, up] = strike.values;
-    let execution = Execution {
-        power: number(execution, "power"),
-        timing_fault: number(execution, "timing_fault"),
-        timed_out: boolean(execution, "timed_out"),
-        strike_m: boolean(execution, "has_strike").then_some(Vec2::new(toe, up)),
+fn execution(execution: &Dict) -> Read<Execution> {
+    let number = |name| read::real_at(execution, name);
+    let strike = read::vec2_at(execution, "strike_m")?;
+    Ok(Execution {
+        power: number("power")?,
+        timing_fault: number("timing_fault")?,
+        timed_out: read::boolean_at(execution, "timed_out")?,
+        strike_m: read::boolean_at(execution, "has_strike")?.then_some(strike),
         timing_error_s: 0.0,
         impact_usec: 0,
         backswing_s: 0.0,
         ring_s: 0.0,
-    };
-    Ok((input, execution, boolean(args, "with_noise")))
+    })
+}
+
+fn arguments(args: &Dict) -> Read<(DeliveryInput, Execution, bool)> {
+    Ok((
+        read::at(args, "input", |input| delivery_input(read::dict(input)?))?,
+        read::at(args, "execution", |value| execution(read::dict(value)?))?,
+        read::boolean_at(args, "with_noise")?,
+    ))
+}
+
+pub fn read_case(case: &Dict) -> Result<(DeliveryInput, Execution, bool), String> {
+    crate::corpus::case_fields::validate(crate::corpus::Runner::StrokeDelivery, case)?;
+    Ok(read::at(case, "input", |args| {
+        arguments(read::dict(args)?)
+    })?)
 }
 
 macro_rules! record {
