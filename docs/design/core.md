@@ -315,11 +315,13 @@ A `[[field_departure]]` rule relaxes only the fields it names. Set `reference_ve
 
 `golf corpus precision <fixture>...` prints precision departures verified by replay. Supply all recordings for a fixture key in one run, and repeat `--course-dir` for their course folders. With `--write <departures.toml>`, the command replaces the precision rules for the supplied keys. It writes sorted SHA-256 case IDs. `golf corpus check` runs the proof again for each listed case.
 
+The hole records runner reports the first differing field in replay. A records difference caused by a golf-sim change the reference implementation lacks fails until the recorder records playback that can support a comparison.
+
 New data and new models arrive the same way. A new source is a target file and a ledger entry. A new model of a phase, such as a different lift curve or a turf model with speed-dependent resistance, sits behind the same physics facade, and the residual report decides whether it replaces the current one.
 
 **The scorecard.** Every target names its sub-model (flight, impact, turf bounce, run-out and greens, the cup, the stroke) and its role: `fit` targets calibrate the model and `held-out` targets only score it. A scorecard row is a source, a sub-model and a role, with the licence verdict from the ledger, the tolerance and the residuals. A target with neither a tolerance nor an earlier prediction is reported and never failed. A sub-model's score is the mean of its rows' residuals as a share of their tolerances, given separately for fit and held-out rows. `golf score` prints it, and the calibration fits only `fit` rows.
 
-The first model changes of this kind are planned as units: the flagstick's rim response, cup capture on slopes, green bounce across the iron range, and lift capped near a spin ratio of 0.3. Each lands after the layer it changes has been ported and after the scorecard, and they land one after another because they share the tunables and the departures. Once a change lands, every later comparison with the earlier implementation carries its departures, so a later layer lists the cases the change moved rather than failing on them.
+The first model changes of this kind are planned as units: the flagstick's rim response, cup capture on slopes, green bounce across the iron range, and lift capped near a spin ratio of 0.3. Each lands after the layer it changes has been ported and after the scorecard, and they land one after another because they share the tunables and the departures. Applicable fixture departures carry forward into later comparisons.
 
 ## Formats
 

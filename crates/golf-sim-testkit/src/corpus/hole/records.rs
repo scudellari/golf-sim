@@ -8,7 +8,6 @@ use golf_sim::{
 use golf_sim_base::{
     PromptKind, Real, Surface, Vec3,
     corpus::{self, Tolerance},
-    trace::NoProbe,
     variant::{Dict, Variant},
 };
 use golf_sim_conditions::{
@@ -16,7 +15,7 @@ use golf_sim_conditions::{
     wear::{WearMark, WearMarkKind},
 };
 use golf_sim_course::course::Course;
-use golf_sim_physics::values::{Cup, EndReason, EventKind, Zone};
+use golf_sim_physics::values::{EndReason, EventKind, Zone};
 use golf_sim_stroke::{
     address::Setting,
     results::{End, StrokeOutcome},
@@ -26,17 +25,14 @@ use crate::{
     corpus::{
         FixtureRun, Result,
         physics::{
-            models::{
-                ModelProbe, Versions, compare_playback, unclassified, validate_recorded_playback,
-                visit_fields,
-            },
+            models::{compare_playback, unclassified, validate_recorded_playback, visit_fields},
             shot_snapshot,
         },
         projection::{Projected, rows},
         rules::{self, OPTIONS, PROMPTS},
     },
     reference_records::{EASY_INFO_REFUSAL, ReferenceEntry},
-    tolerance::{CaseOutcome, FieldDeparture},
+    tolerance::CaseOutcome,
 };
 
 use super::{Fields, exact_stroke, id, is_easy_refusal, read_record, replay_action};
@@ -68,7 +64,7 @@ pub(in crate::corpus) fn project(
             }
             let course = fixture.require_course(case)?;
             let transitions = by_record.get(id(case)).map_or(&[][..], Vec::as_slice);
-            match replay(case, &course, transitions, fixture.stroke_models, drift) {
+            match replay(case, &course, transitions, drift) {
                 Err(error) if is_easy_refusal(error.as_ref()) => {
                     Ok((Variant::Nil, CaseOutcome::Refused(EASY_INFO_REFUSAL.into())))
                 }
@@ -78,13 +74,7 @@ pub(in crate::corpus) fn project(
         .collect())
 }
 
-fn replay(
-    case: &Dict,
-    course: &Arc<Course>,
-    transitions: &[&Dict],
-    models: Versions,
-    drift: bool,
-) -> Projected {
+fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool) -> Projected {
     let id = id(case);
     let root = Fields::root(case);
     let call = root.read("call", "string", Variant::as_str)?;
@@ -144,10 +134,8 @@ fn replay(
         expected_fields.push((name.clone(), expected));
         actual_fields.push((name, actual));
     };
-    let mut departures = Vec::new();
     let mut previous_rules = None;
     let mut stopped = false;
-    let mut followed_recording = false;
     let mut previous_lie: Option<BallLie> = None;
     for (index, entry) in reference.entries.iter().enumerate() {
         let at = format!("{id}/entries[{index}]");
@@ -179,10 +167,8 @@ fn replay(
                 {
                     return Err(format!("{at}.input.{difference}").into());
                 }
-                let before = (followed_recording || playback.is_some()).then(|| hole.clone());
-                let mut probe = ModelProbe::default();
                 let stroke = hole
-                    .act_with_probe(exact_stroke(facts), &mut probe)
+                    .act(exact_stroke(facts))
                     .map_err(|error| format!("{at}: {error}"))?
                     .stroke
                     .ok_or_else(|| format!("{at}: missing stroke result"))?;
@@ -274,7 +260,7 @@ fn replay(
                 {
                     return Err(format!("{at}.{difference}").into());
                 }
-                let difference = recorded_outcome
+                let mut difference = recorded_outcome
                     .as_ref()
                     .and_then(|(fields, expected)| {
                         first_outcome_difference(expected, outcome).map(
@@ -290,11 +276,12 @@ fn replay(
                             other_outcome_difference(fields, expected, outcome)
                         })
                     })
-                    .or_else(|| lie_difference(facts.lie, lie))
-                    .or(row
-                        .map(|row| rules_difference(row, &hole))
-                        .transpose()?
-                        .flatten());
+                    .or_else(|| lie_difference(facts.lie, lie));
+                if difference.is_none()
+                    && let Some(row) = row
+                {
+                    difference = rules_difference(row, &hole)?;
+                }
                 if drift {
                     for (field, expected, actual) in [
                         ("rest", facts.rest, outcome.rest),
@@ -308,77 +295,13 @@ fn replay(
                     }
                 }
                 if let Some(difference) = difference {
-                    let change = match (
-                        playback,
-                        recorded_outcome.as_ref(),
-                        hole.record().setup.cup(course),
-                    ) {
-                        (Some(playback), Some(_), Some(cup)) => models
-                            .first_change(probe)
-                            .map(|change| {
-                                change.record_change(
-                                    playback.fields.dict,
-                                    &stroke.playback,
-                                    Cup {
-                                        position: cup.position,
-                                        flagstick_in: facts.flagstick_in,
-                                    },
-                                    outcome.ball_radius_m,
-                                )
-                            })
-                            .transpose()
-                            .map_err(|error| format!("{}{error}", playback.fields.prefix))?
-                            .flatten(),
-                        _ => None,
-                    };
-                    if change.is_some() {
-                        let setup = &hole.record().setup;
-                        let world = setup
-                            .world(course, facts.clock_s)
-                            .ok_or_else(|| format!("{at}: missing world at recorded rest"))?;
-                        let seed = setup
-                            .seed
-                            .derive(&format!("attempt/{attempt}"))
-                            .derive("sit");
-                        let settled = world.settle(facts.rest, seed, &mut NoProbe);
-                        if let Some(difference) = lie_difference(facts.lie, settled) {
-                            return Err(format!("{at}: {difference} at recorded rest").into());
-                        }
+                    let field = format!("stroke {attempt}: {difference}");
+                    if !drift {
+                        return Err(format!("{id}: {field}").into());
                     }
-                    match record_departure(id, attempt, &difference, change) {
-                        Ok(departure) => {
-                            departures.push(departure);
-                            followed_recording = true;
-                        }
-                        Err(error) if !drift => return Err(error),
-                        Err(_) => {
-                            add(
-                                format!("stroke {attempt}: {difference}"),
-                                Variant::Bool(true),
-                                Variant::Bool(false),
-                            );
-                            stopped = true;
-                            break;
-                        }
-                    }
-                }
-                if followed_recording {
-                    let mut continuation =
-                        before.expect("recorded continuation has a pre-stroke state");
-                    let mut recorded_outcome =
-                        recorded_outcome.map_or_else(|| outcome.clone(), |(_, outcome)| outcome);
-                    recorded_outcome.rest = facts.rest;
-                    continuation
-                        .apply_recorded_stroke(actual.clone(), &recorded_outcome, facts.lie)
-                        .map_err(|error| format!("{at}: recorded continuation: {error}"))?;
-                    if let Some(difference) = row
-                        .map(|row| rules_difference(row, &continuation))
-                        .transpose()?
-                        .flatten()
-                    {
-                        return Err(format!("{at}: recorded continuation: {difference}").into());
-                    }
-                    hole = continuation;
+                    add(field, Variant::Bool(true), Variant::Bool(false));
+                    stopped = true;
+                    break;
                 }
                 previous_lie = (!hole.prompt().from_last_spot()).then_some(facts.lie);
                 row.map(|row| (row, true))
@@ -496,7 +419,7 @@ fn replay(
             penalties.into(),
         );
     }
-    if !drift && !followed_recording {
+    if !drift {
         assert_replays(course, &hole);
     }
     let snapshot = |fields: Vec<(String, Variant)>| {
@@ -511,7 +434,7 @@ fn replay(
         snapshot(expected_fields),
         CaseOutcome::Compared {
             actual: snapshot(actual_fields),
-            departures,
+            departures: Vec::new(),
         },
     ))
 }
@@ -1754,21 +1677,6 @@ fn lie_difference(expected: BallLie, actual: BallLie) -> Option<String> {
     })
 }
 
-fn record_departure(
-    id: &str,
-    attempt: i64,
-    difference: &str,
-    change: Option<&str>,
-) -> Result<FieldDeparture> {
-    let field = format!("stroke {attempt}: {difference}");
-    let change = change.ok_or_else(|| format!("{id}: {field}"))?;
-    Ok(FieldDeparture {
-        id: id.to_owned(),
-        field,
-        change: change.into(),
-    })
-}
-
 fn discrete_difference(expected: &Variant, actual: &Variant) -> Option<String> {
     fn discrete(value: &Variant) -> Variant {
         match value {
@@ -2096,38 +2004,6 @@ mod tests {
                     .strip_prefix(field)
                     .is_some_and(|suffix| matches!(suffix, ".x" | ".y" | ".z" | "[*]"))
         })
-    }
-
-    fn after_response(
-        path: &str,
-        playback: &golf_sim_physics::values::ShotResult,
-        response: Real,
-    ) -> bool {
-        let Some(path) = path.strip_prefix("input.strokes[0].playback.") else {
-            return false;
-        };
-        if let Some((field, indexed)) = path.split_once('[') {
-            let (index, _) = indexed.split_once(']').unwrap();
-            let index: usize = index.parse().unwrap();
-            return match field {
-                "positions" => playback.times[index] > response,
-                "events" => {
-                    let event = &playback.events[index];
-                    (event.time_s > response
-                        && (event.kind != EventKind::Rest
-                            || !(path.contains("].velocity.") || path.contains("].spin."))))
-                        || (event.time_s == response
-                            && event.kind == EventKind::Obstacle
-                            && (path.contains("].velocity.") || path.contains("].spin.")))
-                }
-                "touchdowns" => playback.touchdowns[index].time_s > response,
-                _ => false,
-            };
-        }
-        matches!(
-            path.split('.').next().unwrap(),
-            "rest_position" | "rest_surface" | "end_reason" | "embedded"
-        )
     }
 
     fn value_at<'a>(value: &'a Variant, path: &str) -> &'a Variant {
@@ -2716,7 +2592,7 @@ mod tests {
     }
 
     #[test]
-    fn record_replay_requires_reference_evidence_for_flagstick_departure() {
+    fn record_replay_checks_fields_and_recording_pairs() {
         use golf_sim::{
             action::{Action, StrokeChoice, Swing},
             records::hole::decode_envelope,
@@ -2758,14 +2634,6 @@ mod tests {
             ..HoleSetup::standard(&course, 1, Seed(42))
         };
         let mut hole = Hole::start(course.clone(), setup).unwrap();
-        let models = Versions::for_fixture(
-            object([(
-                "oracle",
-                object([("versions", object([("tunables.VERSION", "0.9.1".into())]))]),
-            )])
-            .as_dict()
-            .unwrap(),
-        );
         let direction = Vec3::new(0.0, 0.0, -1.0);
         let mut choice = StrokeChoice::stock(ClubId::Putter, direction)
             .with_aim_direction(direction)
@@ -2775,14 +2643,8 @@ mod tests {
                 strike_m: None,
             });
         choice.flagstick_in = Some(true);
-        let before = hole.clone();
-        let mut probe = ModelProbe::default();
-        let first = hole
-            .act_with_probe(Action::Stroke(choice.clone()), &mut probe)
-            .unwrap()
-            .stroke
-            .unwrap();
-        assert!(models.first_change(probe).is_some());
+        let start_rules = rules::rules_value(hole.rules());
+        let first = hole.act(Action::Stroke(choice)).unwrap().stroke.unwrap();
 
         let bytes = hole.record().to_bytes().unwrap();
         let as_reference = |mut record: Dict| {
@@ -2824,6 +2686,7 @@ mod tests {
                 ),
             ])
         };
+        let reference_record = record.clone();
         let replay_record = |record: &Dict| {
             let row = case(
                 record,
@@ -2831,7 +2694,7 @@ mod tests {
                 hole.rules().strokes() as i64,
                 hole.rules().penalties() as i64,
             );
-            replay(row.as_dict().unwrap(), &course, &[], models, false)
+            replay(row.as_dict().unwrap(), &course, &[], false)
         };
         assert!(
             matches!(replay_record(&record).unwrap().1, CaseOutcome::Compared { departures, .. } if departures.is_empty())
@@ -2849,7 +2712,7 @@ mod tests {
                 hole.rules().strokes() as i64,
                 hole.rules().penalties() as i64,
             );
-            replay(row.as_dict().unwrap(), &course, &[], models, false)
+            replay(row.as_dict().unwrap(), &course, &[], false)
         };
         assert!(
             matches!(replay_with_playback(&first.playback).unwrap().1, CaseOutcome::Compared { departures, .. } if departures.is_empty())
@@ -2926,34 +2789,6 @@ mod tests {
                 .contains("lie.surface")
         );
 
-        let world = before
-            .record()
-            .setup
-            .world(&course, hole.clock_s())
-            .unwrap();
-        let Entry::Stroke(entry) = hole.record().entries[0].clone() else {
-            unreachable!()
-        };
-        let sit_seed = hole.record().setup.seed.derive("attempt/0").derive("sit");
-        let lie = (1..=40)
-            .flat_map(|i| {
-                [
-                    Vec3::new(i as Real, 0.0, 0.0),
-                    Vec3::new(-(i as Real), 0.0, 0.0),
-                ]
-            })
-            .map(|offset| world.settle(cup + offset, sit_seed, &mut NoProbe))
-            .find(|lie| lie.surface != entry.facts.lie.surface && lie.surface != Surface::Water)
-            .expect("another playing surface near the cup");
-        let mut outcome = first.outcome.clone();
-        outcome.end = End::AtRest;
-        outcome.rest = lie.spot;
-        outcome.rest_surface = lie.surface;
-        let launch = first.playback.launch.unwrap().position;
-        let direction = outcome.rest - launch;
-        outcome.total_m = Vec3::new(direction.x, 0.0, direction.z).length();
-        let mut settled = before.clone();
-        settled.apply_recorded_stroke(entry, &outcome, lie).unwrap();
         let transition_case = |outcome: &StrokeOutcome, after: &Hole| {
             object([
                 ("id", "record/rules.after_stroke/case".into()),
@@ -2962,7 +2797,7 @@ mod tests {
                     "input",
                     object([
                         ("attempt", 0.into()),
-                        ("rules", rules::rules_value(before.rules())),
+                        ("rules", start_rules.clone()),
                         ("hole", rules::point_value(cup)),
                         ("doubtful", Variant::Bool(false)),
                         (
@@ -3014,73 +2849,16 @@ mod tests {
         };
         let ordinary_transition = transition_case(&first.outcome, &hole);
         let ordinary_transition = ordinary_transition.as_dict().unwrap();
-        let transition = transition_case(&outcome, &settled);
-        settled.act(Action::Stroke(choice)).unwrap();
-        let mut finished =
-            as_reference(decode_envelope(&settled.record().to_bytes().unwrap()).unwrap());
-        *finished.get_mut("versions").unwrap() = get(&record, "versions").clone();
-
-        let first_playback = first.playback;
-        let mut playback = first_playback.clone();
-        let contact_time = playback.first_event(EventKind::Obstacle).unwrap().time_s;
-        let contact = playback.times.partition_point(|&time| time <= contact_time);
-        playback.times.truncate(contact);
-        playback.positions.truncate(contact);
-        playback
-            .times
-            .extend([contact_time + 0.001, contact_time + 1.0]);
-        playback
-            .positions
-            .extend([cup + Vec3::new(0.0, 0.02, 0.015), lie.spot]);
-        playback.rest_surface = lie.surface;
-        playback.rest_position = lie.spot;
-        playback.end_reason = EndReason::Rest;
-        playback.events.retain(|event| event.time_s <= contact_time);
-        playback.events.push(golf_sim_physics::values::ShotEvent {
-            kind: EventKind::PureRoll,
-            time_s: playback.times[contact],
-            position: playback.positions[contact],
-            velocity: Vec3::ZERO,
-            spin: Vec3::ZERO,
-            surface: lie.surface,
-            zone: golf_sim_physics::values::Zone::InPlay,
-        });
-        playback.events.push(golf_sim_physics::values::ShotEvent {
-            kind: EventKind::Rest,
-            time_s: contact_time + 1.0,
-            position: lie.spot,
-            velocity: Vec3::ZERO,
-            spin: Vec3::ZERO,
-            surface: lie.surface,
-            zone: golf_sim_physics::values::Zone::InPlay,
-        });
-        let replay_with = |record: &Dict, shot: Dict, transition: &Dict| {
+        let playback = first.playback;
+        let replay_with = |shot: Dict, transition: &Dict| {
             let row = case(
-                record,
+                &reference_record,
                 vec![Variant::Dict(shot)],
-                settled.rules().strokes() as i64,
-                settled.rules().penalties() as i64,
+                hole.rules().strokes() as i64,
+                hole.rules().penalties() as i64,
             );
-            replay(
-                row.as_dict().unwrap(),
-                &course,
-                &[transition],
-                models,
-                false,
-            )
+            replay(row.as_dict().unwrap(), &course, &[transition], false)
         };
-        let transition = transition.as_dict().unwrap();
-        let check = |record: &Dict, playback: &golf_sim_physics::values::ShotResult| {
-            replay_with(
-                record,
-                shot(playback).as_dict().unwrap().clone(),
-                transition,
-            )
-        };
-        assert!(
-            matches!(check(&finished, &playback).unwrap().1, CaseOutcome::Compared { departures, .. }
-                if departures.len() == 1 && departures[0].change.contains("flagstick"))
-        );
 
         for path in [
             "call",
@@ -3110,12 +2888,11 @@ mod tests {
                 "wrong type".into()
             };
             for replacement in [None, Some(Variant::Nil), Some(wrong_type)] {
-                let bad = mutate(transition, path, replacement);
-                let error =
-                    replay_with(&finished, shot(&playback).as_dict().unwrap().clone(), &bad)
-                        .err()
-                        .expect("malformed fixture passed")
-                        .to_string();
+                let bad = mutate(ordinary_transition, path, replacement);
+                let error = replay_with(shot(&playback).as_dict().unwrap().clone(), &bad)
+                    .err()
+                    .expect("malformed fixture passed")
+                    .to_string();
                 assert!(error.contains(path), "{path}: {error}");
             }
         }
@@ -3130,7 +2907,7 @@ mod tests {
         ] {
             for replacement in [None, Some(Variant::Nil), Some("wrong type".into())] {
                 let bad = mutate(shot(&playback).as_dict().unwrap(), path, replacement);
-                let error = replay_with(&finished, bad, transition)
+                let error = replay_with(bad, ordinary_transition)
                     .err()
                     .expect("malformed fixture passed")
                     .to_string();
@@ -3138,50 +2915,46 @@ mod tests {
             }
         }
 
-        let mut truncated = playback.clone();
-        truncated.times.pop();
-        truncated.positions.pop();
+        let check = |playback: &golf_sim_physics::values::ShotResult| {
+            replay_with(
+                shot(playback).as_dict().unwrap().clone(),
+                ordinary_transition,
+            )
+        };
         let mut unsupported_rest = playback.clone();
         *unsupported_rest.positions.last_mut().unwrap() += Vec3::new(1.0, 0.0, 0.0);
         let mut no_finish_event = playback.clone();
         no_finish_event.events.pop();
-
-        let mut wrong_sit = finished.clone();
-        let Some(Variant::Array(entries)) = wrong_sit.get_mut("entries") else {
-            unreachable!()
-        };
-        let entry = entries.items[0].as_dict().unwrap();
-        entries.items[0] = Variant::Dict(mutate(
-            entry,
-            "lie.sit",
-            Some(((lie.sit as i64 + 1) % 3).into()),
-        ));
-
-        let mutations = [
-            (
-                "missing terminal sample",
-                check(&finished, &truncated),
-                "playback.rest_position",
-            ),
-            (
-                "last sample away from rest",
-                check(&finished, &unsupported_rest),
-                "playback.rest_position",
-            ),
-            (
-                "missing terminal event",
-                check(&finished, &no_finish_event),
-                "end_reason",
-            ),
-            (
-                "changed settled sit",
-                check(&wrong_sit, &playback),
-                "lie.sit",
-            ),
-        ];
-        for (mutation, result, expected) in mutations {
-            let error = result.err().unwrap_or_else(|| panic!("{mutation} passed"));
-            assert!(error.to_string().contains(expected), "{mutation}: {error}");
+        for (result, field) in [
+            (check(&unsupported_rest), "playback.rest_position"),
+            (check(&no_finish_event), "end_reason"),
+        ] {
+            let error = result.err().expect("inconsistent playback passed");
+            assert!(error.to_string().contains(field), "{error}");
+        }
+        for (index, event) in playback.events.iter().enumerate() {
+            let mut altered = playback.clone();
+            altered.events[index].position.x += 100.0;
+            let error = check(&altered).err().expect("displaced event passed");
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("events[{index}].position")),
+                "{error}"
+            );
+            if event.kind == EventKind::Rest {
+                altered = playback.clone();
+                altered.events[index].velocity.x += 100.0;
+                let error = check(&altered)
+                    .err()
+                    .expect("Rest event had nonzero velocity");
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("events[{index}].velocity")),
+                    "{error}"
+                );
+            }
         }
 
         let full_case = |record: &Dict, playback, strokes, penalties| {
@@ -3219,28 +2992,14 @@ mod tests {
                 Some(Variant::Dict(record.clone())),
             ))
         };
-        let ordinary_record = as_reference(decode_envelope(&bytes).unwrap());
-        let ordinary_record = mutate(
-            &ordinary_record,
-            "versions",
-            Some(get(&finished, "versions").clone()),
-        );
-        let ordinary_playback = &first_playback;
         let ordinary_case = full_case(
-            &ordinary_record,
-            ordinary_playback,
+            &reference_record,
+            &playback,
             hole.rules().strokes() as i64,
             hole.rules().penalties() as i64,
         );
-        let ordinary_run = |row: &Dict, transition: &Dict| {
-            replay(
-                row,
-                &course,
-                &[transition],
-                Versions::for_fixture(&Dict::default()),
-                false,
-            )
-        };
+        let ordinary_run =
+            |row: &Dict, transition: &Dict| replay(row, &course, &[transition], false);
         assert!(
             matches!(ordinary_run(ordinary_case.as_dict().unwrap(), ordinary_transition).unwrap().1,
             CaseOutcome::Compared { departures, .. } if departures.is_empty())
@@ -3273,7 +3032,6 @@ mod tests {
             ordinary,
             &course,
             &[ordinary_transition, auxiliary.as_dict().unwrap()],
-            models,
             false,
         )
         .err()
@@ -3285,160 +3043,30 @@ mod tests {
 
         require_mutations_to_fail(
             &ordinary_case,
-            &ordinary_record,
+            &reference_record,
             ordinary_transition,
             ordinary_run,
             |_| false,
         );
 
-        let departing_case = full_case(
-            &finished,
-            &playback,
-            settled.rules().strokes() as i64,
-            settled.rules().penalties() as i64,
-        );
-        let departure_run =
-            |row: &Dict, transition: &Dict| replay(row, &course, &[transition], models, false);
-        let departing_run = |row: &Dict| departure_run(row, transition);
-        assert!(
-            matches!(departing_run(departing_case.as_dict().unwrap()).unwrap().1,
-            CaseOutcome::Compared { departures, .. } if departures.len() == 1)
-        );
-        require_mutations_to_fail(
-            &departing_case,
-            &finished,
-            transition,
-            departure_run,
-            |path| {
-                after_response(path, &playback, contact_time)
-                    || without_axis(path) == "record.entries[0].rest"
-            },
-        );
-        let ordinary_run = |row: &Dict| ordinary_run(row, ordinary_transition);
-
-        for (case, run) in [
-            (&ordinary_case, &ordinary_run as &dyn Fn(&Dict) -> Projected),
-            (
-                &departing_case,
-                &departing_run as &dyn Fn(&Dict) -> Projected,
-            ),
-        ] {
-            let fields = case.as_dict().unwrap();
-            for path in ["input.future", "output.future"] {
-                let added = mutate(fields, path, Some(100.0.into()));
-                let error = run(&added).err().expect("unclassified record field passed");
-                assert!(error.to_string().contains(path), "{error}");
-            }
+        for path in ["input.future", "output.future"] {
+            let added = mutate(ordinary, path, Some(100.0.into()));
+            let error = ordinary_run(&added, ordinary_transition)
+                .err()
+                .expect("unclassified record field passed");
+            assert!(error.to_string().contains(path), "{error}");
         }
 
-        let future = mutate(&finished, "setup.future", Some(100.0.into()));
+        let future = mutate(&reference_record, "setup.future", Some(100.0.into()));
         let future_case = full_case(
             &future,
             &playback,
-            settled.rules().strokes() as i64,
-            settled.rules().penalties() as i64,
+            hole.rules().strokes() as i64,
+            hole.rules().penalties() as i64,
         );
-        let error = departing_run(future_case.as_dict().unwrap())
+        let error = ordinary_run(future_case.as_dict().unwrap(), ordinary_transition)
             .err()
             .expect("matching unknown leaves passed");
         assert!(error.to_string().contains("record.setup.future"), "{error}");
-
-        let mut future_playback = shot(&playback);
-        let Variant::Dict(row) = &mut future_playback else {
-            unreachable!()
-        };
-        let Some(Variant::Dict(playback_fields)) = row.get_mut("playback") else {
-            unreachable!()
-        };
-        let Some(Variant::Array(events)) = playback_fields.get_mut("events") else {
-            unreachable!()
-        };
-        let index = events.items.len() - 1;
-        let event = &mut events.items[index];
-        *event = Variant::Dict(mutate(
-            event.as_dict().unwrap(),
-            "future",
-            Some(100.0.into()),
-        ));
-        let error = replay_with(&finished, row.clone(), transition)
-            .err()
-            .expect("unknown suffix leaf passed");
-        assert!(
-            error
-                .to_string()
-                .contains(&format!("events[{index}].future")),
-            "{error}"
-        );
-
-        let mut between_samples = playback.clone();
-        let apex_time = contact_time + 0.5;
-        between_samples.events.insert(
-            between_samples.events.len() - 1,
-            golf_sim_physics::values::ShotEvent {
-                kind: EventKind::Apex,
-                time_s: apex_time,
-                position: playback.position_at(apex_time),
-                velocity: Vec3::ZERO,
-                spin: Vec3::ZERO,
-                surface: lie.surface,
-                zone: golf_sim_physics::values::Zone::InPlay,
-            },
-        );
-        assert!(check(&finished, &between_samples).is_ok());
-        for (index, event) in playback.events.iter().enumerate() {
-            if event.time_s <= contact_time {
-                continue;
-            }
-            let mut altered = playback.clone();
-            altered.events[index].position.x += 100.0;
-            let error = check(&finished, &altered)
-                .err()
-                .expect("displaced suffix event passed");
-            assert!(
-                error
-                    .to_string()
-                    .contains(&format!("events[{index}].position")),
-                "{error}"
-            );
-        }
-        let apex = between_samples.events.len() - 2;
-        between_samples.events[apex].position.x += 100.0;
-        let error = check(&finished, &between_samples)
-            .err()
-            .expect("displaced apex passed");
-        assert!(
-            error
-                .to_string()
-                .contains(&format!("events[{apex}].position")),
-            "{error}"
-        );
-
-        let mut changed_suffix = playback.clone();
-        changed_suffix
-            .events
-            .iter_mut()
-            .find(|event| event.time_s == contact_time + 0.001)
-            .unwrap()
-            .velocity
-            .x += 100.0;
-        assert!(matches!(check(&finished, &changed_suffix).unwrap().1,
-            CaseOutcome::Compared { departures, .. } if departures.len() == 1));
-
-        let mut too_late = playback.clone();
-        too_late.times[contact - 1] += 0.05;
-        too_late.times[contact] += 0.05;
-        assert!(check(&finished, &too_late).is_err());
-
-        let Variant::Array(entries) = finished.get_mut("entries").unwrap() else {
-            unreachable!()
-        };
-        let Variant::Dict(second) = &mut entries.items[1] else {
-            unreachable!()
-        };
-        *second.get_mut("rest").unwrap() = rules::point_value(lie.spot + Vec3::new(50.0, 0.0, 0.0));
-        let error = check(&finished, &playback)
-            .err()
-            .expect("the later stroke must still be checked");
-        assert!(error.to_string().contains("entries[1]"), "{error}");
     }
 }

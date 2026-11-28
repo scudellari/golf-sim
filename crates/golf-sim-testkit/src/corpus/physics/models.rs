@@ -7,15 +7,12 @@ use golf_sim_base::{
 };
 use golf_sim_physics::{
     cup, tunables,
-    values::{Cup, EndReason, EventKind, ShotResult, Zone},
+    values::{EndReason, EventKind, Zone},
 };
 
 use crate::tolerance::CaseOutcome;
 
-use super::{
-    shot_snapshot,
-    values::{Version, recorded_tunables, version},
-};
+use super::values::{Version, recorded_tunables, version};
 
 const POSITION_M: Real = 0.05;
 const EVENT_TIME_S: Real = 1e-3;
@@ -61,7 +58,7 @@ impl Versions {
         }
     }
 
-    pub(in crate::corpus) fn first_change(self, probe: ModelProbe) -> Option<AffectedEvent> {
+    fn first_change(self, probe: ModelProbe) -> Option<AffectedEvent> {
         [
             (probe.flagstick, (0, 9, 0), Response::Flagstick),
             (probe.slope, (0, 10, 0), Response::SlopeCapture),
@@ -107,182 +104,6 @@ pub(crate) struct AffectedEvent {
 }
 
 impl AffectedEvent {
-    pub(in crate::corpus) fn record_change(
-        &self,
-        reference: &Dict,
-        actual: &ShotResult,
-        cup_at: Cup,
-        radius: Real,
-    ) -> Result<Option<&'static str>, String> {
-        let samples = PlaybackSamples::read(reference)?;
-        let times = samples.times;
-        let finish = times[times.len() - 1];
-        if times[0] >= self.time || finish <= self.time + EVENT_TIME_S {
-            return Ok(None);
-        }
-        let events = || samples.events.items.iter().filter_map(Variant::as_dict);
-        let terminal = match int(reference, "end_reason").ok_or("end_reason: expected integer")? {
-            n if n == EndReason::Rest as i64 || n == EndReason::Holed as i64 => None,
-            n if n == EndReason::Water as i64 => Some(EventKind::SurfaceEntered),
-            n if n == EndReason::Timeout as i64
-                && finish >= tunables::MAX_SHOT_TIME_S - EVENT_TIME_S =>
-            {
-                None
-            }
-            _ => return Ok(None),
-        };
-        if terminal.is_some_and(|kind| {
-            !events().any(|event| {
-                int(event, "kind") == Some(kind as i64)
-                    && number(event, "time_s") == Some(finish)
-                    && (kind != EventKind::SurfaceEntered
-                        || int(event, "surface") == Some(Surface::Water as i64))
-            })
-        }) {
-            return Ok(None);
-        }
-        let prefix = times.partition_point(|&time| time < self.time);
-        self.compare_record_prefix(reference, actual)?;
-        let matches = match self.response {
-            Response::Flagstick => {
-                times
-                    .windows(2)
-                    .enumerate()
-                    .skip(prefix - 1)
-                    .any(|(i, pair)| {
-                        let from = pair[0].max(self.time - EVENT_TIME_S);
-                        let to = pair[1].min(self.time + EVENT_TIME_S);
-                        if to < from {
-                            return false;
-                        }
-                        let at = |time| {
-                            samples
-                                .point(i)
-                                .lerp(samples.point(i + 1), (time - pair[0]) / (pair[1] - pair[0]))
-                        };
-                        cup::flagstick_hit(
-                            at(from),
-                            at(to),
-                            cup_at,
-                            radius + tunables::CONTACT_SLOP_M,
-                        )
-                        .is_some()
-                    })
-            }
-            response => events().any(|event| {
-                int(event, "kind").is_some_and(|kind| response.matches(kind))
-                    && number(event, "time_s")
-                        .is_some_and(|t| (t - self.time).abs() <= EVENT_TIME_S)
-                    && match response {
-                        Response::GreenBounce => {
-                            int(event, "surface") == Some(Surface::Green as i64)
-                        }
-                        Response::SlopeCapture => true,
-                        Response::Flagstick => unreachable!(),
-                    }
-            }),
-        };
-        Ok(matches.then(|| self.response.change()))
-    }
-
-    fn compare_record_prefix(&self, reference: &Dict, actual: &ShotResult) -> Result<(), String> {
-        let prefix = |shot: &Dict| -> Option<Variant> {
-            let samples = PlaybackSamples::read(shot).ok()?;
-            let count = samples.times.partition_point(|&t| t < self.time);
-            let Variant::Array(touchdowns) = shot.get("touchdowns")? else {
-                return None;
-            };
-            let mut positions = samples.positions.clone();
-            positions.values.truncate(count);
-            Some(transform(
-                shot,
-                &["end_reason", "rest_position", "rest_surface", "embedded"],
-                |key, value| match key {
-                    "times" => Variant::PackedFloat64Array(samples.times[..count].to_vec()),
-                    "positions" => Variant::PackedVector3Array(positions.clone()),
-                    "events" => prefix_rows(samples.events, |event, time| {
-                        self.keep_record_event(event, time)
-                    }),
-                    "touchdowns" => prefix_rows(touchdowns, |_, time| time <= self.time),
-                    _ => value.clone(),
-                },
-            ))
-        };
-        let actual_snapshot = shot_snapshot(actual);
-        let (Some(reference_prefix), Some(actual_prefix)) = (
-            prefix(reference),
-            actual_snapshot.as_dict().and_then(prefix),
-        ) else {
-            return Err("playback: missing response evidence".into());
-        };
-        if let Err(error) = compare_playback(&reference_prefix, &actual_prefix) {
-            let translate = |key: &str, keep: &dyn Fn(&Dict, Real) -> bool| {
-                let tail = error.strip_prefix(key)?.strip_prefix('[')?;
-                let (index, tail) = tail.split_once(']')?;
-                let index: usize = index.parse().ok()?;
-                let Variant::Array(rows) = reference.get(key)? else {
-                    return None;
-                };
-                let (index, _) = rows
-                    .items
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, row)| {
-                        row.as_dict().is_some_and(|row| {
-                            number(row, "time_s").is_some_and(|time| keep(row, time))
-                        })
-                    })
-                    .nth(index)?;
-                Some(format!("{key}[{index}]{tail}"))
-            };
-            return Err(
-                translate("events", &|event, time| self.keep_record_event(event, time))
-                    .unwrap_or(error),
-            );
-        }
-
-        let samples = PlaybackSamples::read(reference)?;
-        if let Ok(index) = samples
-            .times
-            .binary_search_by(|time| time.total_cmp(&self.time))
-            && (samples.point(index) - actual.position_at(self.time)).length() > POSITION_M
-        {
-            return Err(format!("positions[{index}]: differs at the response point"));
-        }
-        for (index, event) in samples.events.items.iter().enumerate() {
-            let event = event.as_dict().ok_or("events: expected dictionaries")?;
-            let kind = int(event, "kind").ok_or("events.kind: expected integer")?;
-            if number(event, "time_s") != Some(self.time) || !self.response.matches(kind) {
-                continue;
-            }
-            let Some(expected) = actual.events.iter().find(|actual| {
-                self.response.matches(actual.kind as i64)
-                    && (actual.time_s - self.time).abs() <= EVENT_TIME_S
-            }) else {
-                return Err(format!(
-                    "events[{index}].kind: no corresponding replay response"
-                ));
-            };
-            for (field, expected) in [
-                ("surface", expected.surface as i64),
-                ("zone", expected.zone as i64),
-            ] {
-                if int(event, field) != Some(expected) {
-                    return Err(format!(
-                        "events[{index}].{field}: differs at the response point"
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn keep_record_event(&self, event: &Dict, time: Real) -> bool {
-        time < self.time
-            || (time == self.time
-                && !int(event, "kind").is_some_and(|kind| self.response.matches(kind)))
-    }
-
     pub(crate) fn unaffected(&self, output: &Variant) -> Option<Variant> {
         let output = output.as_dict()?;
         if let Some(Variant::Dict(shot)) = output.get("playback") {
@@ -401,19 +222,6 @@ impl AffectedEvent {
         );
         Some((prefix, count, pitches))
     }
-}
-
-fn prefix_rows(rows: &Array, keep: impl Fn(&Dict, Real) -> bool) -> Variant {
-    Variant::Array(Array::new(
-        rows.items
-            .iter()
-            .filter(|row| {
-                row.as_dict()
-                    .is_some_and(|row| number(row, "time_s").is_some_and(|time| keep(row, time)))
-            })
-            .cloned()
-            .collect(),
-    ))
 }
 
 struct PlaybackSamples<'a> {
@@ -663,7 +471,6 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
                     "surface",
                 ]
             };
-            // Check the schema even when the response permits the contents of this row to differ.
             visit_fields(row, &path, |key, path, _| {
                 fields
                     .contains(&key)

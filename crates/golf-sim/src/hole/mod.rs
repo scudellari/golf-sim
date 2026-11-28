@@ -9,7 +9,7 @@ use std::{collections::VecDeque, sync::Arc};
 
 use golf_sim_base::{
     Error, Real,
-    trace::{NoProbe, Probe, Trace},
+    trace::{NoProbe, Trace},
 };
 use golf_sim_conditions::{lies::BallLie, world::World};
 use golf_sim_course::course::Course;
@@ -31,7 +31,7 @@ pub struct Step {
     pub stroke: Option<StrokeResult>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Hole {
     course: Arc<Course>,
     record: HoleRecord,
@@ -96,18 +96,9 @@ impl Hole {
     }
 
     pub fn act(&mut self, action: Action) -> Result<Step, prompt::ActionRefusal> {
-        self.act_with_probe(action, &mut NoProbe)
-    }
-
-    /// Apply an action and send its stroke diagnostics to a caller-supplied probe.
-    pub fn act_with_probe(
-        &mut self,
-        action: Action,
-        probe: &mut impl Probe,
-    ) -> Result<Step, prompt::ActionRefusal> {
         self.check_action_prompt(&action)?;
         let entry = self.resolve(action)?;
-        Ok(self.apply_with_probe(entry, false, probe)?)
+        Ok(self.apply(entry, false)?)
     }
 
     pub fn record(&self) -> &HoleRecord {
