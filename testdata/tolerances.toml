@@ -219,7 +219,6 @@ range_distance_m = { abs = 0.05 }
 range_rise_m = { abs = 0.05 }
 "card[*].from" = { abs = 0.05 }
 "card[*].rest" = { abs = 0.05 }
-"card[*].distance_m" = { abs = 0.05 }
 putt_line = { abs = 0.05 }
 nominal_roll_m = { abs = 0.05 }
 plays_like_m = { abs = 0.1 }

@@ -3,11 +3,12 @@ use golf_sim::{
     stroke::results::StrokeResult,
 };
 use golf_sim_base::{
-    Real, Vec3,
+    Real, Surface, Vec3,
     digest::object,
     variant::{self, Components, Dict, FloatWidth, Variant},
 };
 use golf_sim_physics::values::units::{FOOT, YARD};
+use golf_sim_rules::rulings::Status;
 
 use super::{AddressCase, Fields, Result, id};
 
@@ -128,10 +129,7 @@ impl Comparison<'_> {
         let actual_tick = (actual / step).round() as i64;
         if expected_tick != actual_tick {
             let boundary = (expected_tick.min(actual_tick) as Real + 0.5) * step;
-            if expected_tick.abs_diff(actual_tick) != 1
-                || (reference - boundary).abs() > bound
-                || (actual - boundary).abs() > bound
-            {
+            if !same_distance_rounding(reference, actual, step, bound) {
                 self.failure.get_or_insert_with(|| {
                     format!("output.{name}: rounded distance {expected_tick} -> {actual_tick}")
                 });
@@ -309,15 +307,51 @@ fn compare<'a>(case: &AddressCase<'a>, reading: &Observation) -> Result<Comparis
         Variant::Array(card) => Some(card),
         _ => None,
     })?;
+    let mut reference_card = card.clone();
+    let mut card_distances = Vec::with_capacity(card.items.len());
+    for (index, row) in reference_card.items.iter_mut().enumerate() {
+        let prefix = format!("{}card[{index}].", hole.prefix);
+        let Variant::Dict(dict) = row else {
+            return Err(format!("{prefix} expected dictionary").into());
+        };
+        let fields = Fields { dict, prefix };
+        let distance = fields.number("distance_m")?;
+        if !distance.is_finite() || distance < 0.0 {
+            return Err(format!(
+                "{}distance_m: expected nonnegative finite distance",
+                fields.prefix
+            )
+            .into());
+        }
+        // The oracle records cards at address and omits the ruling text.
+        let near_green = fields.integer("rest_surface")? == Surface::Green as i64;
+        card_distances.push((distance, near_green));
+        let cell = dict.get_mut("distance_m").ok_or("card distance missing")?;
+        *cell = card_distance(distance, near_green);
+    }
     let actual_card = score
         .card
         .iter()
-        .map(|shot| {
+        .enumerate()
+        .map(|(index, shot)| {
+            let distance = shot.distance.exact_m;
+            let near_green = shot.rest_surface == Surface::Green || shot.status == Status::Holed;
+            let unit = card_unit(distance, near_green);
+            let actual = card_distance(distance, near_green);
+            let distance = match card_distances.get(index) {
+                Some(&(expected, green))
+                    if card_unit(expected, green) == unit
+                        && same_distance_rounding(expected, distance, unit, 0.05) =>
+                {
+                    card_distance(expected, green)
+                }
+                _ => actual,
+            };
             object([
                 ("number", (shot.number as i64).into()),
                 ("from", vector(shot.from)),
                 ("rest", vector(shot.rest)),
-                ("distance_m", shot.distance.exact_m.into()),
+                ("distance_m", distance),
                 ("rest_surface", (shot.rest_surface as i64).into()),
                 ("penalty_strokes", (shot.penalties as i64).into()),
             ])
@@ -325,11 +359,38 @@ fn compare<'a>(case: &AddressCase<'a>, reading: &Observation) -> Result<Comparis
         .collect();
     cmp.field(
         "card",
-        Variant::Array(card.clone()),
+        Variant::Array(reference_card),
         Variant::Array(variant::Array::new(actual_card)),
     );
     compare_preview(&mut cmp, input, &hud, read.preview.as_ref())?;
     Ok(cmp)
+}
+
+fn card_distance(distance: Real, near_green: bool) -> Variant {
+    let unit = card_unit(distance, near_green);
+    // Project both the displayed number and unit as numeric fields.
+    Variant::Vector2(Components {
+        values: [(distance / unit).round(), unit],
+        width: FloatWidth::Double,
+    })
+}
+
+fn card_unit(distance: Real, near_green: bool) -> Real {
+    if near_green && distance < 30.0 {
+        FOOT
+    } else {
+        YARD
+    }
+}
+
+fn same_distance_rounding(reference: Real, actual: Real, step: Real, bound: Real) -> bool {
+    let expected_tick = (reference / step).round() as i64;
+    let actual_tick = (actual / step).round() as i64;
+    let boundary = (expected_tick.min(actual_tick) as Real + 0.5) * step;
+    expected_tick == actual_tick
+        || (expected_tick.abs_diff(actual_tick) == 1
+            && (reference - boundary).abs() <= bound
+            && (actual - boundary).abs() <= bound)
 }
 
 fn compare_preview(
@@ -488,6 +549,20 @@ pub(super) fn run(
 mod tests {
     use super::*;
     use golf_sim::observe::DistanceDisplay;
+
+    #[test]
+    fn card_distance_uses_whole_yards_or_feet_at_the_green() {
+        assert_eq!(card_distance(212.15, false), card_distance(212.2166, false));
+        let display = |distance, green| match card_distance(distance, green) {
+            Variant::Vector2(value) => value.values,
+            other => panic!("unexpected card distance {other:?}"),
+        };
+        assert_eq!(display(212.15, false), [232.0, YARD]);
+        assert_ne!(card_distance(212.15, false), card_distance(213.0, false));
+        assert_eq!(display(1.05, true), [3.0, FOOT]);
+        assert_eq!(display(1.05, false), [1.0, YARD]);
+        assert_eq!(display(30.0, true), [33.0, YARD]);
+    }
 
     #[test]
     fn stock_carry_matches_the_displayed_whole_yards() {
