@@ -197,7 +197,7 @@ const AREAS: &[Area] = &[
 const ENDS: &[End] = &[End::AtRest, End::Holed, End::InWater, End::TimedOut];
 const NO_POINT: Vec3 = Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY);
 
-fn read_outcome(value: &Variant) -> StrokeOutcome {
+pub(super) fn read_outcome(value: &Variant) -> StrokeOutcome {
     let get = |key| field(dict(value), key);
     StrokeOutcome {
         end: choice(ENDS, get("end")),

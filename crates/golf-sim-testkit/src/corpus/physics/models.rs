@@ -1,10 +1,13 @@
 use golf_sim_base::{
-    Real,
+    Real, Surface, Vec3,
     digest::object,
     trace::{Phase, Probe, Source},
     variant::{Array, Dict, Variant},
 };
-use golf_sim_physics::{cup, tunables, values::EventKind};
+use golf_sim_physics::{
+    cup, tunables,
+    values::{Cup, EventKind, ShotResult},
+};
 
 use crate::tolerance::CaseOutcome;
 
@@ -29,11 +32,6 @@ impl Versions {
         self.recorded.is_some() && model <= self.current
     }
 
-    pub(in crate::corpus) fn record_change(self, probe: ModelProbe) -> Option<&'static str> {
-        self.first_change(probe)
-            .map(|first| first.response.change())
-    }
-
     pub(in crate::corpus) fn run(
         self,
         run: impl FnOnce(&mut ModelProbe) -> Result<Variant, String>,
@@ -56,7 +54,7 @@ impl Versions {
         }
     }
 
-    fn first_change(self, probe: ModelProbe) -> Option<AffectedEvent> {
+    pub(in crate::corpus) fn first_change(self, probe: ModelProbe) -> Option<AffectedEvent> {
         [
             (probe.flagstick, (0, 9, 0), Response::Flagstick),
             (probe.slope, (0, 10, 0), Response::SlopeCapture),
@@ -102,6 +100,93 @@ pub(crate) struct AffectedEvent {
 }
 
 impl AffectedEvent {
+    pub(in crate::corpus) fn record_change(
+        &self,
+        reference: &Dict,
+        actual: &ShotResult,
+        cup_at: Cup,
+        radius: Real,
+        position_tolerance: Real,
+    ) -> Option<&'static str> {
+        const TIME_S: Real = 1e-3;
+        let (Variant::PackedFloat64Array(times), Variant::PackedVector3Array(positions)) =
+            (reference.get("times")?, reference.get("positions")?)
+        else {
+            return None;
+        };
+        let finish = *times.last()?;
+        let positions = &positions.values;
+        if times.len() != positions.len()
+            || !times.iter().all(|time| time.is_finite())
+            || times.windows(2).any(|pair| pair[0] >= pair[1])
+            || !positions.iter().flatten().all(|value| value.is_finite())
+            || times[0] >= self.time
+            || finish < self.time - TIME_S
+        {
+            return None;
+        }
+        let point = |index: usize| {
+            let [x, y, z] = positions[index];
+            Vec3::new(x, y, z)
+        };
+        let prefix = times.partition_point(|&time| time < self.time - TIME_S);
+        if prefix == 0
+            || actual.times.is_empty()
+            || (0..prefix).any(|index| {
+                (point(index) - actual.position_at(times[index])).length() > position_tolerance
+            })
+        {
+            return None;
+        }
+        let matches = match self.response {
+            Response::Flagstick => {
+                times
+                    .windows(2)
+                    .enumerate()
+                    .skip(prefix - 1)
+                    .any(|(i, pair)| {
+                        let from = pair[0].max(self.time - TIME_S);
+                        let to = pair[1].min(self.time + TIME_S);
+                        if to < from {
+                            return false;
+                        }
+                        let at = |time| {
+                            point(i).lerp(point(i + 1), (time - pair[0]) / (pair[1] - pair[0]))
+                        };
+                        cup::flagstick_hit(
+                            at(from),
+                            at(to),
+                            cup_at,
+                            radius + tunables::CONTACT_SLOP_M,
+                        )
+                        .is_some()
+                    })
+            }
+            response => {
+                let Variant::Array(events) = reference.get("events")? else {
+                    return None;
+                };
+                events
+                    .items
+                    .iter()
+                    .filter_map(Variant::as_dict)
+                    .any(|event| {
+                        int(event, "kind").is_some_and(|kind| response.matches(kind))
+                            && number(event, "time_s")
+                                .is_some_and(|t| (t - self.time).abs() <= TIME_S)
+                            && match response {
+                                Response::GreenBounce => {
+                                    int(event, "surface") == Some(Surface::Green as i64)
+                                }
+                                Response::SlopeCapture => true,
+                                Response::Flagstick => unreachable!(),
+                            }
+                    })
+            }
+        };
+        matches.then(|| self.response.change())
+    }
+
     pub(crate) fn unaffected(&self, output: &Variant) -> Option<Variant> {
         let output = output.as_dict()?;
         if let Some(Variant::Dict(shot)) = output.get("playback") {

@@ -18,7 +18,7 @@ use golf_sim_rules::{
 use golf_sim_stroke::{
     address::{Address, Setting},
     delivery::DeliveryInput,
-    results::{DropResult, StrokeResult},
+    results::{DropResult, StrokeOutcome, StrokeResult},
     stroke::{self, StrokeInput},
 };
 use golf_sim_swing::{
@@ -80,6 +80,22 @@ impl<P: Probe> Probe for WithTrace<'_, P> {
 }
 
 impl Hole {
+    /// Continue a fixture replay from a recorded stroke's result.
+    #[doc(hidden)]
+    pub fn apply_recorded_stroke(
+        &mut self,
+        mut entry: Box<StrokeEntry>,
+        outcome: &StrokeOutcome,
+        lie: BallLie,
+    ) -> Result<(), Refusal> {
+        let clock_s = self.clock_s + CLOCK_STEP_S;
+        let world = self.world_at(clock_s);
+        let rules = self.stroke_rules(outcome, &world);
+        self.commit_stroke(&mut entry, clock_s, lie, outcome.rest, rules, true)?;
+        self.record.entries.push(Entry::Stroke(entry));
+        Ok(())
+    }
+
     pub(super) fn resolve(&self, action: Action) -> Result<Entry, Refusal> {
         let (kind, option, point, footprint) = match action {
             Action::Stroke(choice) => return self.stroke_entry(choice),
@@ -243,18 +259,7 @@ impl Hole {
             )?;
             self.compare("lie", lie_value(entry.facts.lie), lie_value(lie))?;
         }
-        if let Some(refusal) = rules.refusal {
-            return Err(self.rejected(replay, "stroke", format!("{refusal:?}")));
-        }
-
-        entry.facts.clock_s = clock_s;
-        entry.facts.rest = result.outcome.rest;
-        entry.facts.lie = lie;
-        self.clock_s = clock_s;
-        self.attempt += 1;
-        self.last_lie = self.ball_lie;
-        self.rest_lie = lie;
-        self.follow(rules);
+        self.commit_stroke(entry, clock_s, lie, result.outcome.rest, rules, replay)?;
         if let Some(trace) = trace {
             if self.traces.len() == self.trace_limit {
                 self.traces.pop_front();
@@ -262,6 +267,32 @@ impl Hole {
             self.traces.push_back(trace);
         }
         Ok(result)
+    }
+
+    fn commit_stroke(
+        &mut self,
+        entry: &mut StrokeEntry,
+        clock_s: Real,
+        lie: BallLie,
+        rest: Vec3,
+        rules: RulesStep,
+        replay: bool,
+    ) -> Result<(), Refusal> {
+        if entry.facts.attempt != self.attempt as i64 {
+            return Err(self.diverged("attempt"));
+        }
+        if let Some(refusal) = rules.refusal {
+            return Err(self.rejected(replay, "stroke", format!("{refusal:?}")));
+        }
+        entry.facts.clock_s = clock_s;
+        entry.facts.rest = rest;
+        entry.facts.lie = lie;
+        self.clock_s = clock_s;
+        self.attempt += 1;
+        self.last_lie = self.ball_lie;
+        self.rest_lie = lie;
+        self.follow(rules);
+        Ok(())
     }
 
     fn stroke_input(
@@ -306,14 +337,7 @@ impl Hole {
             input.delivery.attempt_seed.derive("sit"),
             probe,
         );
-        let rules = transitions::after_stroke(
-            &self.rules,
-            &result.outcome,
-            next.legal().expect("course world"),
-            next.cup_position(),
-            Some(self.attempt),
-            false,
-        );
+        let rules = self.stroke_rules(&result.outcome, &next);
         if P::ENABLED
             && let Some(ruling) = rules.rules.last()
         {
@@ -330,6 +354,17 @@ impl Hole {
             rules,
             result,
         }
+    }
+
+    fn stroke_rules(&self, outcome: &StrokeOutcome, world: &World<'_>) -> RulesStep {
+        transitions::after_stroke(
+            &self.rules,
+            outcome,
+            world.legal().expect("course world"),
+            world.cup_position(),
+            Some(self.attempt),
+            false,
+        )
     }
 
     fn apply_decision(&mut self, entry: &mut DecisionEntry, replay: bool) -> Result<(), Refusal> {

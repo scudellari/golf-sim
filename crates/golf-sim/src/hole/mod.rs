@@ -31,7 +31,7 @@ pub struct Step {
     pub stroke: Option<StrokeResult>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Hole {
     course: Arc<Course>,
     record: HoleRecord,
