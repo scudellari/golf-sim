@@ -5,7 +5,7 @@ use golf_sim_base::{
     variant::{self, Array, Components, Dict, FloatWidth, Variant},
 };
 use golf_sim_course::{
-    course::{Course, PenaltyColor},
+    course::{Course, LegalKind, PenaltyColor},
     legal::Area,
 };
 use golf_sim_rules::{
@@ -413,7 +413,7 @@ fn ruling_value(ruling: &Ruling) -> Variant {
     ])
 }
 
-fn relief_value(area: &ReliefArea) -> Variant {
+pub(super) fn relief_value(area: &ReliefArea) -> Variant {
     object([
         ("option", enum_value(OPTIONS, area.option)),
         ("reference", point_value(area.reference)),
@@ -449,6 +449,62 @@ fn penalty_value(area: &PenaltyAreaValue) -> Variant {
     object([
         ("outline", outline_value(&area.outline)),
         ("red", Variant::Bool(area.color == PenaltyColor::Red)),
+    ])
+}
+
+pub(super) fn legal_value(course: &Course) -> Variant {
+    let data = course.data();
+    let bounds = data
+        .surface_tiles
+        .iter()
+        .chain(data.property.iter().map(|property| &property.surface))
+        .map(|tile| {
+            let frame = tile.frame();
+            let a = frame.origin;
+            let b = frame.span_end();
+            outline_value(&[a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)])
+        });
+    let polygons = |kind| {
+        array(
+            data.regions
+                .iter()
+                .filter(move |region| region.legal == kind)
+                .map(|region| outline_value(&region.polygon)),
+        )
+    };
+    let penalty_areas = data
+        .regions
+        .iter()
+        .filter(|region| region.legal == LegalKind::PenaltyArea)
+        .map(|region| {
+            object([
+                ("outline", outline_value(&region.polygon)),
+                (
+                    "red",
+                    Variant::Bool(region.penalty_color == PenaltyColor::Red),
+                ),
+            ])
+        });
+    object([
+        ("in_bounds", array(bounds)),
+        ("out_of_bounds", polygons(LegalKind::OutOfBounds)),
+        ("lost_ball", polygons(LegalKind::LostBall)),
+        ("penalty_areas", array(penalty_areas)),
+        (
+            "bunkers",
+            array(
+                data.bunkers
+                    .iter()
+                    .map(|bunker| outline_value(&bunker.outline)),
+            ),
+        ),
+        (
+            "course",
+            object([
+                ("id", data.id.as_str().into()),
+                ("revision", course.revision().into()),
+            ]),
+        ),
     ])
 }
 

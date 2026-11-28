@@ -2,20 +2,29 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use golf_sim::{
     action::ReliefOption,
-    hole::Hole,
-    records::hole::{DecisionKind, Entry},
+    hole::{Hole, relief_ground},
+    records::hole::{DecisionEntry, DecisionKind, Entry},
 };
 use golf_sim_base::{
-    PromptKind, Real, Surface, Vec3,
+    ClubId, PromptKind, Real, Surface, Vec3,
     corpus::{self, Tolerance},
+    digest::object,
     variant::{Dict, Variant},
 };
 use golf_sim_conditions::{
     lies::BallLie,
     wear::{WearMark, WearMarkKind},
 };
-use golf_sim_course::course::Course;
-use golf_sim_physics::values::{EndReason, EventKind, Zone};
+use golf_sim_course::{course::Course, legal::Area};
+use golf_sim_physics::{
+    facade::standard_club,
+    samplers::AirSampler,
+    values::{EndReason, EventKind, Zone},
+};
+use golf_sim_rules::{
+    relief::{self, AbnormalKind},
+    rulings::ReliefArea,
+};
 use golf_sim_stroke::{
     address::Setting,
     results::{End, StrokeOutcome},
@@ -355,7 +364,7 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
                 let row = matching.or(first);
                 if let Some(row) = row {
                     check_input_rules(row, &hole)?;
-                    check_decision_input(row, decision, reference.dictionary(), course)?;
+                    check_decision_input(row, decision, reference.dictionary(), &hole, course)?;
                 }
                 let expected = Variant::Dict(decision.ruling.clone());
                 hole.act(replay_action(ReferenceEntry::Decision(decision.clone())))
@@ -1433,11 +1442,19 @@ fn check_course_copy(input: &Fields<'_>, parent: &str, course: &Course) -> Resul
 
 fn check_decision_input(
     row: &Fields<'_>,
-    decision: &golf_sim::records::hole::DecisionEntry,
+    decision: &DecisionEntry,
     record: &Dict,
+    hole: &Hole,
     course: &Course,
 ) -> Result<()> {
     let input = row.nested("input")?;
+    let call = row.read("call", "string", Variant::as_str)?;
+    if matches!(
+        decision.kind,
+        DecisionKind::GoForward | DecisionKind::Relief
+    ) {
+        check_decision_area(call, &input, decision, hole, course)?;
+    }
     if decision.kind == DecisionKind::Place {
         same_at(
             &format!("{}spot", input.prefix),
@@ -1472,8 +1489,169 @@ fn check_decision_input(
         )?;
     }
     check_course_copy(&input, "", course)?;
-    check_course_copy(&input, "legal", course)?;
-    check_course_copy(&input, "world", course)?;
+    if matches!(
+        call,
+        "rules.declare_unplayable"
+            | "rules.ask_relief"
+            | "rules.embedded_relief"
+            | "rules.after_drop"
+    ) {
+        check_decision_legal(&input.nested("legal")?, course)?;
+    }
+    if input.dict.get("world").is_some() {
+        check_decision_world(&input.nested("world")?, hole, course)?;
+    }
+    Ok(())
+}
+
+fn compare_argument(fields: &Fields<'_>, key: &str, expected: &Variant) -> Result<()> {
+    if let Some(path) = reference_difference(expected, fields.get(key)?) {
+        let field = format!("{}{key}", fields.prefix);
+        let suffix = if path == "$" {
+            String::new()
+        } else if path.starts_with('[') {
+            path
+        } else {
+            format!(".{path}")
+        };
+        return Err(format!(
+            "{field}{suffix}: differs from the packed decision and its replay context"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn check_decision_area(
+    call: &str,
+    input: &Fields<'_>,
+    decision: &DecisionEntry,
+    hole: &Hole,
+    course: &Course,
+) -> Result<()> {
+    let option = if decision.kind == DecisionKind::GoForward {
+        ReliefOption::StrokeAndDistance
+    } else {
+        OPTIONS[decision.option as usize]
+    };
+    let setup = &hole.record().setup;
+    let legal = course.legal();
+    let mut area = ReliefArea {
+        option,
+        reference: Vec3::ZERO,
+        hole: setup
+            .cup(course)
+            .ok_or("missing cup for a decision")?
+            .position,
+        club_length_m: standard_club(ClubId::Driver).length_m,
+        bunker: Vec::new(),
+        penalty_area: None,
+        tee: relief_ground::tee_outline(setup, course).to_vec(),
+        green: course
+            .hole(setup.hole)
+            .ok_or("missing green for a decision")?
+            .green
+            .outline
+            .clone(),
+        required_area: None,
+        green_placement: false,
+        condition: None,
+        footprint: Vec::new(),
+        ball_radius_m: 0.02135,
+    };
+    if call == "rules.ask_relief" {
+        area.footprint.clone_from(&decision.footprint);
+        let kind = match option {
+            ReliefOption::TemporaryWater => Some(AbnormalKind::TemporaryWater),
+            ReliefOption::GroundUnderRepair => Some(AbnormalKind::GroundUnderRepair),
+            ReliefOption::ImmovableObstruction => Some(AbnormalKind::ImmovableObstruction),
+            _ => None,
+        };
+        if let Some(ball) = hole.rules().ball() {
+            area.condition = relief_ground::conditions(course, ball, Default::default())
+                .into_iter()
+                .find(|candidate| {
+                    kind.is_none_or(|kind| kind == candidate.kind)
+                        && relief::relief_available(hole.rules(), &legal, &area, candidate)
+                });
+        }
+    }
+    compare_argument(input, "area", &rules::relief_value(&area))?;
+    if matches!(
+        call,
+        "rules.go_forward"
+            | "rules.choose_penalty"
+            | "rules.declare_provisional"
+            | "rules.declare_unplayable"
+    ) {
+        let from = hole.rules().last().map_or(Area::General, |last| {
+            legal.area_at(last.from, &area.tee, &area.green)
+        });
+        compare_argument(input, "from_area", &(from as i64).into())?;
+    }
+    Ok(())
+}
+
+fn check_decision_legal(fields: &Fields<'_>, course: &Course) -> Result<()> {
+    let expected = rules::legal_value(course);
+    for (key, value) in expected.as_dict().unwrap().entries() {
+        compare_argument(fields, key.as_str().unwrap(), value)?;
+    }
+    Ok(())
+}
+
+fn check_decision_world(fields: &Fields<'_>, hole: &Hole, course: &Course) -> Result<()> {
+    let setup = &hole.record().setup;
+    if fields.dict.entries().is_empty() {
+        return Err(format!("{}ground: missing", fields.prefix).into());
+    }
+    let ground = fields.nested("ground")?;
+    compare_argument(&ground, "kind", &"course_ground".into())?;
+    let identity = object([
+        ("id", course.data().id.as_str().into()),
+        ("revision", course.revision().into()),
+    ]);
+    compare_argument(&ground, "course", &identity)?;
+    compare_argument(fields, "course", &identity)?;
+    let kind = if fields.dict.get("setup").is_some() {
+        "standard"
+    } else {
+        "course"
+    };
+    compare_argument(fields, "kind", &kind.into())?;
+    for (key, value) in [
+        ("firmness", setup.firmness),
+        ("moisture", setup.moisture),
+        ("green_speed_m", setup.green_speed_m),
+    ] {
+        compare_argument(&ground, key, &value.into())?;
+    }
+    let cup = setup
+        .cup(course)
+        .ok_or("missing cup for a decision")?
+        .position;
+    compare_argument(fields, "cup", &rules::point_value(cup))?;
+    compare_argument(fields, "clock_s", &hole.clock_s().into())?;
+    let air = fields.nested("air")?;
+    compare_argument(&air, "kind", &"constant_air".into())?;
+    compare_argument(&air, "gusts", &rules::array([]))?;
+    let air = air.nested("air")?;
+    let sample = setup.air().sample_air(hole.clock_s(), cup);
+    for (key, value) in [
+        ("temperature_c", sample.temperature_c),
+        ("pressure_pa", sample.pressure_pa),
+        ("relative_humidity", sample.relative_humidity),
+        ("wind_reference_height_m", sample.wind_reference_height_m),
+        ("roughness_length_m", sample.roughness_length_m),
+    ] {
+        compare_argument(&air, key, &value.into())?;
+    }
+    for (key, value) in [
+        ("mean_wind_mps", sample.mean_wind_mps),
+        ("gust_mps", sample.gust_mps),
+    ] {
+        compare_argument(&air, key, &rules::point_value(value))?;
+    }
     Ok(())
 }
 
@@ -1943,6 +2121,8 @@ mod tests {
                     "next" => (n + 1) % 9,
                     "surface" | "rest_surface" => (n + 1) % Surface::ALL.len() as i64,
                     "zone" | "sit" => (n + 1) % 3,
+                    "option" => (n + 1) % OPTIONS.len() as i64,
+                    "from_area" => (n + 1) % 5,
                     "divot" => (n + 1) % 4,
                     "strike_variant" | "info_mode" => 1 - n,
                     "info_level" => {
@@ -2536,10 +2716,12 @@ mod tests {
                 continue;
             }
             // Change the source and then update its copies, leaving replay as independent evidence.
-            sync_rest_copies(&mut mutated, &path);
-            sync_playback_copies(&mut mutated, &source, &path);
-            sync_record_copies(&mut mutated, &path);
-            sync_transition_copies(&mut mutated, &path);
+            if get(transition, "call").as_str() == Some("rules.after_stroke") {
+                sync_rest_copies(&mut mutated, &path);
+                sync_playback_copies(&mut mutated, &source, &path);
+                sync_record_copies(&mut mutated, &path);
+                sync_transition_copies(&mut mutated, &path);
+            }
             let case = value_at(&mutated, "case").as_dict().unwrap();
             let transition = value_at(&mutated, "transition").as_dict().unwrap();
             let diagnostic = run(case, transition)
@@ -3094,5 +3276,136 @@ mod tests {
             .err()
             .expect("matching unknown leaves passed");
         assert!(error.to_string().contains("record.setup.future"), "{error}");
+
+        let setup = &hole.record().setup;
+        let tee = relief_ground::tee_outline(setup, &course).to_vec();
+        let green = &course.hole(setup.hole).unwrap().green.outline;
+        let from = hole.rules().last().unwrap().from;
+        let from_area = course.legal().area_at(from, &tee, green);
+        let pre_decision = rules::rules_value(hole.rules());
+        let option = ReliefOption::StrokeAndDistance;
+        let decision = Action::Relief {
+            option,
+            footprint: vec![],
+        };
+        hole.act(decision).unwrap();
+        let Entry::Decision(entry) = hole.record().entries.last().unwrap() else {
+            unreachable!()
+        };
+        let DecisionEntry { option, .. } = entry;
+        let area = ReliefArea {
+            option: OPTIONS[*option as usize],
+            reference: Vec3::ZERO,
+            hole: cup,
+            club_length_m: standard_club(ClubId::Driver).length_m,
+            bunker: vec![],
+            penalty_area: None,
+            tee,
+            green: green.clone(),
+            required_area: None,
+            green_placement: false,
+            condition: None,
+            footprint: vec![],
+            ball_radius_m: 0.02135,
+        };
+        let decided = rules::rules_value(hole.rules());
+        let ruling = array(&Fields::root(decided.as_dict().unwrap()), "rulings")
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
+        let legal = rules::legal_value(&course);
+        let decision_transition = object([
+            ("id", "record/rules.declare_unplayable/case".into()),
+            ("call", "rules.declare_unplayable".into()),
+            (
+                "input",
+                object([
+                    ("rules", pre_decision),
+                    ("area", rules::relief_value(&area)),
+                    ("from_area", (from_area as i64).into()),
+                    ("legal", legal),
+                ]),
+            ),
+            (
+                "output",
+                object([
+                    ("rules", decided),
+                    ("refusal", "".into()),
+                    (
+                        "prompt",
+                        object([
+                            (
+                                "kind",
+                                (PROMPTS
+                                    .iter()
+                                    .position(|kind| *kind == hole.prompt().kind)
+                                    .unwrap() as i64)
+                                    .into(),
+                            ),
+                            ("ruling", ruling),
+                        ]),
+                    ),
+                ]),
+            ),
+        ]);
+        let decided_record =
+            as_reference(decode_envelope(&hole.record().to_bytes().unwrap()).unwrap());
+        let decided_record = mutate(
+            &decided_record,
+            "versions",
+            Some(get(&reference_record, "versions").clone()),
+        );
+        let decided_case = full_case(
+            &decided_record,
+            &playback,
+            hole.rules().strokes() as i64,
+            hole.rules().penalties() as i64,
+        );
+        let run = |row: &Dict, transition: &Dict| {
+            replay(row, &course, &[ordinary_transition, transition], false)
+        };
+        let decision_transition = decision_transition.as_dict().unwrap();
+        let decided_case_dict = decided_case.as_dict().unwrap();
+        run(decided_case_dict, decision_transition).unwrap();
+        let other_area = if from_area == Area::General {
+            Area::Green
+        } else {
+            Area::General
+        };
+        let undetected: Vec<_> = [
+            (
+                "input.area.option",
+                (ReliefOption::BackOnLine as i64).into(),
+            ),
+            ("input.from_area", (other_area as i64).into()),
+        ]
+        .into_iter()
+        .filter_map(|(path, value)| {
+            let corrupt = mutate(decision_transition, path, Some(value));
+            match run(decided_case_dict, &corrupt) {
+                Ok(_) => Some(path),
+                Err(error) => {
+                    assert!(error.to_string().contains(path), "{error}");
+                    None
+                }
+            }
+        })
+        .collect();
+        assert!(
+            undetected.is_empty(),
+            "matched decision accepted corrupt fields {undetected:?}"
+        );
+        require_mutations_to_fail(
+            &decided_case,
+            &decided_record,
+            decision_transition,
+            run,
+            |path| {
+                !(path.starts_with("transition.input.area.")
+                    || path.starts_with("transition.input.legal.")
+                    || path == "transition.input.from_area")
+            },
+        );
     }
 }
