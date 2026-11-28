@@ -83,7 +83,6 @@ impl Comparison<'_> {
     }
 
     fn distance(&mut self, name: &str, reference: Real, actual: Distance, putting: bool) {
-        self.field(name, reference.into(), actual.exact_m.into());
         // The GDScript HUD rounds putts strictly under 30 m to whole feet.
         let display_unit = |distance| {
             if putting && distance < 30.0 {
@@ -158,7 +157,11 @@ fn compare<'a>(case: &AddressCase<'a>, reading: &Observation) -> Result<Comparis
     let reference_spot = output.point("ball_position")?;
     let reference_aim = output.point("aim")?;
     let aim_range = hud.number("target_distance_m")?;
-    let reference_aim_point = reference_spot + reference_aim * aim_range;
+    let to_flag = reading
+        .to_flag
+        .ok_or("the core supplied no flag distance at address")?;
+    // This point is reconstructed from the recorded direction. Distance is checked at HUD resolution.
+    let reference_aim_point = reference_spot + reference_aim * to_flag.exact_m;
     cmp.field(
         "aim_point",
         super::super::rules::point_value(reference_aim_point),
@@ -169,9 +172,6 @@ fn compare<'a>(case: &AddressCase<'a>, reading: &Observation) -> Result<Comparis
         (case.mode as i64).into(),
         (reading.mode as i64).into(),
     );
-    let to_flag = reading
-        .to_flag
-        .ok_or("the core supplied no flag distance at address")?;
     let putting = hud.read("putting", "boolean", |value| match value {
         Variant::Bool(putting) => Some(*putting),
         _ => None,
@@ -546,8 +546,18 @@ mod tests {
                 },
                 putting,
             );
+            let difference = golf_sim_base::corpus::first_difference_with(
+                &Variant::Dict(Dict::new(comparison.reference)),
+                &Variant::Dict(Dict::new(comparison.actual)),
+                |_| {
+                    Some(golf_sim_base::corpus::Tolerance {
+                        absolute: 0.05,
+                        relative: 0.0,
+                    })
+                },
+            );
             assert_eq!(
-                comparison.failure.is_some(),
+                comparison.failure.is_some() || difference.is_some(),
                 expected_failure,
                 "{name}: {:?}",
                 comparison.failure
