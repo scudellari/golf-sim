@@ -82,6 +82,27 @@ impl Comparison<'_> {
         Ok(())
     }
 
+    fn stock_carry(&mut self, hud: &Fields<'_>, actual: Option<Distance>) -> Result<()> {
+        let reference = hud.number("stock_carry_m")?;
+        if reference.is_infinite() {
+            return Err(
+                format!("{}stock_carry_m: expected finite carry or NaN", hud.prefix).into(),
+            );
+        }
+        match (reference.is_nan(), actual) {
+            (false, Some(actual)) => {
+                // The GDScript HUD's _preview_text calls _distance with in_feet set to false.
+                self.distance("stock_carry_m", reference, actual, false);
+            }
+            (true, None) => {}
+            _ => {
+                self.failure
+                    .get_or_insert_with(|| "output.stock_carry_m: visibility differs".into());
+            }
+        }
+        Ok(())
+    }
+
     fn distance(&mut self, name: &str, reference: Real, actual: Distance, putting: bool) {
         // The GDScript HUD rounds putts strictly under 30 m to whole feet.
         let display_unit = |distance| {
@@ -199,12 +220,9 @@ fn compare<'a>(case: &AddressCase<'a>, reading: &Observation) -> Result<Comparis
                 "air_temperature_c",
                 optional(wind.displayed_temperature_c.map(|t| t as Real)),
             ),
-            (
-                "stock_carry_m",
-                optional(read.stock_carry.map(|d| d.exact_m)),
-            ),
         ],
     )?;
+    cmp.stock_carry(&hud, read.stock_carry)?;
     cmp.fields(
         &address,
         [
@@ -470,6 +488,50 @@ pub(super) fn run(
 mod tests {
     use super::*;
     use golf_sim::observe::DistanceDisplay;
+
+    #[test]
+    fn stock_carry_matches_the_displayed_whole_yards() {
+        for (reference, actual, expected_failure) in [
+            (30.0, Some(30.14), false),
+            (30.0, Some(31.0), true),
+            (0.8, Some(1.1), false),
+            (Real::NAN, None, false),
+            (30.0, None, true),
+            (Real::NAN, Some(30.0), true),
+        ] {
+            let hud = object([("stock_carry_m", reference.into())]);
+            let mut comparison = Comparison {
+                id: "carry",
+                failure: None,
+                reference: Vec::new(),
+                actual: Vec::new(),
+            };
+            comparison
+                .stock_carry(
+                    &Fields::root(hud.as_dict().unwrap()),
+                    actual.map(|exact_m| Distance {
+                        exact_m,
+                        display: DistanceDisplay::Yards((exact_m / YARD).round() as i64),
+                    }),
+                )
+                .unwrap();
+            let difference = golf_sim_base::corpus::first_difference_with(
+                &Variant::Dict(Dict::new(comparison.reference)),
+                &Variant::Dict(Dict::new(comparison.actual)),
+                |_| {
+                    Some(golf_sim_base::corpus::Tolerance {
+                        absolute: 0.05,
+                        relative: 0.0,
+                    })
+                },
+            );
+            assert_eq!(
+                comparison.failure.is_some() || difference.is_some(),
+                expected_failure,
+                "reference {reference}, computed {actual:?}"
+            );
+        }
+    }
 
     #[test]
     fn distance_checks_the_reference_hud_rounding() {
