@@ -780,44 +780,38 @@ change = "physics 0.12.0: long-grass film and deloft change launch"
 
 [[field_departure]]
 call = "tunables.constants"
-fields = ["VERSION", "FLAGSTICK_RESTITUTION", "FLAGSTICK_STIFF_RESTITUTION", "FLAGSTICK_TANGENTIAL_FRICTION"]
-version = "0.9.0"
+fields = ["FLAGSTICK_RESTITUTION", "FLAGSTICK_STIFF_RESTITUTION", "FLAGSTICK_TANGENTIAL_FRICTION"]
 change = "physics 0.9.0: flagstick rim response"
 
 [[field_departure]]
 call = "tunables.constants"
-fields = ["VERSION", "CUP_CAPTURE_MAX_SLOPE_RAD"]
-version = "0.10.0"
+fields = ["CUP_CAPTURE_MAX_SLOPE_RAD"]
 change = "physics 0.10.0: cup capture on slopes"
 
 [[field_departure]]
 call = "tunables.constants"
 fields = [
-    "VERSION",
     "GREEN_IRON_TILT_DEG", "GREEN_IRON_TILT_ANGLE", "GREEN_IRON_TILT_SPEED", "GREEN_IRON_TILT_FIRMNESS",
     "GREEN_IRON_COR", "GREEN_IRON_COR_ANGLE", "GREEN_IRON_COR_ANGLE_SQUARED", "GREEN_IRON_COR_FIRMNESS",
     "GREEN_IRON_FRICTION", "GREEN_IRON_FRICTION_ANGLE", "GREEN_IRON_FRICTION_FIRMNESS", "GREEN_IRON_FRICTION_SPEED_SQUARED",
 ]
-version = "0.11.0"
-change = "physics 0.11.0: green bounce across the iron range"
-
-[[field_departure]]
-call = "tunables.VERSION"
-fields = ["$"]
-version = "0.11.0"
 change = "physics 0.11.0: green bounce across the iron range"
 
 [[field_departure]]
 call = "tunables.constants"
-fields = ["VERSION", "GRASS_DELOFT_RATE", "GRASS_DELOFT_MAX_DEG"]
-version = "0.12.0"
+fields = ["GRASS_DELOFT_RATE", "GRASS_DELOFT_MAX_DEG"]
+reference_version = "0.9.1"
 change = "physics 0.12.0: grass film restitution and deloft from grass work"
+
+[[field_departure]]
+call = "tunables.constants"
+fields = ["VERSION"]
+change = "golf-sim and the reference implementation number their physics independently"
 
 [[field_departure]]
 call = "tunables.VERSION"
 fields = ["$"]
-version = "0.12.0"
-change = "physics 0.12.0: grass film restitution and deloft from grass work"
+change = "golf-sim and the reference implementation number their physics independently"
 
 [[precision_departure]]
 fixture = "physics/facade"

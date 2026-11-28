@@ -916,7 +916,7 @@ pub(crate) struct PrecisionDepartureRule {
 pub(crate) struct FieldDepartureRule {
     pub call: String,
     pub fields: Vec<String>,
-    pub version: String,
+    pub reference_version: Option<String>,
     pub change: String,
 }
 

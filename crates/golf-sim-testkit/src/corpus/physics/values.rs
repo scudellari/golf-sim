@@ -44,16 +44,18 @@ impl TunableDepartures {
     ) -> super::super::Result<Self> {
         let recorded = recorded_tunables(header);
         let recorded_version = recorded.and_then(version);
-        let current = version(t::VERSION).expect("physics model version");
         let mut applicable = Vec::new();
         for rule in rules {
-            let cutoff = version(&rule.version).ok_or_else(|| {
-                format!(
-                    "invalid physics version {:?} in field departure",
-                    rule.version
-                )
-            })?;
-            if recorded_version.is_some_and(|recorded| recorded < cutoff && cutoff <= current) {
+            let applies = match &rule.reference_version {
+                None => true,
+                Some(text) => {
+                    let cutoff = version(text).ok_or_else(|| {
+                        format!("invalid reference physics version {text:?} in field departure")
+                    })?;
+                    recorded_version.is_some_and(|recorded| recorded < cutoff)
+                }
+            };
+            if applies {
                 applicable.push(rule);
             }
         }
@@ -804,7 +806,7 @@ mod tests {
             vec![FieldDepartureRule {
                 call: "tunables.constants".into(),
                 fields: vec!["VERSION".into(), "FLAGSTICK_RESTITUTION".into()],
-                version: "0.9.0".into(),
+                reference_version: None,
                 change: "flagstick rim response".into(),
             }]
         };
@@ -836,23 +838,52 @@ mod tests {
                 ("output", Variant::Dict(Dict::new(entries))),
             ])
         };
-        let mut compatible = case(recorded.clone());
+        let compatible = case(recorded.clone());
         let CaseOutcome::Compared { departures, .. } = past.run(dict(&compatible), false).unwrap()
         else {
             panic!("expected an older snapshot with field departures");
         };
         assert_eq!(departures.len(), 2);
 
-        let latest = header(t::VERSION);
+        let latest = header("0.9.1");
         let current = TunableDepartures::new(dict(&latest), rules()).unwrap();
-        assert!(current.run(dict(&compatible), false).is_err());
+        let mut new_values = recorded.clone();
+        new_values
+            .iter_mut()
+            .find(|(key, _)| key.as_str() == Some("VERSION"))
+            .unwrap()
+            .1 = "0.9.1".into();
+        let latest_case = case(new_values);
+        let CaseOutcome::Compared { departures, .. } =
+            current.run(dict(&latest_case), false).unwrap()
+        else {
+            panic!("expected the flagstick departure at reference 0.9.1");
+        };
+        assert_eq!(departures.len(), 2);
+        assert!(
+            departures
+                .iter()
+                .any(|entry| entry.field == "FLAGSTICK_RESTITUTION")
+        );
+
+        let gated = |header| {
+            let mut rules = rules();
+            rules[0].reference_version = Some("0.9.1".into());
+            TunableDepartures::new(header, rules).unwrap()
+        };
+        assert!(
+            gated(dict(&historical))
+                .run(dict(&compatible), false)
+                .is_ok()
+        );
+        assert!(gated(dict(&latest)).run(dict(&latest_case), false).is_err());
 
         *recorded
             .iter_mut()
             .find(|(key, _)| key.as_str() == Some("GRAVITY"))
             .map(|(_, value)| value)
             .unwrap() = 50.0.into();
-        compatible = case(recorded);
+        let compatible = case(recorded);
         assert!(
             matches!(past.run(dict(&compatible), false), Err(error) if error.to_string().contains("GRAVITY"))
         );

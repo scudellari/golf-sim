@@ -311,6 +311,8 @@ The core may correct a known residual, such as the short iron carries or the lif
 3. List each fixture case that now leaves its tolerance in `testdata/departures.toml`, with the change that moved it. The corpus check skips listed cases.
 4. Store the determinism suite's affected layers again.
 
+A `[[field_departure]]` rule relaxes only the fields it names. Set `reference_version` to the version of the reference implementation that first includes the change. The rule applies to recordings older than that version. Omit `reference_version` for changes exclusive to golf-sim. The two projects number their physics independently, so the version values have their own rules.
+
 New data and new models arrive the same way. A new source is a target file and a ledger entry. A new model of a phase, such as a different lift curve or a turf model with speed-dependent resistance, sits behind the same physics facade, and the residual report decides whether it replaces the current one.
 
 **The scorecard.** Every target names its sub-model (flight, impact, turf bounce, run-out and greens, the cup, the stroke) and its role: `fit` targets calibrate the model and `held-out` targets only score it. A scorecard row is a source, a sub-model and a role, with the licence verdict from the ledger, the tolerance and the residuals. A target with neither a tolerance nor an earlier prediction is reported and never failed. A sub-model's score is the mean of its rows' residuals as a share of their tolerances, given separately for fit and held-out rows. `golf score` prints it, and the calibration fits only `fit` rows.
