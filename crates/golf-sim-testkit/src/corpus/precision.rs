@@ -131,11 +131,9 @@ impl Recordings {
             for byte in hash {
                 write!(id, "{byte:02x}")?;
             }
-            #[allow(
-                clippy::unwrap_used,
-                reason = "the ledger parser and preceding rule checks establish this entry"
-            )]
-            let (&rule, &proved) = proofs.first_key_value().unwrap();
+            let (&rule, &proved) = proofs
+                .first_key_value()
+                .ok_or_else(|| format!("{key} SHA-256 {id}: no proved rule"))?;
             if proofs.len() > 1 {
                 let conflicts = proofs
                     .keys()
@@ -198,11 +196,10 @@ pub fn rebuild_precision(
         let report = run.check_with(|_| {});
         SCANNING.set(previous);
         let report = CheckReport::from_result(report)?;
-        #[allow(
-            clippy::unwrap_used,
-            reason = "the ledger parser and preceding rule checks establish this entry"
-        )]
-        let scan = run.precision_scan.take().unwrap();
+        let scan = run
+            .precision_scan
+            .take()
+            .ok_or("precision scan missing after the check")?;
         let admitted = scan.count();
         writeln!(
             summary,
@@ -298,11 +295,9 @@ fn replace_rules(original: &str, mut replacements: BTreeMap<&str, Vec<String>>) 
     }
     let mut edits = Vec::new();
     for (key, ranges) in slots {
-        #[allow(
-            clippy::unwrap_used,
-            reason = "the ledger parser and preceding rule checks establish this entry"
-        )]
-        let blocks = replacements.remove(key).unwrap();
+        let blocks = replacements
+            .remove(key)
+            .ok_or_else(|| format!("no replacement precision rules for {key}"))?;
         let mut blocks = blocks.into_iter();
         let count = ranges.len();
         for (index, range) in ranges.into_iter().enumerate() {
@@ -404,11 +399,7 @@ mod fields {
                 }
             }
             Runner::StrokeFacade => stroke_facade(call, &input, &case.dict("output")?),
-            #[allow(
-                clippy::unreachable,
-                reason = "the ledger parser and preceding rule checks establish this entry"
-            )]
-            _ => unreachable!("only the precision runners use these formats"),
+            _ => Err("only the precision runners use these formats".into()),
         }
     }
 
