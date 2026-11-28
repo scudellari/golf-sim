@@ -835,9 +835,12 @@ fn recorded_playbacks<'a>(
     for index in 0..strokes.len() {
         let stroke = item(input, "strokes", strokes, index)?;
         let attempt = stroke.integer("attempt")?;
-        let entry = recorded_strokes
-            .next()
-            .ok_or_else(|| format!("{}attempt: no recorded stroke", stroke.prefix))?;
+        let entry = recorded_strokes.next().ok_or_else(|| {
+            format!(
+                "{}attempt: no packed stroke for attempt {attempt}",
+                stroke.prefix
+            )
+        })?;
         same_at(
             &format!("{}attempt", stroke.prefix),
             stroke.get("attempt")?,
@@ -876,6 +879,15 @@ fn recorded_playbacks<'a>(
                 end,
             },
         );
+    }
+    if let Some(entry) = recorded_strokes.next() {
+        let attempt = Fields::root(entry).integer("attempt")?;
+        return Err(format!(
+            "{}strokes[{}].attempt: missing row for packed stroke attempt {attempt}",
+            input.prefix,
+            strokes.len()
+        )
+        .into());
     }
     Ok(playbacks)
 }
@@ -2690,7 +2702,7 @@ mod tests {
         let replay_record = |record: &Dict| {
             let row = case(
                 record,
-                vec![],
+                vec![object([("attempt", 0.into())])],
                 hole.rules().strokes() as i64,
                 hole.rules().penalties() as i64,
             );
@@ -3005,6 +3017,20 @@ mod tests {
             CaseOutcome::Compared { departures, .. } if departures.is_empty())
         );
         let ordinary = ordinary_case.as_dict().unwrap();
+        let stroke_row =
+            array(&Fields::root(ordinary).nested("input").unwrap(), "strokes").unwrap()[0].clone();
+        for (rows, index) in [(vec![stroke_row.clone(), stroke_row], 1), (vec![], 0)] {
+            let changed = mutate(ordinary, "input.strokes", Some(rules::array(rows)));
+            let error = ordinary_run(&changed, ordinary_transition)
+                .err()
+                .unwrap_or_else(|| panic!("wrong row count passed at input.strokes[{index}]"));
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("input.strokes[{index}].attempt")),
+                "{error}"
+            );
+        }
         for (path, value) in [
             (
                 "input.outcome.rest",
