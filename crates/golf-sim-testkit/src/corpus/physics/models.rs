@@ -142,10 +142,6 @@ impl AffectedEvent {
             return None;
         };
         let events = || events.items.iter().filter_map(Variant::as_dict);
-        if events().any(|event| number(event, "time_s").is_some_and(|time| time > finish)) {
-            return None;
-        }
-        // The reference writes the terminal event and its playback sample together.
         let terminal = match int(reference, "end_reason")? {
             n if n == EndReason::Rest as i64 => Some(EventKind::Rest),
             n if n == EndReason::Holed as i64 => Some(EventKind::Holed),
@@ -167,7 +163,6 @@ impl AffectedEvent {
                     && (kind != EventKind::SurfaceEntered
                         || int(event, "surface") == Some(Surface::Water as i64))
                     && position.is_finite()
-                    && (position - last_sample).length() <= position_tolerance
                     && (position - rest).length() <= position_tolerance
             })
         }) {

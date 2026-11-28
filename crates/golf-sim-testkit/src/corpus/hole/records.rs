@@ -13,7 +13,7 @@ use golf_sim_base::{
 };
 use golf_sim_conditions::lies::BallLie;
 use golf_sim_course::course::Course;
-use golf_sim_physics::values::{Cup, EndReason};
+use golf_sim_physics::values::{Cup, EndReason, EventKind};
 use golf_sim_stroke::{
     address::Setting,
     results::{End, StrokeOutcome},
@@ -405,29 +405,64 @@ fn recorded_playbacks<'a>(input: &Fields<'a>) -> Result<BTreeMap<i64, RecordedPl
             continue;
         }
         let fields = stroke.nested("playback")?;
-        fields.read("times", "PackedFloat64Array", |value| match value {
-            Variant::PackedFloat64Array(values) => Some(values),
-            _ => None,
-        })?;
-        fields.read(
-            "positions",
-            "PackedVector3Array with finite coordinates",
+        let times = fields.read(
+            "times",
+            "strictly increasing finite PackedFloat64Array",
             |value| match value {
-                Variant::PackedVector3Array(values)
-                    if values.values.iter().flatten().all(|v| v.is_finite()) =>
+                Variant::PackedFloat64Array(values)
+                    if values.iter().all(|v| v.is_finite())
+                        && values.windows(2).all(|pair| pair[0] < pair[1]) =>
                 {
                     Some(values)
                 }
                 _ => None,
             },
         )?;
+        let positions = fields.read(
+            "positions",
+            "PackedVector3Array with finite coordinates",
+            |value| match value {
+                Variant::PackedVector3Array(values)
+                    if values.values.iter().flatten().all(|v| v.is_finite()) =>
+                {
+                    Some(&values.values)
+                }
+                _ => None,
+            },
+        )?;
+        if times.len() != positions.len() {
+            return Err(format!(
+                "{}positions: expected {} playback samples, found {}",
+                fields.prefix,
+                times.len(),
+                positions.len()
+            )
+            .into());
+        }
+        let point = |index: usize| {
+            let [x, y, z] = positions[index];
+            Vec3::new(x, y, z)
+        };
         let events = array(&fields, "events")?;
         for index in 0..events.len() {
             let event = item(&fields, "events", events, index)?;
-            event.integer("kind")?;
-            event.number("time_s")?;
+            let kind = event.integer("kind")?;
+            let time = event.number("time_s")?;
             event.integer("surface")?;
-            event.point("position")?;
+            let position = event.point("position")?;
+            let index = times.partition_point(|&sample| sample < time);
+            let sample = if times.get(index) == Some(&time) {
+                point(index)
+            } else if kind == EventKind::Apex as i64 && index > 0 && index < times.len() {
+                // The reference estimates the apex between steps without emitting a sample.
+                let (before, after) = (times[index - 1], times[index]);
+                point(index - 1).lerp(point(index), (time - before) / (after - before))
+            } else {
+                return Err(format!("{}time_s: no matching playback sample", event.prefix).into());
+            };
+            if let Some(error) = position_difference("position", position, sample) {
+                return Err(format!("{}{error} from playback sample", event.prefix).into());
+            }
         }
         let end = match fields.integer("end_reason")? {
             0 => End::AtRest,
@@ -831,6 +866,30 @@ mod tests {
         assert!(
             matches!(replay_record(&record).unwrap().1, CaseOutcome::Compared { departures, .. } if departures.is_empty())
         );
+        let shot = |playback: &golf_sim_physics::values::ShotResult| {
+            object([
+                ("attempt", 0.into()),
+                ("playback", crate::corpus::physics::shot_snapshot(playback)),
+            ])
+        };
+        let replay_with_playback = |playback| {
+            let row = case(
+                &record,
+                vec![shot(playback)],
+                hole.rules().strokes() as i64,
+                hole.rules().penalties() as i64,
+            );
+            replay(row.as_dict().unwrap(), &course, &[], models, false)
+        };
+        assert!(
+            matches!(replay_with_playback(&first.playback).unwrap().1, CaseOutcome::Compared { departures, .. } if departures.is_empty())
+        );
+        let mut displaced = first.playback.clone();
+        displaced.events[0].position.x += 100.0;
+        assert!(
+            replay_with_playback(&displaced).is_err(),
+            "displaced event passed ordinary record replay"
+        );
         for (path, bad) in [
             (
                 "aim",
@@ -1004,6 +1063,31 @@ mod tests {
         playback.rest_position = lie.spot;
         playback.end_reason = EndReason::Rest;
         playback.events.retain(|event| event.time_s <= contact_time);
+        let apex_time = (playback.times[0] + playback.times[1]) * 0.5;
+        let apex = playback
+            .events
+            .partition_point(|event| event.time_s < apex_time);
+        playback.events.insert(
+            apex,
+            golf_sim_physics::values::ShotEvent {
+                kind: EventKind::Apex,
+                time_s: apex_time,
+                position: playback.position_at(apex_time),
+                velocity: Vec3::ZERO,
+                spin: Vec3::ZERO,
+                surface: lie.surface,
+                zone: golf_sim_physics::values::Zone::InPlay,
+            },
+        );
+        playback.events.push(golf_sim_physics::values::ShotEvent {
+            kind: EventKind::PureRoll,
+            time_s: playback.times[contact],
+            position: playback.positions[contact],
+            velocity: Vec3::ZERO,
+            spin: Vec3::ZERO,
+            surface: lie.surface,
+            zone: golf_sim_physics::values::Zone::InPlay,
+        });
         playback.events.push(golf_sim_physics::values::ShotEvent {
             kind: EventKind::Rest,
             time_s: contact_time + 1.0,
@@ -1029,17 +1113,12 @@ mod tests {
             )
         };
         let transition = transition.as_dict().unwrap();
-        let shot = |playback: &golf_sim_physics::values::ShotResult| {
-            object([
-                ("attempt", 0.into()),
-                ("playback", crate::corpus::physics::shot_snapshot(playback)),
-            ])
-            .as_dict()
-            .unwrap()
-            .clone()
-        };
         let check = |record: &Dict, playback: &golf_sim_physics::values::ShotResult| {
-            replay_with(record, shot(playback), transition)
+            replay_with(
+                record,
+                shot(playback).as_dict().unwrap().clone(),
+                transition,
+            )
         };
         assert!(
             matches!(check(&finished, &playback).unwrap().1, CaseOutcome::Compared { departures, .. }
@@ -1075,10 +1154,11 @@ mod tests {
             };
             for replacement in [None, Some(Variant::Nil), Some(wrong_type)] {
                 let bad = mutate(transition, path, replacement);
-                let error = replay_with(&finished, shot(&playback), &bad)
-                    .err()
-                    .expect("malformed fixture passed")
-                    .to_string();
+                let error =
+                    replay_with(&finished, shot(&playback).as_dict().unwrap().clone(), &bad)
+                        .err()
+                        .expect("malformed fixture passed")
+                        .to_string();
                 assert!(error.contains(path), "{path}: {error}");
             }
         }
@@ -1092,7 +1172,7 @@ mod tests {
             "playback.events",
         ] {
             for replacement in [None, Some(Variant::Nil), Some("wrong type".into())] {
-                let bad = mutate(&shot(&playback), path, replacement);
+                let bad = mutate(shot(&playback).as_dict().unwrap(), path, replacement);
                 let error = replay_with(&finished, bad, transition)
                     .err()
                     .expect("malformed fixture passed")
@@ -1108,8 +1188,6 @@ mod tests {
         *unsupported_rest.positions.last_mut().unwrap() += Vec3::new(1.0, 0.0, 0.0);
         let mut no_finish_event = playback.clone();
         no_finish_event.events.pop();
-        let mut displaced_finish_event = playback.clone();
-        displaced_finish_event.events.last_mut().unwrap().position += Vec3::new(100.0, 0.0, 0.0);
 
         let mut wrong_sit = finished.clone();
         let Variant::Array(entries) = wrong_sit.get_mut("entries").unwrap() else {
@@ -1127,21 +1205,16 @@ mod tests {
             (
                 "missing terminal sample",
                 check(&finished, &truncated),
-                "rest_surface",
+                "playback.events",
             ),
             (
                 "last sample away from rest",
                 check(&finished, &unsupported_rest),
-                "rest_surface",
+                "playback.events",
             ),
             (
                 "missing terminal event",
                 check(&finished, &no_finish_event),
-                "rest_surface",
-            ),
-            (
-                "terminal event away from rest",
-                check(&finished, &displaced_finish_event),
                 "rest_surface",
             ),
             (
@@ -1162,6 +1235,22 @@ mod tests {
             .collect::<Vec<_>>();
         if !changed_sit.is_some_and(|error| error.contains("lie.sit")) {
             failures.push("sit-only mutation passed normal replay".into());
+        }
+        assert!(
+            playback
+                .events
+                .iter()
+                .any(|event| event.time_s < contact_time)
+        );
+        for (index, event) in playback.events.iter().enumerate() {
+            let mut displaced = playback.clone();
+            displaced.events[index].position += Vec3::new(100.0, 0.0, 0.0);
+            let prefix = format!("playback.events[{index}].position");
+            match check(&finished, &displaced) {
+                Err(error) if error.to_string().contains(&prefix) => {}
+                Err(error) => failures.push(format!("displaced {:?} event: {error}", event.kind)),
+                Ok(_) => failures.push(format!("displaced {:?} event passed", event.kind)),
+            }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
 
