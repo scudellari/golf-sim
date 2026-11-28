@@ -1295,7 +1295,7 @@ mod precision_tests {
             step_scale: options.step_scale,
             cup: Variant::Nil,
         };
-        let case = |id, result| {
+        let case = |id: &str, result| {
             object([
                 ("id", Variant::from(id)),
                 ("call", "shot_integrator.run".into()),
@@ -1398,6 +1398,81 @@ ids_sha256 = [ 'other-key' ]
             .unwrap()
             .to_string();
         assert!(error.contains("conflicting precision rules"), "{error}");
+
+        let course_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/courses/test-course");
+        fs::write(testdata.join("departures.toml"), &first).unwrap();
+        let mut fixture = fixture.as_dict().unwrap().clone();
+        for (key, descriptor, reason) in [
+            (
+                "course",
+                object([
+                    ("id", "test-course".into()),
+                    ("revision", "unavailable".into()),
+                ]),
+                "unavailable",
+            ),
+            (
+                "conditions",
+                object([("kind", "unknown_air".into())]),
+                "unsupported air sampler",
+            ),
+        ] {
+            let mut corrupt = case("proved", &rejected).as_dict().unwrap().clone();
+            let row = corrupt.get_mut("input").unwrap();
+            let inputs = row
+                .as_dict()
+                .unwrap()
+                .entries()
+                .iter()
+                .filter(|(name, _)| name.as_str() != Some(key))
+                .cloned()
+                .chain([(key.into(), descriptor)]);
+            *row = Variant::Dict(Dict::new(inputs.collect()));
+            *fixture.get_mut("cases").unwrap() = array(
+                (0..100)
+                    .map(|n| case(&format!("valid-{n:03}"), &computed))
+                    .chain([Variant::Dict(corrupt)]),
+            );
+            let payload = variant::encode(&Variant::Dict(fixture.clone())).unwrap();
+            fs::write(
+                &verified,
+                [
+                    &b"GSCORP01"[..],
+                    &(payload.len() as u32).to_le_bytes(),
+                    &payload,
+                ]
+                .concat(),
+            )
+            .unwrap();
+            let error =
+                crate::corpus::FixtureRun::read(&verified, None, std::slice::from_ref(&course_dir))
+                    .unwrap()
+                    .check()
+                    .expect_err("unverifiable precision case passed")
+                    .to_string();
+            assert!(
+                error.contains("listed precision departure could not be verified"),
+                "{error}"
+            );
+            assert!(error.contains(reason), "{error}");
+        }
+
+        fs::write(
+            testdata.join("departures.toml"),
+            format!("{first}\n[[departure]]\nid = 'proved'\nlayer = 'physics/strokes'\nchange = 'previous change'\n"),
+        )
+        .unwrap();
+        let error =
+            crate::corpus::FixtureRun::read(&verified, None, std::slice::from_ref(&course_dir))
+                .unwrap()
+                .check()
+                .expect_err("ordinary departure hid an unverified precision case")
+                .to_string();
+        assert!(
+            error.contains("listed precision departure could not be verified"),
+            "{error}"
+        );
     }
 
     struct PrecisionTestDir(std::path::PathBuf);

@@ -957,15 +957,28 @@ impl Departures {
 }
 
 impl Fixture {
-    fn selected_cases(&self) -> CorpusResult<(Vec<Case<'_>>, Vec<Departure>)> {
+    fn selected_cases(
+        &self,
+        verify_precision: bool,
+    ) -> CorpusResult<(Vec<Case<'_>>, Vec<Departure>)> {
         let departures = Departures::load(&self.testdata)?;
         let by_case = departures.cases_for(self.key());
         let mut selected = Vec::new();
         let mut skipped = Vec::new();
+        let precision = |id: &str| {
+            if !verify_precision {
+                return false;
+            }
+            let hash = sha256_hex(id.as_bytes());
+            departures
+                .precision_departure
+                .iter()
+                .any(|rule| rule.fixture == self.key() && rule.ids_sha256.contains(&hash))
+        };
         for case in self.cases() {
             match by_case.get(case.id()) {
-                Some(departure) => skipped.push((*departure).clone()),
-                None => selected.push(case),
+                Some(departure) if !precision(case.id()) => skipped.push((*departure).clone()),
+                _ => selected.push(case),
             }
         }
         Ok((selected, skipped))
@@ -1189,13 +1202,22 @@ impl Fixture {
     pub(crate) fn check_cases<E: fmt::Display>(
         &self,
         layer: &str,
+        run: impl FnMut(&Dict) -> Result<CaseOutcome, E>,
+    ) -> CorpusResult<CheckReport> {
+        self.check_cases_verifying_precision(layer, false, run)
+    }
+
+    pub(crate) fn check_cases_verifying_precision<E: fmt::Display>(
+        &self,
+        layer: &str,
+        verify_precision: bool,
         mut run: impl FnMut(&Dict) -> Result<CaseOutcome, E>,
     ) -> CorpusResult<CheckReport> {
         self.require_layer(layer)?;
         let config = self.testdata.join(TOLERANCES);
         let limits = Layer::load(&config, self.key(), layer)?
             .ok_or_else(|| format!("{}: no tolerances for layer {layer:?}", config.display()))?;
-        let (cases, skipped) = self.selected_cases()?;
+        let (cases, skipped) = self.selected_cases(verify_precision)?;
         let mut report = CheckReport {
             skipped,
             ..CheckReport::default()
@@ -1366,7 +1388,7 @@ impl Fixture {
         let limits =
             Layer::load(&self.testdata.join(TOLERANCES), self.key(), layer)?.unwrap_or_default();
         let default = limits.default_bounds();
-        let (cases, skipped) = self.selected_cases()?;
+        let (cases, skipped) = self.selected_cases(false)?;
         let total = cases.len() + skipped.len();
         let mut report = DriftReport {
             skipped,

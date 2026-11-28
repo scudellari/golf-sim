@@ -245,7 +245,9 @@ impl FixtureRun {
             .map(|course| PreparedCourse::new(course, self.runner));
         let fixture = self.comparison(header);
         let layer = self.layer.clone();
-        let report = fixture.check_cases(&layer, |case| {
+        let verify_precision =
+            self.precision_scan.is_none() && !self.precision_departures.is_empty();
+        let report = fixture.check_cases_verifying_precision(&layer, verify_precision, |case| {
             observe(case);
             self.run(case, false, prepared.as_ref())
         });
@@ -433,12 +435,28 @@ impl FixtureRun {
         drift: bool,
         prepared: Option<&PreparedCourse<'_>>,
     ) -> Result<CaseOutcome> {
-        if let Some(reason) = self.unsupported_sampler(case) {
-            return Ok(CaseOutcome::Refused(reason));
-        }
-        let resolved = match self.case_course(case) {
+        let resolved = match self.unsupported_sampler(case) {
+            Some(reason) => Err(Box::new(CaseOutcome::Refused(reason))),
+            None => self.case_course(case),
+        };
+        let resolved = match resolved {
             Ok(course) => course,
-            Err(refusal) => return Ok(*refusal),
+            Err(refusal) => {
+                if !drift && self.precision_scan.is_none() && self.precision_rule(case).is_some() {
+                    let reason = match *refusal {
+                        CaseOutcome::Refused(reason) => reason,
+                        CaseOutcome::ModifiedCourse { course, revision } => {
+                            format!("modified copy of {course}, revision {revision:?}")
+                        }
+                        _ => unreachable!("course resolution returns only refusals"),
+                    };
+                    return Err(format!(
+                        "listed precision departure could not be verified: {reason}"
+                    )
+                    .into());
+                }
+                return Ok(*refusal);
+            }
         };
         let course = resolved.as_deref();
         let prepared = prepared
