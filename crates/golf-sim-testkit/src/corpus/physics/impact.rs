@@ -16,6 +16,19 @@ use golf_sim_physics::{
     values::{BallSpec, ClubCategory, ClubSpec, Contact, Delivery, Launch, Lie, ShotRequest},
 };
 
+use super::values::version;
+use crate::corpus::child;
+
+pub(in crate::corpus) fn base_read_only(header: &Dict) -> bool {
+    // The recorder in 0.9.1 stopped tracing samples taken by the strike arc.
+    child(header, "oracle")
+        .and_then(|oracle| child(oracle, "versions"))
+        .and_then(|versions| versions.get("GolfSim.VERSION"))
+        .and_then(Variant::as_str)
+        .and_then(version)
+        .is_some_and(|version| version >= (0, 9, 1))
+}
+
 pub const EIGHT_SINGLE_PRECISION_STEPS: Real = 8.0 / (1 << 23) as Real;
 
 fn dict(value: &Variant) -> &Dict {
@@ -218,7 +231,7 @@ impl GroundSampler for DivotGround {
 
 struct GroundReads<'a> {
     reads: &'a [Variant],
-    course: Option<&'a CourseGround<'a>>,
+    arc_course: Option<&'a CourseGround<'a>>,
     index: Cell<usize>,
     error: Cell<Option<String>>,
 }
@@ -255,7 +268,7 @@ impl GroundReads<'_> {
         }
         // The reference recorder hooks the base-height read. Its strike sampler
         // also reads the arc, but those reads are absent from newer traces.
-        if let Some((surface, course)) = strike.zip(self.course) {
+        if let Some((surface, course)) = strike.zip(self.arc_course) {
             return Ok(course.sample_strike_ground(x, z, surface));
         }
         Err(format!("input.ground_reads[{i}]: no sample for ({x}, {z})"))
@@ -303,6 +316,7 @@ fn is_divot_ground(ground: &Dict) -> bool {
 fn with_ground<T>(
     input: &Dict,
     course: Option<&Course>,
+    base_read_only: bool,
     run: impl FnOnce(&dyn GroundSampler) -> T,
 ) -> Result<T, String> {
     let ground = dict(field(input, "ground"));
@@ -334,9 +348,15 @@ fn with_ground<T>(
                 let Variant::Array(reads) = reads else {
                     return Err("input.ground_reads: expected an array".into());
                 };
+                if base_read_only && reads.items.len() != 1 {
+                    return Err(format!(
+                        "input.ground_reads: expected one base read, recorded {}",
+                        reads.items.len()
+                    ));
+                }
                 let ground = GroundReads {
                     reads: &reads.items,
-                    course: course.as_ref(),
+                    arc_course: course.as_ref().filter(|_| base_read_only),
                     index: Cell::default(),
                     error: Cell::default(),
                 };
@@ -1193,7 +1213,12 @@ pub(in crate::corpus) fn compare_shot_launch(
     Ok(())
 }
 
-fn replay(case: &Dict, course: Option<&Course>, drift: bool) -> Result<Variant, String> {
+fn replay(
+    case: &Dict,
+    course: Option<&Course>,
+    base_read_only: bool,
+    drift: bool,
+) -> Result<Variant, String> {
     let call = field(case, "call").as_str().unwrap();
     let input = dict(field(case, "input"));
     let sub = |key| dict(field(input, key));
@@ -1236,7 +1261,7 @@ fn replay(case: &Dict, course: Option<&Course>, drift: bool) -> Result<Variant, 
                 lie(sub("lie")),
             );
             request.position = vec3(input, "ground_point");
-            let pre = with_ground(input, course, |ground| {
+            let pre = with_ground(input, course, base_read_only, |ground| {
                 strike::before_ball(&request, vec3(input, "f"), vec3(input, "s"), ground)
             })?;
             pre_impact_output(
@@ -1261,7 +1286,7 @@ fn replay(case: &Dict, course: Option<&Course>, drift: bool) -> Result<Variant, 
                 temperature_c: number(sub("air"), "temperature_c"),
                 ..AirSample::default()
             };
-            with_ground(input, course, |ground| {
+            with_ground(input, course, false, |ground| {
                 let mut output =
                     launch_output(impact::strike(&request, &air, ground, &mut NoProbe));
                 let Variant::Dict(actual) = &mut output else {
@@ -1341,9 +1366,10 @@ fn spin_loft_rounding_bound(angle: Real) -> Real {
 pub(in crate::corpus) fn compare(
     case: &Dict,
     course: Option<&Course>,
+    base_read_only: bool,
     drift_report: bool,
 ) -> Result<Variant, String> {
-    let mut actual = replay(case, course, drift_report)?;
+    let mut actual = replay(case, course, base_read_only, drift_report)?;
     if field(case, "call").as_str() == Some("club_impact.strike") {
         let key = "spin_loft_rad";
         let expected = dict(field(case, "output"));
@@ -1390,62 +1416,97 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_arc_read_uses_the_course_strike_sampler_or_fails_the_case() {
-        use golf_sim_base::{digest::object, variant::Array};
+    fn only_the_new_impact_recording_can_borrow_arc_reads() {
+        use golf_sim_base::{ClubId, digest::object, variant::Array};
         use std::path::Path;
 
         let bundle =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/courses/test-course");
         let course = Course::open(&bundle).unwrap();
-        let base = GroundSample {
-            height_m: 37.0,
-            ..GroundSample::default()
-        };
-        let input = object([
-            (
-                "ground",
-                object([
-                    ("kind", "course_ground".into()),
-                    ("firmness", 0.6.into()),
-                    ("moisture", 0.3.into()),
-                    ("green_speed_m", 3.0.into()),
-                ]),
-            ),
-            (
-                "ground_reads",
-                Variant::Array(Array::new(vec![object([
-                    ("x", 0.0.into()),
-                    ("z", 0.0.into()),
-                    (
-                        "sample",
-                        record! {
-                            surface: base.surface as i64,
-                            normal: vector(base.normal),
-                            height_m: base.height_m,
-                            firmness: base.firmness,
-                            moisture: base.moisture,
-                            green_speed_m: base.green_speed_m,
-                            grass_height_m: base.grass_height_m,
-                            grass_density: base.grass_density,
-                        },
-                    ),
-                ])])),
-            ),
-        ]);
-        let run = |ground: &dyn GroundSampler| {
-            assert_eq!(ground.sample_ground(0.0, 0.0), base);
-            ground.sample_strike_ground(0.1, 0.2, Surface::Fairway)
-        };
         let baked = CourseGround::new(&course, 0.6, 0.3, 3.0);
-        assert_eq!(
-            with_ground(dict(&input), Some(&course), run).unwrap(),
-            baked.sample_strike_ground(0.1, 0.2, Surface::Fairway),
-        );
-        assert!(
-            with_ground(dict(&input), None, run)
-                .unwrap_err()
-                .contains("input.ground_reads[1]")
-        );
+        let sample = |x: Real, z: Real, base: GroundSample| {
+            record! {
+                x: x,
+                z: z,
+                sample: record! {
+                    surface: base.surface as i64,
+                    normal: vector(base.normal),
+                    height_m: base.height_m,
+                    firmness: base.firmness,
+                    moisture: base.moisture,
+                    green_speed_m: base.green_speed_m,
+                    grass_height_m: base.grass_height_m,
+                    grass_density: base.grass_density,
+                },
+            }
+        };
+        let mut reads = vec![sample(0.0, 0.0, baked.sample_ground(0.0, 0.0))];
+        let samples = t::ARC_SAMPLES as i32;
+        let step = t::ARC_LOOKBACK_M / t::ARC_SAMPLES as Real;
+        reads.extend((-samples..=samples).rev().map(|i| {
+            let z = Real::from(i) * step;
+            sample(0.0, z, baked.sample_strike_ground(0.0, z, Surface::Fairway))
+        }));
+        assert_eq!(reads.len(), 142);
+
+        let input = |count| {
+            object([
+                (
+                    "ground",
+                    record! { kind: "course_ground", firmness: 0.6, moisture: 0.3, green_speed_m: 3.0 },
+                ),
+                (
+                    "ground_reads",
+                    Variant::Array(Array::new(reads[..count].to_vec())),
+                ),
+            ])
+        };
+        let header = |version: &str| {
+            object([(
+                "oracle",
+                object([("versions", object([("GolfSim.VERSION", version.into())]))]),
+            )])
+        };
+        let run = |ground: &dyn GroundSampler| {
+            let request = ShotRequest::new(
+                t::standard_club(ClubId::Iron7),
+                t::standard_ball(),
+                Delivery {
+                    club_speed_mps: 30.0,
+                    ..Delivery::default()
+                },
+                Lie {
+                    surface: Surface::Fairway,
+                    ..Lie::default()
+                },
+            );
+            let pre = strike::before_ball(
+                &request,
+                Vec3::new(0.0, 0.0, -1.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                ground,
+            );
+            pre_impact_output(pre, false)
+        };
+        let replay = |version, count, course| {
+            with_ground(
+                dict(&input(count)),
+                course,
+                base_read_only(dict(&header(version))),
+                run,
+            )
+        };
+        assert_eq!(replay("0.8.0", 142, Some(&course)).unwrap(), run(&baked));
+        assert_eq!(replay("0.9.1", 1, Some(&course)).unwrap(), run(&baked));
+        for (version, count, course, expected) in [
+            ("0.8.0", 2, Some(course.as_ref()), "input.ground_reads[2]"),
+            ("0.8.0", 1, Some(course.as_ref()), "input.ground_reads[1]"),
+            ("0.9.1", 2, Some(course.as_ref()), "expected one base read"),
+            ("0.9.1", 1, None, "input.ground_reads[1]"),
+        ] {
+            let error = replay(version, count, course).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
     }
 
     #[test]

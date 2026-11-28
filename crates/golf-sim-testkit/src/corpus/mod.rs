@@ -117,6 +117,7 @@ pub struct FixtureRun {
     query_checks: course::QueryChecks,
     scratch: Option<generated::WithDepartures>,
     stroke_models: physics::models::Versions,
+    impact_base_read_only: bool,
     precision_departures: Vec<PrecisionDepartureRule>,
     stroke_limits: Option<tolerance::Layer>,
     precision_scan: Option<Precision>,
@@ -173,6 +174,7 @@ impl FixtureRun {
             })
             .transpose()?;
         let stroke_models = physics::models::Versions::for_fixture(&header);
+        let impact_base_read_only = physics::impact::base_read_only(&header);
         let stroke_limits = matches!(
             runner,
             Runner::PhysicsStrokes | Runner::PhysicsFacade | Runner::StrokeFacade
@@ -201,6 +203,7 @@ impl FixtureRun {
             scratch,
             tunable_departures,
             stroke_models,
+            impact_base_read_only,
             precision_departures,
             stroke_limits,
             precision_scan: None,
@@ -489,7 +492,9 @@ impl FixtureRun {
             }
             Runner::PhysicsFlight => physics::flight::replay(case)?,
             Runner::PhysicsContact => physics::contact::run(case, drift)?,
-            Runner::PhysicsImpact => physics::impact::compare(case, course, drift)?,
+            Runner::PhysicsImpact => {
+                physics::impact::compare(case, course, self.impact_base_read_only, drift)?
+            }
             Runner::PhysicsFacade | Runner::PhysicsStrokes | Runner::StrokeFacade => {
                 return self.stroke_outcome(case, course, drift);
             }
