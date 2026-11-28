@@ -54,6 +54,11 @@ pub(super) fn addresses(
     let records: BTreeMap<_, _> = rows(companion.as_dict().unwrap())
         .map(|record| (id(record), record))
         .collect();
+    let expected_call = match fixture.runner {
+        Runner::HoleAdvice => "hole_session.advice",
+        Runner::HoleObserve => "hole_session.view",
+        _ => unreachable!("not an address runner"),
+    };
     let mut by_record = BTreeMap::<_, Addresses<'_>>::new();
     let mut outputs = BTreeMap::new();
     for (index, case) in rows(header).enumerate() {
@@ -62,13 +67,18 @@ pub(super) fn addresses(
                 .rsplit_once("/address/")
                 .ok_or("expected a record id and address index")?;
             let root = Fields::root(case);
+            let call = root.read("call", "string", Variant::as_str)?;
+            if call != expected_call {
+                return Err(
+                    format!("call: unknown call {call:?}, expected {expected_call:?}").into(),
+                );
+            }
             let input = root.nested("input")?;
             if input.dict.get("course").is_some() {
                 input.nested("course")?;
             }
             let mode = info_mode(input.dict, "input")?;
             let attempt = input.integer("attempt")?;
-            root.read("call", "string", Variant::as_str)?;
             let output = root.nested("output")?;
             Ok((
                 record,

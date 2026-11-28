@@ -862,6 +862,39 @@ fn malformed_hole_cases_fail_with_their_field_names() {
 }
 
 #[test]
+fn hole_runners_reject_an_unknown_call_on_an_otherwise_valid_case() {
+    use golf_sim_base::variant::Dict;
+    use golf_sim_testkit::corpus::FixtureRun;
+
+    let work = TempDir::new();
+    let testdata = workspace().join("testdata");
+    let records = work.0.join("records/holes/fixture.bin");
+    fs::create_dir_all(records.parent().unwrap()).unwrap();
+    fs::copy(testdata.join("records/holes/fixture.bin"), records).unwrap();
+    let course = testdata.join("courses/test-course");
+
+    for key in ["hole/advice", "hole/observe"] {
+        let relative = Path::new(key).join("fixture.bin");
+        let source = corpus::read_with_local(&testdata.join(&relative), None).unwrap();
+        let mut case = fixture_cases(&source)[0].as_dict().unwrap().clone();
+        let path = work.0.join(&relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let check = |case: &Dict| {
+            write_fixture(&path, &fixture(key, vec![Variant::Dict(case.clone())]));
+            FixtureRun::read(&path, None, std::slice::from_ref(&course)).and_then(FixtureRun::check)
+        };
+
+        assert_eq!(check(&case).unwrap().checked, 1, "{key}");
+        *case.get_mut("call").unwrap() = "unknown.call".into();
+        let error = check(&case).expect_err("unknown call passed").to_string();
+        assert!(
+            error.contains("unknown call \"unknown.call\""),
+            "{key}: {error}"
+        );
+    }
+}
+
+#[test]
 fn easy_addresses_and_records_are_refused_for_the_missing_physics_plan() {
     use golf_sim::{hole::Hole, records::hole::decode_envelope, setup::HoleSetup};
     use golf_sim_base::Seed;
