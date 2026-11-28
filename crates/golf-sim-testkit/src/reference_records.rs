@@ -1,5 +1,7 @@
 //! Record decoders for fixtures from the reference implementation.
 
+use std::fmt;
+
 use golf_sim::{
     records::hole::{DecisionEntry, DecisionKind, Refusal, StrokeFacts, decode_envelope},
     setup::{HoleSetup, Mode, PlaySettings},
@@ -30,13 +32,58 @@ pub enum ReferenceEntry {
     Decision(DecisionEntry),
 }
 
+pub(crate) const EASY_INFO_REFUSAL: &str = "Easy requires the unported physics shot plan";
+
+#[derive(Debug)]
+pub(crate) enum ReferenceHoleError {
+    Record(Refusal),
+    UnsupportedEasy,
+}
+
+impl fmt::Display for ReferenceHoleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Record(error) => error.fmt(f),
+            Self::UnsupportedEasy => f.write_str(EASY_INFO_REFUSAL),
+        }
+    }
+}
+
+impl std::error::Error for ReferenceHoleError {}
+
+impl From<Refusal> for ReferenceHoleError {
+    fn from(error: Refusal) -> Self {
+        Self::Record(error)
+    }
+}
+
+impl From<Error> for ReferenceHoleError {
+    fn from(error: Error) -> Self {
+        Self::Record(error.into())
+    }
+}
+
 /// Format 4 stores the course revision in the record and takes the course id from its context.
 pub fn decode_hole(bytes: &[u8], course_id: &str) -> Result<ReferenceHoleRecord, Refusal> {
+    decode_hole_for_corpus(bytes, course_id).map_err(|error| match error {
+        ReferenceHoleError::Record(error) => error,
+        ReferenceHoleError::UnsupportedEasy => Error::Malformed {
+            path: "settings.info_level".into(),
+            message: EASY_INFO_REFUSAL.into(),
+        }
+        .into(),
+    })
+}
+
+pub(crate) fn decode_hole_for_corpus(
+    bytes: &[u8],
+    course_id: &str,
+) -> Result<ReferenceHoleRecord, ReferenceHoleError> {
     let dictionary = decode_envelope(bytes)?;
     let versions = dict_field(&dictionary, "versions", "versions")?;
     let written = string_field(versions, "record", "versions.record")?;
     if written != "4" {
-        return Err(Refusal::UnsupportedFormat(written.into()));
+        return Err(Refusal::UnsupportedFormat(written.into()).into());
     }
     for key in ["sim", "stroke", "rules"] {
         string_field(versions, key, &format!("versions.{key}"))?;
@@ -44,8 +91,10 @@ pub fn decode_hole(bytes: &[u8], course_id: &str) -> Result<ReferenceHoleRecord,
     let revision = string_field(&dictionary, "course_revision", "course_revision")?;
     let recorded_settings = dict_field(&dictionary, "settings", "settings")?;
     let mut settings = PlaySettings::from_dict(recorded_settings);
-    if recorded_settings.get("info_level").is_some() {
-        settings.info_mode = info_mode(recorded_settings, "settings")?;
+    if recorded_settings.get("info_level").is_some() || recorded_settings.get("info_mode").is_some()
+    {
+        settings.info_mode =
+            info_mode(recorded_settings, "settings")?.ok_or(ReferenceHoleError::UnsupportedEasy)?;
     }
     let setup = dict_field(&dictionary, "setup", "setup")?;
     let setup = Dict::new(
@@ -95,11 +144,11 @@ pub fn decode_hole(bytes: &[u8], course_id: &str) -> Result<ReferenceHoleRecord,
     })
 }
 
-pub(crate) fn info_mode(fields: &Dict, path: &str) -> Result<Mode, Error> {
+pub(crate) fn info_mode(fields: &Dict, path: &str) -> Result<Option<Mode>, Error> {
     let (name, choices): (_, &[_]) = if fields.get("info_level").is_some() {
-        ("info_level", &[Mode::Caddie, Mode::Caddie, Mode::Tour])
+        ("info_level", &[None, Some(Mode::Caddie), Some(Mode::Tour)])
     } else {
-        ("info_mode", &[Mode::Caddie, Mode::Tour])
+        ("info_mode", &[Some(Mode::Caddie), Some(Mode::Tour)])
     };
     let path = format!("{path}.{name}");
     let Variant::Int(code) = field(fields, name, &path)? else {
@@ -145,13 +194,13 @@ mod tests {
     use golf_sim_base::digest::object;
 
     #[test]
-    fn reads_three_information_levels_and_the_legacy_modes() {
+    fn reads_supported_information_levels_and_the_legacy_modes() {
         for (field, code, expected) in [
-            ("info_level", 0, Mode::Caddie),
-            ("info_level", 1, Mode::Caddie),
-            ("info_level", 2, Mode::Tour),
-            ("info_mode", 0, Mode::Caddie),
-            ("info_mode", 1, Mode::Tour),
+            ("info_level", 0, None),
+            ("info_level", 1, Some(Mode::Caddie)),
+            ("info_level", 2, Some(Mode::Tour)),
+            ("info_mode", 0, Some(Mode::Caddie)),
+            ("info_mode", 1, Some(Mode::Tour)),
         ] {
             let input = object([(field, code.into())]);
             assert_eq!(

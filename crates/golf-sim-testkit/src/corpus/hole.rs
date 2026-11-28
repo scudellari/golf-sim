@@ -12,7 +12,13 @@ use golf_sim_base::{
 };
 use golf_sim_course::course::Course;
 
-use crate::reference_records::{ReferenceEntry, ReferenceHoleRecord, decode_hole, info_mode};
+use crate::{
+    reference_records::{
+        EASY_INFO_REFUSAL, ReferenceEntry, ReferenceHoleError, ReferenceHoleRecord,
+        decode_hole_for_corpus, info_mode,
+    },
+    tolerance::CaseOutcome,
+};
 
 use super::{
     FixtureRun, Result, Runner,
@@ -67,18 +73,18 @@ pub(super) fn addresses(
             Ok((
                 record,
                 address.parse::<usize>()?,
-                AddressCase {
+                mode.map(|mode| AddressCase {
                     index,
                     case,
                     input,
                     output,
                     mode,
                     attempt,
-                },
+                }),
             ))
         };
         match parse() {
-            Ok((record, address, case)) => {
+            Ok((record, address, Some(case))) => {
                 by_record
                     .entry(record)
                     .or_default()
@@ -86,24 +92,33 @@ pub(super) fn addresses(
                     .or_default()
                     .push(case);
             }
+            Ok((_, _, None)) => {
+                outputs.insert(
+                    index,
+                    Ok((Variant::Nil, CaseOutcome::Refused(EASY_INFO_REFUSAL.into()))),
+                );
+            }
             Err(error) => {
                 outputs.insert(index, Err(error));
             }
         }
     }
     for (record, mut addresses) in by_record {
-        let source = records
+        let result = records
             .get(record)
-            .ok_or_else(|| format!("missing record {record:?}"));
-        let error = source
+            .ok_or_else(|| format!("missing record {record:?}").into())
             .and_then(|source| {
                 replay_addresses(fixture, source, drift, &mut addresses, &mut outputs)
-                    .map_err(|error| error.to_string())
-            })
-            .err()
-            .unwrap_or_else(|| "reference address has no matching core address".into());
+            });
         for case in addresses.into_values().flatten() {
-            outputs.insert(case.index, Err(error.clone().into()));
+            let outcome = match &result {
+                Err(error) if is_easy_refusal(error.as_ref()) => {
+                    Ok((Variant::Nil, CaseOutcome::Refused(EASY_INFO_REFUSAL.into())))
+                }
+                Err(error) => Err(error.to_string().into()),
+                Ok(()) => Err("reference address has no matching core address".into()),
+            };
+            outputs.insert(case.index, outcome);
         }
     }
     Ok(outputs.into_values().collect())
@@ -185,7 +200,14 @@ fn read_record(case: &Dict, course: &Course) -> Result<ReferenceHoleRecord> {
         Variant::PackedByteArray(bytes) => Some(bytes.as_slice()),
         _ => None,
     })?;
-    Ok(decode_hole(bytes, &course.data().id)?)
+    Ok(decode_hole_for_corpus(bytes, &course.data().id)?)
+}
+
+fn is_easy_refusal(error: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(
+        error.downcast_ref::<ReferenceHoleError>(),
+        Some(ReferenceHoleError::UnsupportedEasy)
+    )
 }
 
 fn exact_stroke(facts: &StrokeFacts) -> Action {

@@ -861,6 +861,90 @@ fn malformed_hole_cases_fail_with_their_field_names() {
     }
 }
 
+#[test]
+fn easy_addresses_and_records_are_refused_for_the_missing_physics_plan() {
+    use golf_sim::{hole::Hole, records::hole::decode_envelope, setup::HoleSetup};
+    use golf_sim_base::Seed;
+    use golf_sim_course::course::Course;
+    use golf_sim_testkit::corpus::FixtureRun;
+
+    let work = TempDir::new();
+    let bundle = workspace().join("testdata/courses/test-course");
+    let course = Course::open(&bundle).unwrap();
+    let hole = Hole::start(course.clone(), HoleSetup::standard(&course, 1, Seed(42))).unwrap();
+    let bytes = hole.record().to_bytes().unwrap();
+    let mut record = decode_envelope(&bytes).unwrap();
+    *record.get_mut("versions").unwrap() = object([
+        ("record", "4".into()),
+        ("sim", "0.9.1".into()),
+        ("stroke", "0.1.8".into()),
+        ("rules", "0.3.1".into()),
+    ]);
+    *record.get_mut("settings").unwrap() = object([("info_level", 0.into())]);
+    let body = variant::encode(&Variant::Dict(record)).unwrap();
+    let bytes = [&bytes[..8], &(body.len() as u32).to_le_bytes(), &body].concat();
+    let course_id = object([
+        ("id", course.data().id.as_str().into()),
+        ("revision", course.revision().into()),
+    ]);
+    let transitions = work.0.join("rules/transitions/fixture.bin");
+    fs::create_dir_all(transitions.parent().unwrap()).unwrap();
+    write_fixture(&transitions, &fixture("rules/transitions", vec![]));
+    let record = object([
+        ("id", "synthetic".into()),
+        ("call", "hole_record.to_bytes".into()),
+        (
+            "input",
+            object([("course", course_id.clone()), ("info_level", 0.into())]),
+        ),
+        (
+            "output",
+            object([
+                ("bytes", Variant::PackedByteArray(bytes)),
+                ("strokes", 0.into()),
+                ("penalties", 0.into()),
+            ]),
+        ),
+    ]);
+    for (key, call) in [
+        ("records/holes", "hole_record.to_bytes"),
+        ("hole/advice", "hole_session.advice"),
+        ("hole/observe", "hole_session.view"),
+    ] {
+        let path = work.0.join(key).join("fixture.bin");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let case = if key == "records/holes" {
+            record.clone()
+        } else {
+            object([
+                ("id", "synthetic/address/0".into()),
+                ("call", call.into()),
+                (
+                    "input",
+                    object([
+                        ("course", course_id.clone()),
+                        ("info_level", 0.into()),
+                        ("attempt", 0.into()),
+                    ]),
+                ),
+                ("output", object([])),
+            ])
+        };
+        write_fixture(&path, &fixture(key, vec![case]));
+        let outcome = FixtureRun::read(&path, None, std::slice::from_ref(&bundle))
+            .unwrap()
+            .check()
+            .unwrap_err()
+            .to_string();
+        assert!(outcome.contains("refused 1 of 1 cases"), "{outcome}");
+        assert!(
+            outcome.contains("Easy requires the unported physics shot plan"),
+            "{outcome}"
+        );
+        assert!(outcome.contains("checked 0 cases"), "{outcome}");
+    }
+}
+
 fn fixture_paths(root: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(root).unwrap() {

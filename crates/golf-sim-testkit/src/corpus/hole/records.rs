@@ -20,11 +20,13 @@ use crate::{
         projection::{Projected, rows},
         rules::{self, OPTIONS, PROMPTS},
     },
-    reference_records::ReferenceEntry,
+    reference_records::{EASY_INFO_REFUSAL, ReferenceEntry},
     tolerance::{CaseOutcome, FieldDeparture},
 };
 
-use super::{dict, exact_stroke, get, id, integer, read_record, replay_action, vector};
+use super::{
+    dict, exact_stroke, get, id, integer, is_easy_refusal, read_record, replay_action, vector,
+};
 
 const POSITION_M: Real = 0.05;
 
@@ -44,7 +46,12 @@ pub(in crate::corpus) fn project(
         .map(|case| {
             let course = fixture.require_course(case)?;
             let transitions = by_record.get(id(case)).map_or(&[][..], Vec::as_slice);
-            replay(case, &course, transitions, fixture.stroke_models, drift)
+            match replay(case, &course, transitions, fixture.stroke_models, drift) {
+                Err(error) if is_easy_refusal(error.as_ref()) => {
+                    Ok((Variant::Nil, CaseOutcome::Refused(EASY_INFO_REFUSAL.into())))
+                }
+                result => result,
+            }
         })
         .collect())
 }
