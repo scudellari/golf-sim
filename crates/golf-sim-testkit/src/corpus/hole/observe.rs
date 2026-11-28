@@ -85,11 +85,21 @@ impl Comparison<'_> {
     fn distance(&mut self, name: &str, reference: Real, actual: Distance, putting: bool) {
         self.field(name, reference.into(), actual.exact_m.into());
         // The GDScript HUD rounds putts strictly under 30 m to whole feet.
-        let step = if putting && reference < 30.0 {
-            FOOT
-        } else {
-            YARD
+        let display_unit = |distance| {
+            if putting && distance < 30.0 {
+                (FOOT, "ft")
+            } else {
+                (YARD, "yd")
+            }
         };
+        let (step, unit) = display_unit(reference);
+        let (_, actual_unit) = display_unit(actual.exact_m);
+        if unit != actual_unit {
+            self.failure.get_or_insert_with(|| {
+                format!("output.{name}: distance unit {unit} -> {actual_unit}")
+            });
+            return;
+        }
         self.rounding(name, reference, actual.exact_m, step, 0.05);
     }
 
@@ -485,6 +495,22 @@ mod tests {
                 20.23,
                 20.33,
                 DistanceDisplay::Yards(22),
+                true,
+                true,
+            ),
+            (
+                "putt from feet to yards",
+                29.99,
+                30.0,
+                DistanceDisplay::Yards(33),
+                true,
+                true,
+            ),
+            (
+                "putt from yards to feet",
+                30.0,
+                29.99,
+                DistanceDisplay::Yards(33),
                 true,
                 true,
             ),
