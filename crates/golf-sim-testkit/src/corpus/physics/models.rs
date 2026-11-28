@@ -133,9 +133,9 @@ impl AffectedEvent {
             return None;
         };
         let [x, y, z] = rest.values;
-        if !rest.values.iter().all(|value| value.is_finite())
-            || (point(positions.len() - 1) - Vec3::new(x, y, z)).length() > position_tolerance
-        {
+        let rest = Vec3::new(x, y, z);
+        let last_sample = point(positions.len() - 1);
+        if !rest.is_finite() || (last_sample - rest).length() > position_tolerance {
             return None;
         }
         let Variant::Array(events) = reference.get("events")? else {
@@ -145,7 +145,7 @@ impl AffectedEvent {
         if events().any(|event| number(event, "time_s").is_some_and(|time| time > finish)) {
             return None;
         }
-        // The reference writes the terminal event and its playback sample at the same time.
+        // The reference writes the terminal event and its playback sample together.
         let terminal = match int(reference, "end_reason")? {
             n if n == EndReason::Rest as i64 => Some(EventKind::Rest),
             n if n == EndReason::Holed as i64 => Some(EventKind::Holed),
@@ -157,10 +157,18 @@ impl AffectedEvent {
         };
         if terminal.is_some_and(|kind| {
             !events().any(|event| {
+                let Some(Variant::Vector3(position)) = event.get("position") else {
+                    return false;
+                };
+                let [x, y, z] = position.values;
+                let position = Vec3::new(x, y, z);
                 int(event, "kind") == Some(kind as i64)
                     && number(event, "time_s") == Some(finish)
                     && (kind != EventKind::SurfaceEntered
                         || int(event, "surface") == Some(Surface::Water as i64))
+                    && position.is_finite()
+                    && (position - last_sample).length() <= position_tolerance
+                    && (position - rest).length() <= position_tolerance
             })
         }) {
             return None;

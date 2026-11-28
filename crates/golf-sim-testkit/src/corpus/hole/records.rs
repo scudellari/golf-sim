@@ -1068,6 +1068,8 @@ mod tests {
         *unsupported_rest.positions.last_mut().unwrap() += Vec3::new(1.0, 0.0, 0.0);
         let mut no_finish_event = playback.clone();
         no_finish_event.events.pop();
+        let mut displaced_finish_event = playback.clone();
+        displaced_finish_event.events.last_mut().unwrap().position += Vec3::new(100.0, 0.0, 0.0);
 
         let mut wrong_sit = finished.clone();
         let Variant::Array(entries) = wrong_sit.get_mut("entries").unwrap() else {
@@ -1095,6 +1097,11 @@ mod tests {
             (
                 "missing terminal event",
                 check(&finished, &no_finish_event),
+                "rest_surface",
+            ),
+            (
+                "terminal event away from rest",
+                check(&finished, &displaced_finish_event),
                 "rest_surface",
             ),
             (
