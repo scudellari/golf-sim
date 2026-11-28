@@ -718,6 +718,120 @@ fn golf_names_the_companion_layout_and_reports_bad_information_levels_per_case()
 }
 
 #[test]
+fn malformed_record_cases_fail_with_their_field_names() {
+    use golf_sim::{hole::Hole, records::hole::decode_envelope, setup::HoleSetup};
+    use golf_sim_base::{Seed, variant::Dict};
+    use golf_sim_course::course::Course;
+    use golf_sim_testkit::corpus::FixtureRun;
+
+    fn mutate(fields: &Dict, path: &str, replacement: Option<Variant>) -> Variant {
+        let (name, child) = path.split_once('.').unwrap_or((path, ""));
+        Variant::Dict(Dict::new(
+            fields
+                .entries()
+                .iter()
+                .filter_map(|(key, value)| {
+                    if key.as_str() != Some(name) {
+                        return Some((key.clone(), value.clone()));
+                    }
+                    let value = if child.is_empty() {
+                        replacement.clone()?
+                    } else {
+                        mutate(value.as_dict().unwrap(), child, replacement.clone())
+                    };
+                    Some((key.clone(), value))
+                })
+                .collect(),
+        ))
+    }
+
+    let work = TempDir::new();
+    let bundle = workspace().join("testdata/courses/test-course");
+    let course = Course::open(&bundle).unwrap();
+    let hole = Hole::start(course.clone(), HoleSetup::standard(&course, 1, Seed(42))).unwrap();
+    let bytes = hole.record().to_bytes().unwrap();
+    let mut record = decode_envelope(&bytes).unwrap();
+    *record.get_mut("versions").unwrap() = object([
+        ("record", "4".into()),
+        ("sim", "0.8.0".into()),
+        ("stroke", "0.1.8".into()),
+        ("rules", "0.3.1".into()),
+    ]);
+    let body = variant::encode(&Variant::Dict(record)).unwrap();
+    let bytes = [&bytes[..8], &(body.len() as u32).to_le_bytes(), &body].concat();
+    let transitions = work.0.join("rules/transitions/fixture.bin");
+    let path = work.0.join("records/holes/fixture.bin");
+    for file in [&transitions, &path] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+    }
+    write_fixture(&transitions, &fixture("rules/transitions", vec![]));
+    let case = object([
+        ("id", "synthetic".into()),
+        ("call", "hole_record.to_bytes".into()),
+        (
+            "input",
+            object([
+                (
+                    "course",
+                    object([
+                        ("id", course.data().id.as_str().into()),
+                        ("revision", course.revision().into()),
+                    ]),
+                ),
+                ("strokes", Variant::Array(Array::new(vec![]))),
+            ]),
+        ),
+        (
+            "output",
+            object([
+                ("bytes", Variant::PackedByteArray(bytes)),
+                ("strokes", 0.into()),
+                ("penalties", 0.into()),
+            ]),
+        ),
+    ]);
+    let check = |case| {
+        write_fixture(&path, &fixture("records/holes", vec![case]));
+        FixtureRun::read(&path, None, std::slice::from_ref(&bundle)).and_then(FixtureRun::check)
+    };
+    assert_eq!(check(case.clone()).unwrap().checked, 1);
+    let bad_strokes = mutate(
+        case.as_dict().unwrap(),
+        "output.strokes",
+        Some(Variant::Nil),
+    );
+    assert!(
+        check(bad_strokes)
+            .unwrap_err()
+            .to_string()
+            .contains("output.strokes: expected integer")
+    );
+    for field in [
+        "id",
+        "call",
+        "input",
+        "input.course",
+        "input.course.id",
+        "input.course.revision",
+        "input.strokes",
+        "output",
+        "output.bytes",
+        "output.strokes",
+        "output.penalties",
+    ] {
+        for replacement in [None, Some(Variant::Nil), Some(Variant::Bool(false))] {
+            let error = check(mutate(case.as_dict().unwrap(), field, replacement))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(field), "{field}: {error}");
+            if field != "id" {
+                assert!(error.contains("failed 1 cases"), "{field}: {error}");
+            }
+        }
+    }
+}
+
+#[test]
 fn malformed_hole_cases_fail_with_their_field_names() {
     use golf_sim::{hole::Hole, records::hole::decode_envelope, setup::HoleSetup};
     use golf_sim_base::{Seed, variant::Dict};

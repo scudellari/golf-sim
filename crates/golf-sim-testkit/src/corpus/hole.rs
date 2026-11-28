@@ -248,29 +248,6 @@ fn replay_action(entry: ReferenceEntry) -> Action {
     }
 }
 
-fn get<'a>(dict: &'a Dict, key: &str) -> &'a Variant {
-    dict.get(key).unwrap_or_else(|| panic!("missing {key}"))
-}
-
-fn dict<'a>(fields: &'a Dict, key: &str) -> &'a Dict {
-    get(fields, key).as_dict().unwrap()
-}
-
-fn integer(value: &Variant) -> i64 {
-    let Variant::Int(number) = value else {
-        panic!("expected integer");
-    };
-    number.value()
-}
-
-fn vector(dict: &Dict, key: &str) -> Vec3 {
-    let Variant::Vector3(vector) = get(dict, key) else {
-        panic!("{key}: expected vector");
-    };
-    let [x, y, z] = vector.values;
-    Vec3::new(x, y, z)
-}
-
 struct Fields<'a> {
     dict: &'a Dict,
     prefix: String,
