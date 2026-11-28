@@ -30,19 +30,19 @@ pub(crate) fn open(dir: &Path) -> Result<Arc<Course>, Error> {
         BAKE_VERSION,
     )?;
     let bytes = manifest.read_payload(dir)?;
-    let data = parse_data(&variant::decode(&bytes)?)?;
+    let (data, material_names) = parse_data(&variant::decode(&bytes)?)?;
     if data.id != manifest.course_id {
         return Err(malformed(
             "course.id",
             "differs from manifest.json.course_id",
         ));
     }
-    Ok(Course::new(manifest.course_revision, data))
+    Ok(Course::new(manifest.course_revision, data, material_names))
 }
 
 pub(crate) fn parse(bytes: &[u8]) -> Result<Arc<Course>, Error> {
-    let data = parse_data(&variant::decode(bytes)?)?;
-    Ok(Course::new(sha256_hex(bytes), data))
+    let (data, material_names) = parse_data(&variant::decode(bytes)?)?;
+    Ok(Course::new(sha256_hex(bytes), data, material_names))
 }
 
 fn require_version(path: &str, value: &str, supported: &str) -> Result<(), Error> {
@@ -55,7 +55,7 @@ fn require_version(path: &str, value: &str, supported: &str) -> Result<(), Error
     Ok(())
 }
 
-fn parse_data(value: &Variant) -> Result<CourseData, Error> {
+fn parse_data(value: &Variant) -> Result<(CourseData, Vec<String>), Error> {
     let root = Field {
         value,
         path: "$".into(),
@@ -72,7 +72,14 @@ fn parse_data(value: &Variant) -> Result<CourseData, Error> {
     require_version("bake_version", &bake_version, BAKE_VERSION)?;
 
     let course = root.key("course")?;
-    let materials = root.get::<Vec<GroundMaterial>>("materials")?;
+    let (materials, material_names): (Vec<_>, Vec<_>) = root
+        .key("materials")?
+        .list(|field| {
+            let name = field.optional::<String>("name")?.unwrap_or_default();
+            Ok((GroundMaterial::read(field)?, name))
+        })?
+        .into_iter()
+        .unzip();
     let terrain_tiles = root.get::<Vec<HeightGrid>>("terrain_tiles")?;
     let fine_tiles = root.get::<Vec<HeightGrid>>("fine_tiles")?;
     let surface_tiles = root.key("surface_tiles")?;
@@ -102,7 +109,7 @@ fn parse_data(value: &Variant) -> Result<CourseData, Error> {
         return Err(malformed("grade_bound", "expected a nonnegative slope"));
     }
 
-    Ok(CourseData {
+    let data = CourseData {
         id: course.get("id")?,
         name: course.get("name")?,
         location: course.get("location")?,
@@ -134,7 +141,8 @@ fn parse_data(value: &Variant) -> Result<CourseData, Error> {
             wall_sections: root.keep_optional("wall_sections", "Array", is_array)?,
             wall_stones: root.keep_optional("wall_stones", "Array", is_array)?,
         },
-    })
+    };
+    Ok((data, material_names))
 }
 
 fn is_array(value: &Variant) -> bool {

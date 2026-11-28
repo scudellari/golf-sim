@@ -545,19 +545,37 @@ pub(super) fn replay(
             let ball = ball_lie(input.get("ball_lie"), "input.ball_lie")?;
             let aim = spot("aim")?;
             let address = world.address_lie(ball, &footprint, aim);
-            let mut output = record! {
-                ball: ball_snapshot(address.ball),
-                slope_along_rad: address.slope_along_rad,
-                slope_across_rad: address.slope_across_rad,
-                ball_slope_along_rad: address.ball_slope_along_rad,
-                lead_foot_surface: address.lead_foot_surface as i64,
-                trail_foot_surface: address.trail_foot_surface as i64,
-                club_entry_surface: address.club_entry_surface as i64,
-            };
-            if let Some(course) = course
-                && field(dict(field(world_input, "ground")), "kind").as_str()
-                    == Some("course_ground")
+            let course = course.filter(|_| {
+                field(dict(field(world_input, "ground")), "kind").as_str() == Some("course_ground")
+            });
+            let mut fields = vec![
+                ("ball", ball_snapshot(address.ball)),
+                ("slope_along_rad", address.slope_along_rad.into()),
+                ("slope_across_rad", address.slope_across_rad.into()),
+                ("ball_slope_along_rad", address.ball_slope_along_rad.into()),
+                (
+                    "lead_foot_surface",
+                    (address.lead_foot_surface as i64).into(),
+                ),
+                (
+                    "trail_foot_surface",
+                    (address.trail_foot_surface as i64).into(),
+                ),
+                (
+                    "club_entry_surface",
+                    (address.club_entry_surface as i64).into(),
+                ),
+            ];
+            if case
+                .get("output")
+                .and_then(Variant::as_dict)
+                .is_some_and(|expected| expected.get("ball_ground_name").is_some())
             {
+                let name = course.and_then(|course| course.material_name_at(ball.spot));
+                fields.push(("ball_ground_name", name.unwrap_or_default().into()));
+            }
+            let mut output = object(fields);
+            if let Some(course) = course {
                 compare_stance(
                     case,
                     course,
@@ -782,6 +800,60 @@ mod tests {
         assert_eq!(dict(&modern).entries()[5].0.as_str(), Some("treetop_mps"));
         let legacy = wind_readout_snapshot(wind, false);
         assert!(dict(&legacy).get("treetop_mps").is_none());
+    }
+
+    #[test]
+    fn address_replays_the_material_display_name_at_the_ball() {
+        use golf_sim_base::{container::Manifest, variant};
+        use std::path::Path;
+
+        let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        let dir = testdata.join("courses/test-course");
+        let payload = Manifest::read(&dir).unwrap().read_payload(&dir).unwrap();
+        let legacy = Course::parse(&payload).unwrap();
+        let fixture =
+            corpus::read_with_local(&testdata.join("world/constant/fixture.bin"), None).unwrap();
+        let (mut case, index) = super::super::projection::rows(fixture.as_dict().unwrap())
+            .filter(|case| field(case, "call").as_str() == Some("world.address_lie"))
+            .find_map(|case| {
+                let input = dict(field(case, "input"));
+                let ground = dict(field(dict(field(input, "world")), "ground"));
+                if field(ground, "kind").as_str() != Some("course_ground") {
+                    return None;
+                }
+                let ball = ball_lie(input.get("ball_lie"), "input.ball_lie").unwrap();
+                let index = legacy.material_index_at(Vec2::new(ball.spot.x, ball.spot.z))?;
+                Some((case.clone(), usize::from(index.0)))
+            })
+            .unwrap();
+        let Variant::Dict(mut payload) = variant::decode(&payload).unwrap() else {
+            unreachable!()
+        };
+        let Variant::Array(materials) = payload.get_mut("materials").unwrap() else {
+            unreachable!()
+        };
+        let name = "Named turf";
+        let mut material = dict(&materials.items[index]).entries().to_vec();
+        material.push(("name".into(), name.into()));
+        materials.items[index] = Variant::Dict(Dict::new(material));
+        let course = Course::parse(&variant::encode(&Variant::Dict(payload)).unwrap()).unwrap();
+
+        let field_name = "ball_ground_name";
+        let output = replay(&case, Some(&course), None, false).unwrap();
+        assert!(dict(&output).get(field_name).is_none());
+        let mut expected = dict(field(&case, "output")).entries().to_vec();
+        expected.push((field_name.into(), name.into()));
+        *case.get_mut("output").unwrap() = Variant::Dict(Dict::new(expected));
+        let output = replay(&case, Some(&course), None, false).unwrap();
+        assert_eq!(
+            dict(&output).get(field_name).and_then(Variant::as_str),
+            Some(name)
+        );
+        let output = replay(&case, Some(&legacy), None, false).unwrap();
+        assert_eq!(
+            dict(&output).get(field_name).and_then(Variant::as_str),
+            Some("")
+        );
     }
 
     #[test]

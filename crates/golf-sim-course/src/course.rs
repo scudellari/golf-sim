@@ -14,6 +14,7 @@ const PROPERTY_BLEND_M: Real = 4.0;
 pub struct Course {
     revision: String,
     data: CourseData,
+    material_names: Vec<String>,
 }
 
 impl Course {
@@ -26,8 +27,16 @@ impl Course {
         bundle::parse(bytes)
     }
 
-    pub(crate) fn new(revision: String, data: CourseData) -> Arc<Self> {
-        Arc::new(Self { revision, data })
+    pub(crate) fn new(
+        revision: String,
+        data: CourseData,
+        material_names: Vec<String>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            revision,
+            data,
+            material_names,
+        })
     }
 
     pub fn revision(&self) -> &str {
@@ -61,6 +70,11 @@ impl Course {
     pub fn material_at(&self, position: Vec3) -> Option<&GroundMaterial> {
         let index = self.material_index_at(Vec2::new(position.x, position.z))?;
         Some(&self.data.materials[usize::from(index.0)])
+    }
+
+    pub fn material_name_at(&self, position: Vec3) -> Option<&str> {
+        let index = self.material_index_at(Vec2::new(position.x, position.z))?;
+        Some(&self.material_names[usize::from(index.0)])
     }
 
     pub fn material_index_at(&self, p: Vec2) -> Option<Material> {
