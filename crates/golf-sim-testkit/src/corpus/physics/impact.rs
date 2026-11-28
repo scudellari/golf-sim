@@ -313,10 +313,26 @@ fn is_divot_ground(ground: &Dict) -> bool {
         == Some("DivotGround")
 }
 
+enum GroundTrace {
+    Full,
+    BaseOnly,
+    Optional,
+}
+
+impl GroundTrace {
+    fn before_ball(base_read_only: bool) -> Self {
+        if base_read_only {
+            Self::BaseOnly
+        } else {
+            Self::Full
+        }
+    }
+}
+
 fn with_ground<T>(
     input: &Dict,
     course: Option<&Course>,
-    base_read_only: bool,
+    trace: GroundTrace,
     run: impl FnOnce(&dyn GroundSampler) -> T,
 ) -> Result<T, String> {
     let ground = dict(field(input, "ground"));
@@ -344,38 +360,41 @@ fn with_ground<T>(
                     number(ground, "green_speed_m"),
                 )
             });
-            if let Some(reads) = input.get("ground_reads") {
-                let Variant::Array(reads) = reads else {
-                    return Err("input.ground_reads: expected an array".into());
-                };
-                if base_read_only && reads.items.len() != 1 {
-                    return Err(format!(
-                        "input.ground_reads: expected one base read, recorded {}",
-                        reads.items.len()
-                    ));
+            let Some(reads) = input.get("ground_reads") else {
+                if matches!(trace, GroundTrace::Optional) {
+                    return Ok(run(course.as_ref().ok_or(
+                        "course ground has neither a course identity nor ground reads",
+                    )?));
                 }
-                let ground = GroundReads {
-                    reads: &reads.items,
-                    arc_course: course.as_ref().filter(|_| base_read_only),
-                    index: Cell::default(),
-                    error: Cell::default(),
-                };
-                let output = run(&ground);
-                if let Some(error) = ground.error.take() {
-                    return Err(error);
-                }
-                if ground.index.get() != ground.reads.len() {
-                    return Err(format!(
-                        "input.ground_reads[{}]: sample was not requested",
-                        ground.index.get()
-                    ));
-                }
-                output
-            } else {
-                run(course
-                    .as_ref()
-                    .ok_or("course ground has neither a course identity nor ground reads")?)
+                return Err("input.ground_reads: missing base read".into());
+            };
+            let Variant::Array(reads) = reads else {
+                return Err("input.ground_reads: expected an array".into());
+            };
+            let base_read_only = matches!(trace, GroundTrace::BaseOnly);
+            if base_read_only && reads.items.len() != 1 {
+                return Err(format!(
+                    "input.ground_reads: expected one base read, recorded {}",
+                    reads.items.len()
+                ));
             }
+            let ground = GroundReads {
+                reads: &reads.items,
+                arc_course: course.as_ref().filter(|_| base_read_only),
+                index: Cell::default(),
+                error: Cell::default(),
+            };
+            let output = run(&ground);
+            if let Some(error) = ground.error.take() {
+                return Err(error);
+            }
+            if ground.index.get() != ground.reads.len() {
+                return Err(format!(
+                    "input.ground_reads[{}]: sample was not requested",
+                    ground.index.get()
+                ));
+            }
+            output
         }
         "test_sampler" if is_divot_ground(ground) => {
             let params = dict(field(ground, "parameters"));
@@ -1261,7 +1280,8 @@ fn replay(
                 lie(sub("lie")),
             );
             request.position = vec3(input, "ground_point");
-            let pre = with_ground(input, course, base_read_only, |ground| {
+            let trace = GroundTrace::before_ball(base_read_only);
+            let pre = with_ground(input, course, trace, |ground| {
                 strike::before_ball(&request, vec3(input, "f"), vec3(input, "s"), ground)
             })?;
             pre_impact_output(
@@ -1286,7 +1306,8 @@ fn replay(
                 temperature_c: number(sub("air"), "temperature_c"),
                 ..AirSample::default()
             };
-            with_ground(input, course, false, |ground| {
+            // The recorder attaches course traces to before_ball, leaving separate strike calls untraced.
+            with_ground(input, course, GroundTrace::Optional, |ground| {
                 let mut output =
                     launch_output(impact::strike(&request, &air, ground, &mut NoProbe));
                 let Variant::Dict(actual) = &mut output else {
@@ -1492,12 +1513,35 @@ mod tests {
             with_ground(
                 dict(&input(count)),
                 course,
-                base_read_only(dict(&header(version))),
+                GroundTrace::before_ball(base_read_only(dict(&header(version)))),
                 run,
             )
         };
         assert_eq!(replay("0.8.0", 142, Some(&course)).unwrap(), run(&baked));
         assert_eq!(replay("0.9.1", 1, Some(&course)).unwrap(), run(&baked));
+        for (version, count) in [("0.8.0", 142), ("0.9.1", 1)] {
+            let input = input(count);
+            let without_reads = Dict::new(
+                dict(&input)
+                    .entries()
+                    .iter()
+                    .filter(|(key, _)| key.as_str() != Some("ground_reads"))
+                    .cloned()
+                    .collect(),
+            );
+            let error = with_ground(
+                &without_reads,
+                Some(&course),
+                GroundTrace::before_ball(base_read_only(dict(&header(version)))),
+                run,
+            )
+            .expect_err("deleted ground reads passed");
+            assert!(error.contains("input.ground_reads: missing"), "{error}");
+            assert_eq!(
+                with_ground(&without_reads, Some(&course), GroundTrace::Optional, run).unwrap(),
+                run(&baked),
+            );
+        }
         for (version, count, course, expected) in [
             ("0.8.0", 2, Some(course.as_ref()), "input.ground_reads[2]"),
             ("0.8.0", 1, Some(course.as_ref()), "input.ground_reads[1]"),
