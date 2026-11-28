@@ -165,20 +165,37 @@ fn lie(input: &Dict) -> Lie {
     )
 }
 
+fn as_number(value: &Variant) -> Option<Real> {
+    match value {
+        Variant::Float(value) => Some(value.value()),
+        Variant::Int(value) => Some(value.value() as Real),
+        _ => None,
+    }
+}
+
+fn read_ground_sample(input: &Dict) -> Option<GroundSample> {
+    let Variant::Int(surface) = input.get("surface")? else {
+        return None;
+    };
+    let Variant::Vector3(normal) = input.get("normal")? else {
+        return None;
+    };
+    let [x, y, z] = normal.values;
+    let real = |name| input.get(name).and_then(as_number);
+    Some(GroundSample {
+        surface: *Surface::ALL.get(usize::try_from(surface.value()).ok()?)?,
+        normal: Vec3::new(x, y, z),
+        height_m: real("height_m")?,
+        firmness: real("firmness")?,
+        moisture: real("moisture")?,
+        green_speed_m: real("green_speed_m")?,
+        grass_height_m: real("grass_height_m")?,
+        grass_density: real("grass_density")?,
+    })
+}
+
 fn ground_sample(input: &Dict) -> GroundSample {
-    read_fields!(
-        input,
-        GroundSample {
-            surface: Surface::ALL[integer(input, "surface")],
-            normal: vec3(input, "normal")
-        },
-        height_m,
-        firmness,
-        moisture,
-        green_speed_m,
-        grass_height_m,
-        grass_density,
-    )
+    read_ground_sample(input).expect("expected ground sample")
 }
 
 struct DivotGround {
@@ -201,22 +218,67 @@ impl GroundSampler for DivotGround {
 
 struct GroundReads<'a> {
     reads: &'a [Variant],
+    course: Option<&'a CourseGround<'a>>,
     index: Cell<usize>,
+    error: Cell<Option<String>>,
+}
+
+impl GroundReads<'_> {
+    fn recorded(&self, x: Real, z: Real, strike: Option<Surface>) -> Result<GroundSample, String> {
+        let i = self.index.get();
+        if let Some(read) = self.reads.get(i) {
+            let read = read
+                .as_dict()
+                .ok_or_else(|| format!("input.ground_reads[{i}]: expected a dictionary"))?;
+            for (axis, actual) in [("x", x), ("z", z)] {
+                let expected = read
+                    .get(axis)
+                    .and_then(as_number)
+                    .ok_or_else(|| format!("input.ground_reads[{i}].{axis}: expected a number"))?;
+                if !actual.is_finite()
+                    || !expected.is_finite()
+                    || (actual - expected).abs()
+                        > expected.abs().max(1.0) * EIGHT_SINGLE_PRECISION_STEPS
+                {
+                    return Err(format!(
+                        "input.ground_reads[{i}].{axis}: requested {actual}, recorded {expected}"
+                    ));
+                }
+            }
+            let sample = read
+                .get("sample")
+                .and_then(Variant::as_dict)
+                .and_then(read_ground_sample)
+                .ok_or_else(|| format!("input.ground_reads[{i}].sample: invalid ground sample"))?;
+            self.index.set(i + 1);
+            return Ok(sample);
+        }
+        // The reference recorder hooks the base-height read. Its strike sampler
+        // also reads the arc, but those reads are absent from newer traces.
+        if let Some((surface, course)) = strike.zip(self.course) {
+            return Ok(course.sample_strike_ground(x, z, surface));
+        }
+        Err(format!("input.ground_reads[{i}]: no sample for ({x}, {z})"))
+    }
+
+    fn sample(&self, x: Real, z: Real, strike: Option<Surface>) -> GroundSample {
+        match self.recorded(x, z, strike) {
+            Ok(sample) => sample,
+            Err(error) => {
+                self.error.set(self.error.take().or(Some(error)));
+                GroundSample::default()
+            }
+        }
+    }
 }
 
 impl GroundSampler for GroundReads<'_> {
     fn sample_ground(&self, x: Real, z: Real) -> GroundSample {
-        let i = self.index.get();
-        let read = dict(&self.reads[i]);
-        self.index.set(i + 1);
-        for (axis, value) in [("x", x), ("z", z)] {
-            let expected = number(read, axis);
-            assert!(
-                (value - expected).abs() <= expected.abs().max(1.0) * 8.0 / 8_388_608.0,
-                "ground read {i} {axis}: {value} vs {expected}",
-            );
-        }
-        ground_sample(dict(field(read, "sample")))
+        self.sample(x, z, None)
+    }
+
+    fn sample_strike_ground(&self, x: Real, z: Real, lie_surface: Surface) -> GroundSample {
+        self.sample(x, z, Some(lie_surface))
     }
 }
 
@@ -260,21 +322,39 @@ fn with_ground<T>(
             run(&plane)
         }
         "course_ground" => {
-            if let Some(reads) = input.get("ground_reads") {
-                let ground = GroundReads {
-                    reads: array(reads),
-                    index: Cell::new(0),
-                };
-                let output = run(&ground);
-                assert_eq!(ground.index.get(), ground.reads.len());
-                output
-            } else {
-                run(&CourseGround::new(
-                    course.ok_or("course ground has neither a course identity nor ground reads")?,
+            let course = course.map(|course| {
+                CourseGround::new(
+                    course,
                     number(ground, "firmness"),
                     number(ground, "moisture"),
                     number(ground, "green_speed_m"),
-                ))
+                )
+            });
+            if let Some(reads) = input.get("ground_reads") {
+                let Variant::Array(reads) = reads else {
+                    return Err("input.ground_reads: expected an array".into());
+                };
+                let ground = GroundReads {
+                    reads: &reads.items,
+                    course: course.as_ref(),
+                    index: Cell::default(),
+                    error: Cell::default(),
+                };
+                let output = run(&ground);
+                if let Some(error) = ground.error.take() {
+                    return Err(error);
+                }
+                if ground.index.get() != ground.reads.len() {
+                    return Err(format!(
+                        "input.ground_reads[{}]: sample was not requested",
+                        ground.index.get()
+                    ));
+                }
+                output
+            } else {
+                run(course
+                    .as_ref()
+                    .ok_or("course ground has neither a course identity nor ground reads")?)
             }
         }
         "test_sampler" if is_divot_ground(ground) => {
@@ -1159,28 +1239,10 @@ fn replay(case: &Dict, course: Option<&Course>, drift: bool) -> Result<Variant, 
             let pre = with_ground(input, course, |ground| {
                 strike::before_ball(&request, vec3(input, "f"), vec3(input, "s"), ground)
             })?;
-            record! {
-                club_speed_mps: pre.club_speed_mps,
-                face_close_rad: pre.face_close_rad,
-                interference: pre.interference,
-                cushion: pre.cushion,
-                sole_height_m: pre.sole_height_m,
-                low_point_ahead_m: pre.low_point_ahead_m,
-                low_point_height_m: pre.low_point_height_m,
-                entry_behind_m: pre.entry_behind_m,
-                turf_start: turf_point(pre.turf_start),
-                turf_end: turf_point(pre.turf_end),
-                turf_depth_m: pre.turf_depth_m,
-                sand_fraction: pre.sand_fraction,
-                sand_blend: pre.sand_blend,
-                sand_transfer: pre.sand_transfer,
-                sand_bounce_rad: pre.sand_bounce_rad,
-                sand_opening: pre.sand_opening,
-                direct_sand_access: pre.direct_sand_access,
-                sand_spin_transfer: pre.sand_spin_transfer,
-                grass_transfer: pre.grass_transfer,
-                grass_film: pre.grass_film,
-            }
+            pre_impact_output(
+                pre,
+                dict(field(case, "output")).get("face_deloft_rad").is_some(),
+            )
         }
         "club_impact.strike" => {
             let req = sub("req");
@@ -1223,6 +1285,44 @@ fn replay(case: &Dict, course: Option<&Course>, drift: bool) -> Result<Variant, 
         _ => return Err(format!("unknown impact call {call}")),
     };
     Ok(result)
+}
+
+fn pre_impact_output(pre: PreImpact, records_deloft: bool) -> Variant {
+    let actual = record! {
+        club_speed_mps: pre.club_speed_mps,
+        face_close_rad: pre.face_close_rad,
+        face_deloft_rad: pre.face_deloft_rad,
+        interference: pre.interference,
+        cushion: pre.cushion,
+        sole_height_m: pre.sole_height_m,
+        low_point_ahead_m: pre.low_point_ahead_m,
+        low_point_height_m: pre.low_point_height_m,
+        entry_behind_m: pre.entry_behind_m,
+        turf_start: turf_point(pre.turf_start),
+        turf_end: turf_point(pre.turf_end),
+        turf_depth_m: pre.turf_depth_m,
+        sand_fraction: pre.sand_fraction,
+        sand_blend: pre.sand_blend,
+        sand_transfer: pre.sand_transfer,
+        sand_bounce_rad: pre.sand_bounce_rad,
+        sand_opening: pre.sand_opening,
+        direct_sand_access: pre.direct_sand_access,
+        sand_spin_transfer: pre.sand_spin_transfer,
+        grass_transfer: pre.grass_transfer,
+        grass_film: pre.grass_film,
+    };
+    if records_deloft {
+        actual
+    } else {
+        Variant::Dict(Dict::new(
+            dict(&actual)
+                .entries()
+                .iter()
+                .filter(|(name, _)| name.as_str() != Some("face_deloft_rad"))
+                .cloned()
+                .collect(),
+        ))
+    }
 }
 
 pub const SPIN_LOFT_CASES: [&str; 3] = [
@@ -1271,6 +1371,82 @@ pub(in crate::corpus) fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pre_impact_reports_deloft_when_recorded() {
+        let pre = PreImpact {
+            face_deloft_rad: 0.05,
+            ..PreImpact::default()
+        };
+        assert_eq!(
+            dict(&pre_impact_output(pre, true)).get("face_deloft_rad"),
+            Some(&0.05.into())
+        );
+        assert!(
+            dict(&pre_impact_output(pre, false))
+                .get("face_deloft_rad")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_missing_arc_read_uses_the_course_strike_sampler_or_fails_the_case() {
+        use golf_sim_base::{digest::object, variant::Array};
+        use std::path::Path;
+
+        let bundle =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/courses/test-course");
+        let course = Course::open(&bundle).unwrap();
+        let base = GroundSample {
+            height_m: 37.0,
+            ..GroundSample::default()
+        };
+        let input = object([
+            (
+                "ground",
+                object([
+                    ("kind", "course_ground".into()),
+                    ("firmness", 0.6.into()),
+                    ("moisture", 0.3.into()),
+                    ("green_speed_m", 3.0.into()),
+                ]),
+            ),
+            (
+                "ground_reads",
+                Variant::Array(Array::new(vec![object([
+                    ("x", 0.0.into()),
+                    ("z", 0.0.into()),
+                    (
+                        "sample",
+                        record! {
+                            surface: base.surface as i64,
+                            normal: vector(base.normal),
+                            height_m: base.height_m,
+                            firmness: base.firmness,
+                            moisture: base.moisture,
+                            green_speed_m: base.green_speed_m,
+                            grass_height_m: base.grass_height_m,
+                            grass_density: base.grass_density,
+                        },
+                    ),
+                ])])),
+            ),
+        ]);
+        let run = |ground: &dyn GroundSampler| {
+            assert_eq!(ground.sample_ground(0.0, 0.0), base);
+            ground.sample_strike_ground(0.1, 0.2, Surface::Fairway)
+        };
+        let baked = CourseGround::new(&course, 0.6, 0.3, 3.0);
+        assert_eq!(
+            with_ground(dict(&input), Some(&course), run).unwrap(),
+            baked.sample_strike_ground(0.1, 0.2, Surface::Fairway),
+        );
+        assert!(
+            with_ground(dict(&input), None, run)
+                .unwrap_err()
+                .contains("input.ground_reads[1]")
+        );
+    }
 
     #[test]
     fn bunker_rounding_requires_both_contact_branches_and_the_core_blend() {

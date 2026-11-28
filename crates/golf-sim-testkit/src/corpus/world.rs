@@ -180,7 +180,7 @@ fn air(input: &Dict) -> ConstantAir {
     air
 }
 
-pub(super) fn world<'a>(input: &Dict, course: Option<&'a Course>) -> World<'a> {
+pub(super) fn world<'a>(input: &Dict, course: Option<&'a Course>) -> Result<World<'a>, String> {
     world_with_ground(input, course, None)
 }
 
@@ -188,13 +188,13 @@ fn world_with_ground<'a>(
     input: &Dict,
     course: Option<&'a Course>,
     shared_ground: Option<&CourseGround<'a>>,
-) -> World<'a> {
+) -> Result<World<'a>, String> {
     let ground = dict(field(input, "ground"));
     let air = air(dict(field(input, "air")));
     let cup = vector3(field(input, "cup"));
     let cup = cup.is_finite().then_some(cup);
     let clock = number(input, "clock_s");
-    match field(ground, "kind").as_str().unwrap() {
+    Ok(match field(ground, "kind").as_str().unwrap() {
         "course_ground" => {
             let course = course.expect("course resolved for course_ground");
             let firmness = number(ground, "firmness");
@@ -216,41 +216,61 @@ fn world_with_ground<'a>(
                 number(ground, "flat_radius_m"),
                 number(ground, "blend_radius_m"),
             );
-            World::practice(
-                practice,
-                air,
-                ball_lie(dict(field(input, "lie"))),
-                cup,
-                clock,
-            )
+            World::practice(practice, air, practice_lie(input)?, cup, clock)
         }
-        "plane" => World::practice(
-            plane(ground),
-            air,
-            ball_lie(dict(field(input, "lie"))),
-            cup,
-            clock,
-        ),
-        kind => panic!("unknown ground {kind}"),
+        "plane" => World::practice(plane(ground), air, practice_lie(input)?, cup, clock),
+        kind => return Err(format!("input.world.ground: unknown ground {kind}")),
+    })
+}
+
+fn practice_lie(input: &Dict) -> Result<Option<BallLie>, String> {
+    match input.get("lie") {
+        Some(Variant::Nil) => Ok(None),
+        lie => ball_lie(lie, "input.world.lie").map(Some),
     }
 }
 
-fn ball_lie(input: &Dict) -> BallLie {
-    BallLie {
-        spot: vector3(field(input, "spot")),
-        surface: Surface::ALL[code(field(input, "surface"))],
-        sit: [Sit::Up, Sit::Normal, Sit::Down][code(field(input, "sit"))],
-        ball_height_m: number(input, "ball_height_m"),
-        grass_height_m: number(input, "grass_height_m"),
-        grass_density: number(input, "grass_density"),
-        sand_firmness: number(input, "sand_firmness"),
-        divot: [
-            DivotLie::None,
-            DivotLie::Fresh,
-            DivotLie::Old,
-            DivotLie::SandFilled,
-        ][code(field(input, "divot"))],
-    }
+fn ball_lie(value: Option<&Variant>, path: &str) -> Result<BallLie, String> {
+    let input = value
+        .and_then(Variant::as_dict)
+        .ok_or_else(|| format!("{path}: expected a lie dictionary"))?;
+    let invalid = |name| format!("{path}.{name}: invalid or missing value");
+    let code = |name| match input.get(name) {
+        Some(Variant::Int(n)) => usize::try_from(n.value()).ok(),
+        _ => None,
+    };
+    let real = |name| match input.get(name) {
+        Some(Variant::Float(n)) => Ok(n.value()),
+        _ => Err(invalid(name)),
+    };
+    let Some(Variant::Vector3(spot)) = input.get("spot") else {
+        return Err(invalid("spot"));
+    };
+    let [x, y, z] = spot.values;
+    Ok(BallLie {
+        spot: Vec3::new(x, y, z),
+        surface: *code("surface")
+            .and_then(|code| Surface::ALL.get(code))
+            .ok_or_else(|| invalid("surface"))?,
+        sit: *code("sit")
+            .and_then(|code| [Sit::Up, Sit::Normal, Sit::Down].get(code))
+            .ok_or_else(|| invalid("sit"))?,
+        ball_height_m: real("ball_height_m")?,
+        grass_height_m: real("grass_height_m")?,
+        grass_density: real("grass_density")?,
+        sand_firmness: real("sand_firmness")?,
+        divot: *code("divot")
+            .and_then(|code| {
+                [
+                    DivotLie::None,
+                    DivotLie::Fresh,
+                    DivotLie::Old,
+                    DivotLie::SandFilled,
+                ]
+                .get(code)
+            })
+            .ok_or_else(|| invalid("divot"))?,
+    })
 }
 
 fn ball_snapshot(ball: BallLie) -> Variant {
@@ -455,7 +475,7 @@ pub(super) fn replay(
 ) -> Result<Variant, String> {
     let input = dict(field(case, "input"));
     let world_input = dict(field(input, "world"));
-    let world = world_with_ground(world_input, course, shared_ground);
+    let world = world_with_ground(world_input, course, shared_ground)?;
     let spot = |name| vector3(field(input, name));
     Ok(match field(case, "call").as_str().unwrap() {
         "course_ground.sample_ground" | "practice_ground.sample_ground" => {
@@ -488,7 +508,7 @@ pub(super) fn replay(
                 trail_foot_m: offset("trail_foot_m"),
                 club_entry_m: offset("club_entry_m"),
             };
-            let ball = ball_lie(dict(field(input, "ball_lie")));
+            let ball = ball_lie(input.get("ball_lie"), "input.ball_lie")?;
             let aim = spot("aim");
             let address = world.address_lie(ball, &footprint, aim);
             let mut output = record! {
@@ -565,6 +585,44 @@ pub(super) fn replay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nil_world_lie_rolls_a_sit_from_the_sampled_surface() {
+        let world = object([("lie", Variant::Nil)]);
+        let ground = PlaneGround::new(
+            GroundSample {
+                surface: Surface::Rough,
+                ..GroundSample::default()
+            },
+            Vec3::ZERO,
+        );
+        let world = World::practice(
+            ground,
+            ConstantAir::new(AirSample::default()),
+            practice_lie(dict(&world)).unwrap(),
+            None,
+            0.0,
+        );
+        let seed = Seed(80);
+        let draw = golf_sim_base::seed::SeedStream::new(seed).next_float();
+        let sit = if draw < 0.20 {
+            Sit::Up
+        } else if draw >= 0.65 {
+            Sit::Down
+        } else {
+            Sit::Normal
+        };
+        assert_eq!(
+            world.settle(Vec3::new(1.0, 2.0, 3.0), seed, &mut NoProbe),
+            BallLie::on(Surface::Rough, sit, Vec3::new(1.0, 0.0, 3.0)),
+        );
+        for invalid in [object([]), object([("lie", Variant::Bool(false))])] {
+            assert_eq!(
+                practice_lie(dict(&invalid)).unwrap_err(),
+                "input.world.lie: expected a lie dictionary"
+            );
+        }
+    }
 
     #[test]
     fn a_constant_world_reports_treetop_mean_when_the_fixture_records_it() {

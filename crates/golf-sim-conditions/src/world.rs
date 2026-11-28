@@ -50,7 +50,7 @@ impl<'a> World<'a> {
     pub fn practice(
         ground: impl Into<Ground<'a>>,
         air: ConstantAir,
-        lie: BallLie,
+        lie: impl Into<Option<BallLie>>,
         cup_position: Option<Vec3>,
         clock_s: Real,
     ) -> Self {
@@ -59,7 +59,7 @@ impl<'a> World<'a> {
             air,
             cup_position: cup_position.filter(|point| point.is_finite()),
             clock_s,
-            practice_lie: Some(lie),
+            practice_lie: lie.into(),
         }
     }
 

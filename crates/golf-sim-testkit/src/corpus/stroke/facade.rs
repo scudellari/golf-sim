@@ -677,7 +677,7 @@ pub(in crate::corpus) fn verify_delivery(
     use crate::corpus::physics::impact::{compare_launch_rounding, verify_strike_rounding};
 
     let args = dict(field(case, "input"));
-    let world = crate::corpus::world::world(dict(field(args, "world")), course);
+    let world = crate::corpus::world::world(dict(field(args, "world")), course)?;
     let input = stroke_input(dict(field(args, "input")));
     let request = impact_request(&input, execution(dict(field(args, "execution"))), true);
     fn launch(value: &Variant) -> &Variant {
@@ -820,7 +820,7 @@ pub(in crate::corpus) fn run(
     drift: bool,
 ) -> Result<Variant, String> {
     let args = dict(field(case, "input"));
-    let world = crate::corpus::world::world(dict(field(args, "world")), course);
+    let world = crate::corpus::world::world(dict(field(args, "world")), course)?;
     let mut actual = replay(case, &world, &mut NoProbe);
     check_derived_fields(case, &world, &mut actual, drift, false)?;
     Ok(actual)
@@ -842,7 +842,7 @@ pub(in crate::corpus) fn run_with_model(
         return run(case, course, drift).map(Into::into);
     }
     let args = dict(field(case, "input"));
-    let world = crate::corpus::world::world(dict(field(args, "world")), course);
+    let world = crate::corpus::world::world(dict(field(args, "world")), course)?;
     if has_operands {
         let actual = replay(case, &world, &mut NoProbe);
         return super::preview::compare(case, &world, limits, actual, drift).map(Into::into);
@@ -870,7 +870,7 @@ pub(in crate::corpus) fn replay_from_launch(
     use crate::tolerance::CaseOutcome;
 
     let args = dict(field(case, "input"));
-    let world = crate::corpus::world::world(dict(field(args, "world")), course);
+    let world = crate::corpus::world::world(dict(field(args, "world")), course)?;
     let input = stroke_input(dict(field(args, "input")));
     let execution = execution(dict(field(args, "execution")));
     let mut outcome = versions.run(|probe| {
