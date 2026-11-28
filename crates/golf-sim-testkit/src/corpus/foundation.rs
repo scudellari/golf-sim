@@ -18,6 +18,7 @@ const EDGE_TOLERANCE_M: Real = 1e-6;
 const REFERENCE_POSITION_EPSILON: Real = 4.0 * f32::EPSILON as Real;
 
 pub(super) fn project(runner: Runner, case: &Dict, drift: bool) -> Result<Pair> {
+    super::case_fields::foundation(runner, case)?;
     let expected = field(case, "out");
     let op = field(case, "op").as_str().unwrap();
     match runner {

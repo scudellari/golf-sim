@@ -1118,7 +1118,7 @@ impl<'a> Queries<'a> {
                         color: PenaltyColor::Red,
                     }
                     .edge_near(plan("point"))
-                    .unwrap(),
+                    .ok_or("input.outline: no edge")?,
                 )
             }
             "stance.centre_m" => vector2(

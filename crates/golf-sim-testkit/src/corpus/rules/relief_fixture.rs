@@ -111,13 +111,14 @@ pub(in crate::corpus) fn project(
         world_cases.partition(|(_, case)| call(case) == "relief_ground.drop_spots");
     for (index, case) in outlines.into_iter().chain(drops) {
         let pair = (|| -> Result<Pair> {
+            super::super::case_fields::validate(super::super::Runner::RulesRelief, case)?;
             let course = fixture.require_course(case)?;
             let start = FixtureWorld::read(dict(field(case, "input")), &course)
                 .map_err(|error| format!("{}: {error}", id(case)))?;
             let (_, paths) = paths
                 .entry((course.data().id.clone(), course.revision().to_owned()))
                 .or_insert_with(|| (Arc::clone(&course), CartPaths::default()));
-            Ok(replay_world(case, &start, &course, paths))
+            replay_world(case, &start, &course, paths).map_err(Into::into)
         })();
         world_outputs.insert(index, pair);
     }
@@ -130,6 +131,7 @@ pub(in crate::corpus) fn project(
                 return pair;
             }
 
+            super::super::case_fields::validate(super::super::Runner::RulesRelief, case)?;
             let output = field(case, "output");
             if matches!(call(case), "stroke.drop" | "stroke.place") {
                 if uses_generated_stroke(case) {
@@ -194,7 +196,9 @@ pub(in crate::corpus) fn project(
 }
 
 fn call(case: &Dict) -> &str {
-    field(case, "call").as_str().unwrap()
+    case.get("call")
+        .and_then(Variant::as_str)
+        .unwrap_or_default()
 }
 
 fn stroke_positions(output: &Variant) -> Variant {
@@ -213,7 +217,8 @@ fn stroke_positions(output: &Variant) -> Variant {
 
 pub(in crate::corpus) fn uses_generated_stroke(case: &Dict) -> bool {
     matches!(call(case), "stroke.drop" | "stroke.place")
-        && crate::corpus::child(dict(field(case, "input")), "world")
+        && crate::corpus::child(case, "input")
+            .and_then(|input| crate::corpus::child(input, "world"))
             .and_then(|world| world.get("kind"))
             .and_then(Variant::as_str)
             == Some("generated")

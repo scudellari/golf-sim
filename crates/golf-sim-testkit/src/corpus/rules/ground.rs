@@ -24,11 +24,11 @@ pub(super) fn replay_world(
     start: &FixtureWorld<'_>,
     course: &Course,
     paths: &mut CartPaths,
-) -> (Variant, Variant) {
+) -> Result<(Variant, Variant), String> {
     let input = dict(field(case, "input"));
     let recorded = field(case, "output");
     let id = label(case, "id");
-    match label(case, "call") {
+    Ok(match label(case, "call") {
         "relief_ground.tee_outline" => (
             position(recorded.clone()),
             position(outline_value(relief_ground::tee_outline(
@@ -40,11 +40,9 @@ pub(super) fn replay_world(
             let query = point2(field(input, "point"));
             let mut expected: Vec<_> = items(recorded).iter().map(outline).collect();
             let mut actual = relief_ground::cart_path_outlines(course, query);
-            assert_eq!(
-                expected.len(),
-                actual.len(),
-                "{id}: cart-path outline count"
-            );
+            if expected.len() != actual.len() {
+                return Err(format!("{id}: output: cart-path outline count differs"));
+            }
             for (index, (expected, actual)) in expected.iter_mut().zip(&mut actual).enumerate() {
                 paths.compare(id, index, query, expected, actual);
             }
@@ -57,9 +55,13 @@ pub(super) fn replay_world(
             let query = point3(field(input, "point"));
             let mut expected: Vec<_> = items(recorded).iter().map(read_condition).collect();
             let mut actual = relief_ground::conditions(course, query, start.marked());
-            assert_eq!(expected.len(), actual.len(), "{id}: condition count");
+            if expected.len() != actual.len() {
+                return Err(format!("{id}: output: condition count differs"));
+            }
             for (index, (expected, actual)) in expected.iter_mut().zip(&mut actual).enumerate() {
-                assert_eq!(expected.kind, actual.kind, "{id}: condition {index} kind");
+                if expected.kind != actual.kind {
+                    return Err(format!("{id}: output[{index}].kind: condition differs"));
+                }
                 if expected.kind == AbnormalKind::ImmovableObstruction {
                     paths.compare(
                         id,
@@ -87,8 +89,8 @@ pub(super) fn replay_world(
             let spots = relief_ground::drop_spots(&area, &start.world, course);
             (position(recorded.clone()), position(spots_value(spots)))
         }
-        call => panic!("{id}: unexpected relief ground call {call}"),
-    }
+        call => return Err(format!("{id}: unexpected relief ground call {call}")),
+    })
 }
 
 pub(super) fn replay_cart_path(

@@ -163,10 +163,15 @@ fn view_snapshot(view: SwingView) -> Variant {
     }
 }
 
-fn replay(id: &str, stream: Stream<'_>, expected: &Dict) -> Variant {
+fn replay(id: &str, stream: Stream<'_>, expected: &Dict) -> Result<Variant, String> {
     let mut session = stream.session();
     let states = items(field(expected, "states"));
     let queries = items(field(expected, "views"));
+    if states.len() != stream.events.len() {
+        return Err(format!(
+            "{id}: output.states: count differs from input.events"
+        ));
+    }
     let mut actual_states = Vec::new();
     let mut actual_views = Vec::new();
     let mut observe = |session: &SwingSession, query: &Variant| {
@@ -174,16 +179,15 @@ fn replay(id: &str, stream: Stream<'_>, expected: &Dict) -> Variant {
         let query = dict(query);
         let stamp = integer(query, "usec");
         let view = session.view_at(stamp);
-        assert_eq!(
-            phase_code(view.phase),
-            integer(dict(field(query, "view")), "phase"),
-            "{id} phase at {stamp}"
-        );
+        if phase_code(view.phase) != integer(dict(field(query, "view")), "phase") {
+            return Err(format!("{id}: output.views: phase differs at {stamp}"));
+        }
         actual_views.push(record! {
             usec: stamp,
             view: view_snapshot(view),
             reticle: vector(session.reticle_at(stamp)),
         });
+        Ok(())
     };
     let mut queries = queries.iter().peekable();
     for (index, event) in stream.events.iter().enumerate() {
@@ -193,45 +197,48 @@ fn replay(id: &str, stream: Stream<'_>, expected: &Dict) -> Variant {
             .peek()
             .is_some_and(|query| integer(dict(query), "usec") < stamp)
         {
-            observe(&session, queries.next().unwrap());
+            observe(&session, queries.next().unwrap())?;
         }
         apply(&mut session, event);
         let close = session.close_usec();
-        assert_eq!(
-            close,
-            integer(dict(&states[index]), "close_usec"),
-            "{id} close_usec after event {index}"
-        );
+        if close != integer(dict(&states[index]), "close_usec") {
+            return Err(format!("{id}: output.states[{index}].close_usec differs"));
+        }
         actual_states.push(record! {
             done: Variant::Bool(session.is_done()),
             close_usec: close,
         });
     }
     for query in queries {
-        observe(&session, query);
+        observe(&session, query)?;
     }
-    let execution = session.execution().map_or(Variant::Nil, |actual| {
-        let expected = dict(field(expected, "execution"));
-        assert_eq!(
-            actual.impact_usec,
-            integer(expected, "impact_usec"),
-            "{id} impact_usec"
-        );
-        assert_eq!(
-            actual.timing_fault.partial_cmp(&0.0),
-            number(expected, "timing_fault").partial_cmp(&0.0),
-            "{id} fault side"
-        );
+    let execution = if let Some(actual) = session.execution() {
+        let expected = expected
+            .get("execution")
+            .and_then(Variant::as_dict)
+            .ok_or_else(|| format!("{id}: output.execution: expected execution"))?;
+        if actual.impact_usec != integer(expected, "impact_usec") {
+            return Err(format!("{id}: output.execution.impact_usec differs"));
+        }
+        if actual.timing_fault.partial_cmp(&0.0)
+            != number(expected, "timing_fault").partial_cmp(&0.0)
+        {
+            return Err(format!(
+                "{id}: output.execution.timing_fault: fault side differs"
+            ));
+        }
         execution_snapshot(actual)
-    });
-    record! {
+    } else {
+        Variant::Nil
+    };
+    Ok(record! {
         states: Variant::Array(Array::new(actual_states)),
         execution: execution,
         views: Variant::Array(Array::new(actual_views)),
-    }
+    })
 }
 
-pub(super) fn run(case: &Dict) -> Variant {
+pub(super) fn run(case: &Dict) -> Result<Variant, String> {
     assert_eq!(field(case, "call").as_str(), Some("session"));
     let id = field(case, "id").as_str().unwrap();
     let stream = Stream::read(dict(field(case, "input")));

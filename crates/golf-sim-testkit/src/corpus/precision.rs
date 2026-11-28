@@ -18,7 +18,7 @@ use crate::tolerance::{CaseOutcome, CheckReport, Departures, PrecisionDepartureR
 
 use super::{FixtureRun, Result, projection};
 
-pub(super) use fields::validate_case;
+pub(super) use fields::{validate_case, validate_impact};
 
 thread_local! {
     static SCANNING: Cell<bool> = const { Cell::new(false) };
@@ -532,6 +532,57 @@ mod fields {
         }
     }
 
+    pub(in crate::corpus) fn validate_impact(case: &Dict) -> Result {
+        let case = Fields::root(case);
+        let input = case.dict("input")?;
+        let call = case.string("call")?;
+        if call == "club_impact.strike" {
+            let request = input.dict("req")?;
+            club(&request.dict("club")?)?;
+            ball(&request.dict("ball")?)?;
+            delivery(&request.dict("delivery")?)?;
+            physics_lie(&request.dict("lie")?)?;
+            request.vector("position", true)?;
+            request.vector("aim", true)?;
+            request.number("ball_temperature_c", true)?;
+            input.dict("air")?.number("temperature_c", true)?;
+        } else {
+            club(&input.dict("club")?)?;
+            delivery(&input.dict("d")?)?;
+            if matches!(
+                call,
+                "strike_contact.before_ball" | "club_impact.sole_height_for_strike"
+            ) {
+                physics_lie(&input.dict("lie")?)?;
+            }
+            if call == "club_impact.sole_height_for_strike" {
+                ball(&input.dict("ball")?)?;
+            }
+        }
+        if matches!(call, "strike_contact.before_ball" | "club_impact.strike") {
+            let ground = input.dict("ground")?;
+            match ground.string("kind")? {
+                "plane" => {
+                    sample_ground(&ground.dict("base")?, true)?;
+                    ground.vector("origin", true)?;
+                    ground.rows("patches", |patch| {
+                        patch.vector2("min")?;
+                        patch.vector2("max")?;
+                        sample_ground(&patch.dict("sample")?, true)
+                    })?;
+                }
+                "course_ground" => {
+                    ground.numbers(&["firmness", "moisture", "green_speed_m"], true)?
+                }
+                "test_sampler" => ground
+                    .dict("parameters")?
+                    .numbers(&["depth", "back"], true)?,
+                kind => return Err(ground.error("kind", &format!("unknown ground {kind:?}"))),
+            }
+        }
+        Ok(())
+    }
+
     fn physics_facade(call: &str, input: &Fields<'_>, case: &Fields<'_>) -> Result {
         match call {
             "golf_sim.air_density" | "golf_sim.wind_at_height" => {
@@ -1021,17 +1072,38 @@ mod fields {
                 stroke_input(&input.dict("input")?)?;
                 let assists = input.dict("assists")?;
                 assists.number("window_scale", true)?;
-                assists.code("strike_mode", 2)
+                assists.code("strike_mode", 2)?;
+                output.numbers(
+                    &[
+                        "target_power",
+                        "power_cap",
+                        "meter_rate_per_s",
+                        "tempo_ratio",
+                        "ring_min_s",
+                        "ring_max_s",
+                        "window_early_s",
+                        "window_late_s",
+                        "timeout_after_s",
+                        "downswing_slide_gain",
+                    ],
+                    true,
+                )?;
+                for name in [
+                    "drift_bias_m",
+                    "drift_start_sd_m",
+                    "drift_slide_sd_mps",
+                    "wobble_m",
+                ] {
+                    output.vector2(name)?;
+                }
+                output.boolean("steer_vertical")?;
+                output.code("strike_mode", 2)
             }
             "stroke.preview" => {
                 stroke_input(&input.dict("input")?)?;
                 input.vector("target", false)?;
                 input.nullable("stock_address", address)?;
-                output.numbers(&["carry_m", "carry_to_target_m"], true)?;
-                if output.dict.get("operands").is_some() {
-                    preview(output)?;
-                }
-                Ok(())
+                preview(output)
             }
             _ => Err(format!("call: unknown stroke call {call:?}")),
         }
@@ -1040,6 +1112,8 @@ mod fields {
     fn preview(output: &Fields<'_>) -> Result {
         output.numbers(
             &[
+                "carry_m",
+                "carry_to_target_m",
                 "roll_m",
                 "target_distance_m",
                 "plays_like_m",
@@ -1057,6 +1131,9 @@ mod fields {
             matches!(value, Variant::PackedVector3Array(_)).then_some(())
         })?;
 
+        if output.dict.get("operands").is_none() {
+            return Ok(());
+        }
         let operands = output.dict("operands")?;
         operands.nullable("launch", launch)?;
         for key in ["carry_m", "carry_to_target_m", "carry_standard_m"] {

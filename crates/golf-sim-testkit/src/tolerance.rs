@@ -1247,7 +1247,14 @@ impl Fixture {
                     first,
                     change,
                 } => {
-                    let expected = case.expected()?;
+                    let expected = match case.expected() {
+                        Ok(value) => value,
+                        Err(error) => {
+                            report.checked += 1;
+                            report.failures.push(case.run_error(error));
+                            continue;
+                        }
+                    };
                     if let Some((expected_prefix, actual_prefix)) =
                         first.unaffected(&expected).zip(first.unaffected(&actual))
                     {
@@ -1280,14 +1287,26 @@ impl Fixture {
             };
             report.checked += 1;
             report.field_departures.extend(departures);
-            let expected = case.expected()?;
-            let (difference, failure) = compare_case(
+            let expected = match case.expected() {
+                Ok(expected) => expected,
+                Err(error) => {
+                    report.failures.push(case.run_error(error));
+                    continue;
+                }
+            };
+            let (difference, failure) = match compare_case(
                 &case,
                 &expected,
                 &actual,
                 &limits,
                 limits.discrete_share > 0.0,
-            )?;
+            ) {
+                Ok(comparison) => comparison,
+                Err(error) => {
+                    report.failures.push(error.to_string());
+                    continue;
+                }
+            };
             if let Some(difference) = difference {
                 if failure {
                     report.failures.push(difference.to_string());

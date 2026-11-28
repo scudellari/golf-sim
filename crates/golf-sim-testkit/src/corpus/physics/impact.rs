@@ -1286,7 +1286,10 @@ fn replay(
             })?;
             pre_impact_output(
                 pre,
-                dict(field(case, "output")).get("face_deloft_rad").is_some(),
+                child(case, "output")
+                    .ok_or("output: expected dictionary")?
+                    .get("face_deloft_rad")
+                    .is_some(),
             )
         }
         "club_impact.strike" => {
@@ -1390,6 +1393,7 @@ pub(in crate::corpus) fn compare(
     base_read_only: bool,
     drift_report: bool,
 ) -> Result<Variant, String> {
+    crate::corpus::precision::validate_impact(case)?;
     let mut actual = replay(case, course, base_read_only, drift_report)?;
     if field(case, "call").as_str() == Some("club_impact.strike") {
         let key = "spin_loft_rad";

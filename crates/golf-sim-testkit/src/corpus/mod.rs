@@ -1,5 +1,6 @@
 //! Runners for recorded corpus fixtures, selected by the fixture header.
 
+mod case_fields;
 mod course;
 mod courses;
 mod foundation;
@@ -439,6 +440,7 @@ impl FixtureRun {
             self.runner,
             Runner::PhysicsFacade | Runner::PhysicsStrokes | Runner::StrokeFacade
         );
+        case_fields::validate(self.runner, case)?;
         let resolved = match self.unsupported_sampler(case) {
             Some(reason) => Err(Box::new(CaseOutcome::Refused(reason))),
             None => {
@@ -564,7 +566,7 @@ impl FixtureRun {
             }
             Runner::WorldConstant => world::replay(case, course, shared_ground, drift)?,
             Runner::StrokeDelivery => stroke::delivery::run(case),
-            Runner::SwingStreams => swing::run(case),
+            Runner::SwingStreams => swing::run(case)?,
             Runner::RulesTransitions => rules::run(case, drift)?,
             Runner::MathPrims
             | Runner::SeedStreams
@@ -865,3 +867,348 @@ fn testdata_for(path: &Path) -> PathBuf {
 }
 
 mod generated;
+
+#[cfg(test)]
+mod malformed_cases {
+    use std::collections::BTreeMap;
+
+    use golf_sim_base::variant::Array;
+
+    use super::*;
+
+    fn fixture_with_cases(header: &Dict, cases: Vec<Variant>) -> Variant {
+        Variant::Dict(Dict::new(
+            header
+                .entries()
+                .iter()
+                .filter(|(key, _)| key.as_str() != Some("cases"))
+                .cloned()
+                .chain([("cases".into(), Variant::Array(Array::new(cases)))])
+                .collect(),
+        ))
+    }
+
+    fn run(path: &Path, header: &Dict, cases: Vec<Variant>) -> Result<CheckReport> {
+        let fixture = FixtureRun::from_fixture(path, None, &[], fixture_with_cases(header, cases))?;
+        CheckReport::from_result(fixture.check())
+    }
+
+    fn check_id_mutations(header: &Dict, sample: &Dict) {
+        let fields = sample.entries();
+        assert_eq!(fields[0].0.as_str(), Some("id"));
+        for id in [None, Some(Variant::Nil), Some(Variant::Bool(false))] {
+            let corrupt = id
+                .into_iter()
+                .map(|value| ("id".into(), value))
+                .chain(fields[1..].iter().cloned())
+                .collect();
+            let fixture = fixture_with_cases(header, vec![Variant::Dict(Dict::new(corrupt))]);
+            let body = golf_sim_base::variant::encode(&fixture).unwrap();
+            let fixture = [
+                b"GSCORP01".as_slice(),
+                &(body.len() as u32).to_le_bytes(),
+                &body,
+            ]
+            .concat();
+            let error = corpus::decode(&fixture).expect_err("malformed case id passed");
+            assert!(error.to_string().contains("cases[0].id"), "{error}");
+        }
+    }
+
+    fn mutations(fields: &Dict, nested: bool) -> Vec<(String, Dict)> {
+        let mut results = Vec::new();
+        for (index, (key, value)) in fields.entries().iter().enumerate() {
+            let name = key.as_str().unwrap();
+            if !nested && name == "id" {
+                continue; // Required by the envelope decoder before a runner receives a case.
+            }
+            let wrong_type = if matches!(value, Variant::Bool(_)) {
+                "wrong type".into()
+            } else {
+                Variant::Bool(false)
+            };
+            let mut entries = fields.entries().to_vec();
+            entries.remove(index);
+            results.push((format!("{name} removed"), Dict::new(entries)));
+            for (description, replacement) in [("nil", Variant::Nil), ("wrong type", wrong_type)] {
+                if value != &replacement {
+                    let mut entries = fields.entries().to_vec();
+                    entries[index].1 = replacement;
+                    results.push((format!("{name} {description}"), Dict::new(entries)));
+                }
+            }
+            if !nested && let Some(dict) = value.as_dict() {
+                for (path, replacement) in mutations(dict, true) {
+                    let mut entries = fields.entries().to_vec();
+                    entries[index].1 = Variant::Dict(replacement);
+                    results.push((format!("{name}.{path}"), Dict::new(entries)));
+                }
+            }
+        }
+        results
+    }
+
+    fn required_fields(key: &str, call: &str, case: &Dict) -> Dict {
+        let optional_input: &[&str] = match (key, call) {
+            ("hole/advice", _) => &[
+                "ball_lie",
+                "club_in_hand",
+                "distance_to_flag_m",
+                "profile",
+                "restore_take",
+                "setup",
+                "time_usec",
+                "timeline_index",
+                "world",
+            ],
+            ("hole/observe", _) => &[
+                "address",
+                "aim",
+                "aim_offset_rad",
+                "club_id",
+                "first_aim",
+                "flagstick_in",
+                "gust_time_s",
+                "height",
+                "played_strokes",
+                "profile",
+                "range_above_m",
+                "range_point",
+                "range_preview",
+                "restore_take",
+                "rules",
+                "setup",
+                "shape",
+                "slot",
+                "stock_carry_m",
+                "target",
+                "time_usec",
+                "timeline_index",
+                "world",
+            ],
+            ("records/holes", _) => &["info_mode", "profile", "setup", "timeline"],
+            ("rules/transitions" | "rules/relief", "rules.after_drop" | "rules.place") => {
+                &["course", "setup", "world"]
+            }
+            _ => &[],
+        };
+        let optional_output: &[&str] = match key {
+            "hole/advice" => &["aim"],
+            "hole/observe" => &["phase", "rows", "slots"],
+            "records/holes" => &["decoded", "phase"],
+            _ => &[],
+        };
+        Dict::new(
+            case.entries()
+                .iter()
+                .map(|(name, value)| {
+                    let omit = match name.as_str() {
+                        Some("input") => optional_input,
+                        Some("output") => optional_output,
+                        _ => &[],
+                    };
+                    let value = if omit.is_empty() {
+                        value.clone()
+                    } else {
+                        Variant::Dict(Dict::new(
+                            value
+                                .as_dict()
+                                .unwrap()
+                                .entries()
+                                .iter()
+                                .filter(|(key, _)| {
+                                    !key.as_str().is_some_and(|key| omit.contains(&key))
+                                })
+                                .cloned()
+                                .collect(),
+                        ))
+                    };
+                    (name.clone(), value)
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn malformed_fields_fail_without_panics_in_all_corpus_runners() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        let mut calls = 0;
+        let mut checks = 0;
+        for key in [
+            "variant",
+            "variant/digests",
+            "math/prims",
+            "seed/streams",
+            "geometry/cases",
+            "course/grids",
+            "course/queries",
+            "physics/values",
+            "physics/flight",
+            "physics/contact",
+            "physics/impact",
+            "physics/facade",
+            "physics/strokes",
+            "world/constant",
+            "stroke/delivery",
+            "stroke/facade",
+            "swing/streams",
+            "rules/transitions",
+            "rules/relief",
+            "records/holes",
+            "hole/advice",
+            "hole/observe",
+        ] {
+            let source_key = if key == "variant" {
+                "variant/digests"
+            } else {
+                key
+            };
+            let path = root.join(source_key).join("fixture.bin");
+            let Variant::Dict(mut header) = corpus::read_with_local(&path, None).unwrap() else {
+                unreachable!()
+            };
+            *header.get_mut("layer").unwrap() = key.into();
+            let header = &header;
+            let mut by_call = BTreeMap::<_, Vec<_>>::new();
+            for case in projection::rows(header) {
+                let call = case
+                    .get("call")
+                    .or_else(|| case.get("op"))
+                    .and_then(Variant::as_str)
+                    .unwrap();
+                by_call.entry(call).or_default().push(case);
+            }
+            if key == "physics/facade" {
+                by_call.insert(
+                    "golf_sim.carry_to_height",
+                    by_call["golf_sim.simulate_launch"].clone(),
+                );
+            } else if key == "physics/strokes" {
+                by_call.insert(
+                    "shot_integrator.carry_to_height",
+                    by_call["shot_integrator.run"].clone(),
+                );
+            }
+            let version_case = golf_sim_base::digest::object([
+                ("id", "synthetic-version".into()),
+                ("call", "tunables.VERSION".into()),
+                ("input", golf_sim_base::digest::object([])),
+                ("output", golf_sim_physics::tunables::VERSION.into()),
+            ]);
+            if key == "physics/values" {
+                by_call.insert("tunables.VERSION", vec![version_case.as_dict().unwrap()]);
+            }
+            let mut fixture =
+                FixtureRun::from_fixture(&path, None, &[], fixture_with_cases(header, vec![]))
+                    .unwrap();
+            let mut batches = Vec::new();
+            let mut fields = Vec::new();
+            for (call, cases) in by_call {
+                let sample = cases
+                    .into_iter()
+                    .take(100)
+                    .filter_map(|case| {
+                        let mut case = required_fields(key, call, case);
+                        if matches!(
+                            call,
+                            "golf_sim.carry_to_height" | "shot_integrator.carry_to_height"
+                        ) {
+                            *case.get_mut("id").unwrap() = "synthetic-carry".into();
+                            *case.get_mut("call").unwrap() = call.into();
+                            let input = child(&case, "input").unwrap();
+                            let fields = input
+                                .entries()
+                                .iter()
+                                .filter(|(key, _)| {
+                                    matches!(
+                                        key.as_str(),
+                                        Some(
+                                            "ball"
+                                                | "conditions"
+                                                | "ground"
+                                                | "launch"
+                                                | "t0"
+                                                | "time_s"
+                                        )
+                                    )
+                                })
+                                .cloned()
+                                .chain([("height_m".into(), 0.0.into())])
+                                .collect();
+                            *case.get_mut("input").unwrap() = Variant::Dict(Dict::new(fields));
+                            *case.get_mut("output").unwrap() = 0.0.into();
+                            let CaseOutcome::Compared { actual, .. } =
+                                fixture.run(&case, true, None).ok()?
+                            else {
+                                return None;
+                            };
+                            *case.get_mut("output").unwrap() = actual;
+                        }
+                        if key == "hole/observe" {
+                            let Variant::Dict(input) = case.get_mut("input").unwrap() else {
+                                unreachable!()
+                            };
+                            *input.get_mut("preview").unwrap() = Variant::Nil;
+                        }
+                        if call == "rules.go_forward"
+                            && child(&case, "input").and_then(|input| input.get("area"))
+                                != Some(&Variant::Nil)
+                        {
+                            return None;
+                        }
+                        let report = run(&path, header, vec![Variant::Dict(case.clone())]).unwrap();
+                        (report.checked == 1
+                            && report.failure_count() == 0
+                            && report.discrete.is_empty()
+                            && (report.field_departures.is_empty() || call == "tunables.constants"))
+                            .then_some(case)
+                    })
+                    .next()
+                    .unwrap_or_else(|| panic!("{key} {call}: no passing sample"));
+
+                calls += 1;
+                check_id_mutations(header, &sample);
+                for (field, case) in mutations(&sample, false) {
+                    batches.push(Variant::Dict(case));
+                    fields.push(format!("{call} {field}"));
+                }
+            }
+            if matches!(key, "variant" | "variant/digests") {
+                for (case, mutation) in batches.into_iter().zip(&fields) {
+                    let error = run(&path, header, vec![case]).expect_err(mutation);
+                    assert!(
+                        error.to_string().starts_with("cases[0]"),
+                        "{mutation}: {error}"
+                    );
+                }
+                checks += fields.len();
+                continue;
+            }
+            let report = run(&path, header, batches).unwrap();
+            let messages = report.to_string();
+            let failures: Vec<_> = messages
+                .lines()
+                .filter(|line| line.starts_with("cases["))
+                .filter_map(|line| {
+                    line["cases[".len()..]
+                        .split_once(']')?
+                        .0
+                        .parse::<usize>()
+                        .ok()
+                })
+                .collect();
+            let missing: Vec<_> = fields
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !failures.contains(index))
+                .collect();
+            assert!(missing.is_empty(), "{key}: {missing:?}\n{report}");
+            assert_eq!(report.failure_count(), fields.len(), "{key}: {report}");
+            checks += fields.len();
+        }
+        eprintln!(
+            "Rejected {checks} replay mutations and {} invalid ids across {calls} passing cases.",
+            3 * calls
+        );
+    }
+}

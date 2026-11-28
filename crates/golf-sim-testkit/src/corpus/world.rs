@@ -214,7 +214,7 @@ fn world_with_ground<'a>(
     let clock = number(input, "clock_s");
     Ok(match field(ground, "kind").as_str().unwrap() {
         "course_ground" => {
-            let course = course.expect("course resolved for course_ground");
+            let course = course.ok_or("input.world.ground.course: missing course identity")?;
             let firmness = number(ground, "firmness");
             let moisture = number(ground, "moisture");
             let green_speed = number(ground, "green_speed_m");
