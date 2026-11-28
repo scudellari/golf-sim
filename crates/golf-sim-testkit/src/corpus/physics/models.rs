@@ -497,6 +497,12 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
     let rest = point(playback, "rest_position").ok_or("rest_position: expected finite Vector3")?;
     let end = int(playback, "end_reason").ok_or("end_reason: expected integer")?;
     let finish = samples.times[samples.times.len() - 1];
+    if finish > tunables::MAX_SHOT_TIME_S + EVENT_TIME_S {
+        return Err(format!(
+            "times[{}]: exceeds the recorded shot time limit",
+            samples.times.len() - 1
+        ));
+    }
     let last = samples.point(samples.times.len() - 1);
     let launch = playback
         .get("launch")

@@ -219,7 +219,10 @@ fn replay(
                     return Err(format!("{at}.aim differs").into());
                 }
                 if (facts.clock_s - actual.facts.clock_s).abs() > 1e-6 {
-                    return Err(format!("{at}.clock_s differs").into());
+                    return Err(format!(
+                        "{at}.clock_s differs from the clock derived from setup.tee_time_s"
+                    )
+                    .into());
                 }
                 if facts.club_id != actual.facts.club_id
                     || facts.flagstick_in != actual.facts.flagstick_in
@@ -267,7 +270,7 @@ fn replay(
                 };
                 let lie = actual.facts.lie;
                 let rest_spot = Vec3::new(facts.rest.x, facts.lie.spot.y, facts.rest.z);
-                if let Some(difference) = position_difference("lie_spot", facts.lie.spot, rest_spot)
+                if let Some(difference) = position_difference("lie.spot", facts.lie.spot, rest_spot)
                 {
                     return Err(format!("{at}.{difference}").into());
                 }
@@ -281,6 +284,7 @@ fn replay(
                         )
                     })
                     .or_else(|| position_difference("rest", facts.rest, outcome.rest))
+                    .or(playback_difference)
                     .or_else(|| {
                         recorded_outcome.as_ref().and_then(|(fields, expected)| {
                             other_outcome_difference(fields, expected, outcome)
@@ -290,8 +294,7 @@ fn replay(
                     .or(row
                         .map(|row| rules_difference(row, &hole))
                         .transpose()?
-                        .flatten())
-                    .or(playback_difference);
+                        .flatten());
                 if drift {
                     for (field, expected, actual) in [
                         ("rest", facts.rest, outcome.rest),
@@ -476,8 +479,15 @@ fn replay(
     if !stopped {
         let strokes = hole.rules().strokes() as i64;
         let penalties = hole.rules().penalties() as i64;
-        if !drift && (strokes != expected_strokes || penalties != expected_penalties) {
-            return Err(format!("{id}: final stroke or penalty count differs").into());
+        if !drift {
+            for (field, expected, actual) in [
+                ("strokes", expected_strokes, strokes),
+                ("penalties", expected_penalties, penalties),
+            ] {
+                if expected != actual {
+                    return Err(format!("{id}: output.{field}: {expected} -> {actual}").into());
+                }
+            }
         }
         add("strokes".into(), expected_strokes.into(), strokes.into());
         add(
@@ -1609,35 +1619,16 @@ fn rules_difference(row: &Fields<'_>, hole: &Hole) -> Result<Option<String>> {
             snapshot.prefix
         )));
     }
-    let expected_prompt = choice(&snapshot.nested("prompt")?, "kind", PROMPTS)?;
-    let actual_prompt = hole.prompt().kind;
-    if expected_prompt != actual_prompt {
-        return Ok(Some(format!(
-            "{}prompt.kind: {expected_prompt:?} -> {actual_prompt:?}",
-            snapshot.prefix
-        )));
-    }
-    let rules = snapshot.nested("rules")?;
-    let rulings = array(&rules, "rulings")?;
-    let mut expected_strokes = rulings.len() as i64;
-    for index in 0..rulings.len() {
-        let ruling = item(&rules, "rulings", rulings, index)?;
-        let penalties = ruling.integer("penalty_strokes")?;
-        expected_strokes = expected_strokes
-            .checked_add(penalties)
-            .ok_or_else(|| format!("{}penalty_strokes: total overflows", ruling.prefix))?;
-    }
-    let actual_strokes = hole.rules().strokes() as i64;
-    if expected_strokes != actual_strokes {
-        return Ok(Some(format!(
-            "{}rules.rulings: strokes {expected_strokes} -> {actual_strokes}",
-            snapshot.prefix
-        )));
-    }
     let actual_rules = rules::rules_value(hole.rules());
-    Ok(discrete_difference(expected_rules, &actual_rules)
+    if let Some(field) = discrete_difference(expected_rules, &actual_rules)
         .or_else(|| reference_difference(expected_rules, &actual_rules))
-        .map(|field| format!("{}rules.{field}", snapshot.prefix)))
+    {
+        return Ok(Some(format!("{}rules.{field}", snapshot.prefix)));
+    }
+    let expected = choice(&snapshot.nested("prompt")?, "kind", PROMPTS)?;
+    let actual = hole.prompt().kind;
+    Ok((expected != actual)
+        .then(|| format!("{}prompt.kind: {expected:?} -> {actual:?}", snapshot.prefix)))
 }
 
 fn first_outcome_difference(
@@ -1667,11 +1658,13 @@ fn other_outcome_difference(
     actual: &StrokeOutcome,
 ) -> Option<String> {
     let diff = [
-        ("carry_m", expected.carry_m, actual.carry_m),
-        ("total_m", expected.total_m, actual.total_m),
+        ("carry_m", expected.carry_m, actual.carry_m, 0.1),
+        ("total_m", expected.total_m, actual.total_m, POSITION_M),
     ]
     .into_iter()
-    .find_map(|(field, expected, actual)| number_difference(field, expected, actual, POSITION_M))
+    .find_map(|(field, expected, actual, tolerance)| {
+        number_difference(field, expected, actual, tolerance)
+    })
     .or_else(|| (expected.embedded != actual.embedded).then(|| "embedded differs".into()))
     .or_else(|| match (expected.penalty_entry, actual.penalty_entry) {
         (Some(expected), Some(actual)) => position_difference("penalty_entry", expected, actual),
@@ -1718,7 +1711,7 @@ fn lie_difference(expected: BallLie, actual: BallLie) -> Option<String> {
             expected.surface, actual.surface
         ));
     }
-    if let Some(difference) = position_difference("lie_spot", expected.spot, actual.spot) {
+    if let Some(difference) = position_difference("lie.spot", expected.spot, actual.spot) {
         return Some(difference);
     }
     if expected.sit != actual.sit {
@@ -1925,20 +1918,7 @@ mod tests {
                         })
                 })
                 .collect(),
-            Variant::PackedByteArray(bytes) if path == "output.bytes" => {
-                let decoded =
-                    Variant::Dict(golf_sim::records::hole::decode_envelope(bytes).unwrap());
-                mutations("record", &decoded)
-                    .into_iter()
-                    .map(|(name, value)| {
-                        let body = variant::encode(&value).unwrap();
-                        let mut output = bytes[..8].to_vec();
-                        output.extend_from_slice(&(body.len() as u32).to_le_bytes());
-                        output.extend_from_slice(&body);
-                        (name, Variant::PackedByteArray(output))
-                    })
-                    .collect()
-            }
+            Variant::PackedByteArray(_) => Vec::new(),
             Variant::PackedFloat64Array(values) => values
                 .iter()
                 .enumerate()
@@ -2024,8 +2004,23 @@ mod tests {
                 let n = value.value();
                 let field = path.rsplit('.').next().unwrap();
                 let mutated = match field {
-                    "kind" => (n + 1) % 15,
-                    "end_reason" => (n + 1) % 6,
+                    "kind" => {
+                        if path.ends_with("prompt.kind") {
+                            (n + 1) % 6
+                        } else {
+                            (n + 1) % 15
+                        }
+                    }
+                    "end_reason" => {
+                        if n == 0 {
+                            1
+                        } else {
+                            0
+                        }
+                    }
+                    "end" => (n + 1) % 4,
+                    "status" => (n + 1) % 7,
+                    "next" => (n + 1) % 9,
                     "surface" | "rest_surface" => (n + 1) % Surface::ALL.len() as i64,
                     "zone" | "sit" => (n + 1) % 3,
                     "divot" => (n + 1) % 4,
@@ -2052,7 +2047,30 @@ mod tests {
                 };
                 one(changed.into())
             }
-            Variant::Nil => one(Variant::Bool(false)),
+            Variant::Nil => {
+                let value = match path.rsplit('.').next().unwrap() {
+                    "provisional" => object([
+                        ("tee", rules::point_value(Vec3::ZERO)),
+                        ("rulings", rules::array([])),
+                    ]),
+                    "penalty_area" => object([
+                        (
+                            "outline",
+                            Variant::PackedVector2Array(Components {
+                                values: vec![[0.0, 0.0], [5.0, 0.0], [5.0, 5.0]],
+                                width: variant::FloatWidth::Double,
+                            }),
+                        ),
+                        ("red", Variant::Bool(true)),
+                    ]),
+                    "relief" => object([
+                        ("reference", rules::point_value(Vec3::ZERO)),
+                        ("option", 1.into()),
+                    ]),
+                    _ => return Vec::new(),
+                };
+                one(value)
+            }
             _ => panic!("{path}: add a mutation for {value:?}"),
         }
     }
@@ -2092,10 +2110,12 @@ mod tests {
             let (index, _) = indexed.split_once(']').unwrap();
             let index: usize = index.parse().unwrap();
             return match field {
-                "times" | "positions" => playback.times[index] > response,
+                "positions" => playback.times[index] > response,
                 "events" => {
                     let event = &playback.events[index];
-                    event.time_s > response
+                    (event.time_s > response
+                        && (event.kind != EventKind::Rest
+                            || !(path.contains("].velocity.") || path.contains("].spin."))))
                         || (event.time_s == response
                             && event.kind == EventKind::Obstacle
                             && (path.contains("].velocity.") || path.contains("].spin.")))
@@ -2110,21 +2130,589 @@ mod tests {
         )
     }
 
-    fn require_mutations_to_fail(
-        case: &Variant,
-        run: impl Fn(&Dict) -> Projected,
-        skip: impl Fn(&str) -> bool,
-    ) {
-        let mut passed = Vec::new();
-        for (path, mutated) in mutations("", case) {
-            if !is_ignored_mutation(&path)
-                && !skip(&path)
-                && run(mutated.as_dict().unwrap()).is_ok()
+    fn value_at<'a>(value: &'a Variant, path: &str) -> &'a Variant {
+        let (key, tail) = path.split_once('.').unwrap_or((path, ""));
+        let value = if let Some((key, index)) = key.split_once('[') {
+            let Variant::Array(array) = get(value.as_dict().unwrap(), key) else {
+                panic!("{path}: expected array");
+            };
+            &array.items[index.trim_end_matches(']').parse::<usize>().unwrap()]
+        } else {
+            get(value.as_dict().unwrap(), key)
+        };
+        if tail.is_empty() {
+            value
+        } else {
+            value_at(value, tail)
+        }
+    }
+
+    fn set_at(value: &mut Variant, path: &str, replacement: Variant) {
+        let (key, tail) = path.split_once('.').unwrap_or((path, ""));
+        let dict = match value {
+            Variant::Dict(dict) => dict,
+            _ => panic!("{path}: expected dictionary"),
+        };
+        let member = if let Some((key, index)) = key.split_once('[') {
+            let Some(Variant::Array(array)) = dict.get_mut(key) else {
+                panic!("{path}: expected array");
+            };
+            &mut array.items[index.trim_end_matches(']').parse::<usize>().unwrap()]
+        } else {
+            dict.get_mut(key).unwrap()
+        };
+        if tail.is_empty() {
+            *member = replacement;
+        } else {
+            set_at(member, tail, replacement);
+        }
+    }
+
+    fn encode_record(record: &Variant, bytes: &Variant) -> Variant {
+        let Variant::PackedByteArray(bytes) = bytes else {
+            unreachable!()
+        };
+        let body = golf_sim_base::variant::encode(record).unwrap();
+        let mut bytes = bytes[..8].to_vec();
+        bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&body);
+        Variant::PackedByteArray(bytes)
+    }
+
+    fn mirror(source: &mut Variant, from: &str, to: &str) {
+        set_at(source, to, value_at(source, from).clone());
+    }
+
+    fn last_ruling_index(source: &Variant) -> usize {
+        let Variant::Array(rows) = value_at(source, "transition.output.rules.rulings") else {
+            unreachable!()
+        };
+        rows.items.len() - 1
+    }
+
+    fn sync_record_copies(source: &mut Variant, path: &str) {
+        for (from, to) in [
+            ("record.setup", "case.input.setup"),
+            ("record.settings", "case.input.profile.settings"),
+            ("record.course_revision", "case.input.course.revision"),
+            ("record.entries[0].attempt", "case.input.strokes[0].attempt"),
+            ("record.entries[0].attempt", "transition.input.attempt"),
+            (
+                "record.entries[0].execution",
+                "case.input.strokes[0].execution",
+            ),
+        ] {
+            if path == from
+                || path
+                    .strip_prefix(from)
+                    .is_some_and(|tail| tail.starts_with('.'))
             {
-                passed.push(path);
+                mirror(source, from, to);
             }
         }
-        assert!(passed.is_empty(), "unchecked leaves: {}", passed.join(", "));
+        let entry_copy = value_at(source, "record").clone();
+        let encoded = encode_record(&entry_copy, value_at(source, "case.output.bytes"));
+        set_at(source, "case.output.bytes", encoded);
+        set_at(source, "case.output.decoded", entry_copy);
+    }
+
+    fn sync_transition_copies(source: &mut Variant, path: &str) {
+        let last = format!(
+            "transition.output.rules.rulings[{}]",
+            last_ruling_index(source)
+        );
+        if path.starts_with("record.entries[0].attempt") {
+            mirror(
+                source,
+                "record.entries[0].attempt",
+                &format!("{last}.attempt"),
+            );
+        }
+        if path.starts_with("transition.input.outcome.start.") {
+            mirror(
+                source,
+                "transition.input.outcome.start",
+                &format!("{last}.from"),
+            );
+        }
+        if path.starts_with("transition.input.outcome.embedded")
+            && integer(value_at(source, &format!("{last}.status"))) == 4
+        {
+            mirror(
+                source,
+                "transition.input.outcome.embedded",
+                &format!("{last}.embedded"),
+            );
+        }
+        if path.starts_with("transition.input.rules.tee.") {
+            mirror(
+                source,
+                "transition.input.rules.tee",
+                "transition.output.rules.tee",
+            );
+        }
+        if path.starts_with("transition.output.rules.rulings[0].next") {
+            let next = integer(value_at(source, &format!("{last}.next")));
+            let prompt = match next {
+                0 => PromptKind::Done,
+                2 => PromptKind::MaybeLost,
+                4 => PromptKind::Drop,
+                5 => PromptKind::Place,
+                7 => PromptKind::Choose,
+                _ => PromptKind::Play,
+            };
+            set_at(
+                source,
+                "transition.output.prompt.kind",
+                (prompt as i64).into(),
+            );
+        }
+        mirror(source, &last, "transition.output.prompt.ruling");
+    }
+
+    const PLAYBACK: &str = "case.input.strokes[0].playback";
+
+    fn sync_rest_copies(source: &mut Variant, path: &str) {
+        let Some(index) = indexed(path, "record.entries") else {
+            return;
+        };
+        let entry = format!("record.entries[{index}]");
+        let rest_path = format!("{entry}.rest");
+        if without_axis(path) != rest_path {
+            return;
+        }
+        let rest = value_at(source, &rest_path).clone();
+        let Variant::Vector3(point) = &rest else {
+            unreachable!()
+        };
+        let [x, _, z] = point.values;
+        let spot_path = format!("{entry}.lie.spot");
+        let mut spot = value_at(source, &spot_path).clone();
+        let Variant::Vector3(spot_values) = &mut spot else {
+            unreachable!()
+        };
+        spot_values.values[0] = x;
+        spot_values.values[2] = z;
+        set_at(source, &spot_path, spot);
+        if index != 0 {
+            return;
+        }
+        set_at(source, &format!("{PLAYBACK}.rest_position"), rest.clone());
+        let mut positions = value_at(source, &format!("{PLAYBACK}.positions")).clone();
+        let Variant::PackedVector3Array(positions_values) = &mut positions else {
+            unreachable!()
+        };
+        *positions_values.values.last_mut().unwrap() = point.values;
+        set_at(source, &format!("{PLAYBACK}.positions"), positions);
+        let events = value_at(source, &format!("{PLAYBACK}.events"));
+        let Variant::Array(events) = events else {
+            unreachable!()
+        };
+        let times = value_at(source, &format!("{PLAYBACK}.times"));
+        let Variant::PackedFloat64Array(times) = times else {
+            unreachable!()
+        };
+        let terminal = *times.last().unwrap();
+        let indices: Vec<_> = events
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, event)| {
+                (event.as_dict().unwrap().get("time_s") == Some(&terminal.into())).then_some(i)
+            })
+            .collect();
+        for index in indices {
+            set_at(
+                source,
+                &format!("{PLAYBACK}.events[{index}].position"),
+                rest.clone(),
+            );
+        }
+        mirror(source, &rest_path, "transition.input.outcome.rest");
+        let last = format!(
+            "transition.output.rules.rulings[{}]",
+            last_ruling_index(source)
+        );
+        mirror(source, &rest_path, &format!("{last}.rest"));
+        if integer(value_at(source, &format!("{last}.next"))) == 1 {
+            mirror(source, &rest_path, &format!("{last}.spot"));
+        }
+        let launch = value_at(source, &format!("{PLAYBACK}.launch.position"));
+        let Variant::Vector3(launch) = launch else {
+            unreachable!()
+        };
+        let total = Vec3::new(x - launch.values[0], 0.0, z - launch.values[2]).length();
+        set_at(source, "transition.input.outcome.total_m", total.into());
+    }
+
+    fn times(source: &Variant) -> &[Real] {
+        let Variant::PackedFloat64Array(times) = value_at(source, &format!("{PLAYBACK}.times"))
+        else {
+            unreachable!()
+        };
+        times
+    }
+
+    fn events(source: &Variant) -> &[Variant] {
+        let Variant::Array(events) = value_at(source, &format!("{PLAYBACK}.events")) else {
+            unreachable!()
+        };
+        &events.items
+    }
+
+    fn indexed(path: &str, field: &str) -> Option<usize> {
+        path.strip_prefix(field)?
+            .strip_prefix('[')?
+            .split_once(']')?
+            .0
+            .parse()
+            .ok()
+    }
+
+    fn sync_playback_copies(source: &mut Variant, original: &Variant, path: &str) {
+        let Some(path) = path
+            .strip_prefix(PLAYBACK)
+            .and_then(|path| path.strip_prefix('.'))
+        else {
+            return;
+        };
+        for field in ["position", "velocity", "spin"] {
+            if path
+                .strip_prefix("launch.")
+                .is_some_and(|path| path.starts_with(field))
+            {
+                mirror(
+                    source,
+                    &format!("{PLAYBACK}.launch.{field}"),
+                    &format!("{PLAYBACK}.events[0].{field}"),
+                );
+            }
+        }
+        let sample_position = indexed(path, "positions")
+            .or_else(|| path.starts_with("launch.position.").then_some(0));
+        if let Some(index) = sample_position {
+            let key = format!("{PLAYBACK}.positions");
+            let mut positions = value_at(source, &key).clone();
+            let Variant::PackedVector3Array(points) = &mut positions else {
+                unreachable!()
+            };
+            if index == 0 {
+                let launch = value_at(source, &format!("{PLAYBACK}.launch.position"));
+                let Variant::Vector3(launch) = launch else {
+                    unreachable!()
+                };
+                points.values[0] = launch.values;
+            }
+            let position = rules::point_value({
+                let [x, y, z] = points.values[index];
+                Vec3::new(x, y, z)
+            });
+            set_at(source, &key, positions);
+            let time = times(original)[index];
+            for (index, event) in events(original).iter().enumerate() {
+                if get(event.as_dict().unwrap(), "time_s") == &time.into() {
+                    set_at(
+                        source,
+                        &format!("{PLAYBACK}.events[{index}].position"),
+                        position.clone(),
+                    );
+                }
+            }
+            if index == 0 {
+                let rest = vector(
+                    value_at(source, PLAYBACK).as_dict().unwrap(),
+                    "rest_position",
+                );
+                let launch = vector(
+                    value_at(source, &format!("{PLAYBACK}.launch"))
+                        .as_dict()
+                        .unwrap(),
+                    "position",
+                );
+                let delta = rest - launch;
+                let total = Vec3::new(delta.x, 0.0, delta.z).length();
+                set_at(source, "transition.input.outcome.total_m", total.into());
+            }
+        }
+        if let Some(index) = indexed(path, "times") {
+            let before = times(original)[index];
+            let after = times(source)[index];
+            for (index, event) in events(original).iter().enumerate() {
+                if get(event.as_dict().unwrap(), "time_s") == &before.into() {
+                    set_at(
+                        source,
+                        &format!("{PLAYBACK}.events[{index}].time_s"),
+                        after.into(),
+                    );
+                }
+            }
+        }
+        if path == "rest_surface" {
+            mirror(
+                source,
+                &format!("{PLAYBACK}.rest_surface"),
+                "transition.input.outcome.rest_surface",
+            );
+        }
+        if path == "end_reason" {
+            let end = integer(value_at(source, &format!("{PLAYBACK}.end_reason")));
+            set_at(source, "transition.input.outcome.end", end.into());
+            let last = events(source).len() - 1;
+            let kind = if end == EndReason::Rest as i64 {
+                EventKind::Rest
+            } else {
+                EventKind::Holed
+            };
+            set_at(
+                source,
+                &format!("{PLAYBACK}.events[{last}].kind"),
+                (kind as i64).into(),
+            );
+            if kind == EventKind::Rest {
+                for field in ["velocity", "spin"] {
+                    set_at(
+                        source,
+                        &format!("{PLAYBACK}.events[{last}].{field}"),
+                        rules::point_value(Vec3::ZERO),
+                    );
+                }
+            }
+        }
+    }
+
+    const UNROUTABLE_MUTATIONS: &[(&str, &str)] = &[
+        (
+            "record.format",
+            "The format discriminator must retain the record body layout.",
+        ),
+        (
+            "record.entries[*].kind",
+            "A decision uses a different payload from a stroke.",
+        ),
+        (
+            "record.setup.hole",
+            "The synthetic tee and cup belong to the original hole.",
+        ),
+        (
+            "record.setup.pin_zone",
+            "The synthetic cup is only available in the recorded pin zone.",
+        ),
+        (
+            "record.setup.seed",
+            "A new seed is authoritative and can diverge later in launch or lie.",
+        ),
+        (
+            "record.setup.temperature_c",
+            "A new temperature is authoritative and can change launch.",
+        ),
+        (
+            "record.setup.wind_mps",
+            "The grounded putt does not sample flight wind.",
+        ),
+        (
+            "record.setup.pressure_pa",
+            "The grounded putt does not sample airborne drag.",
+        ),
+        (
+            "record.setup.humidity",
+            "The grounded putt does not sample airborne drag.",
+        ),
+        (
+            "record.setup.firmness",
+            "The grounded putt does not bounce.",
+        ),
+        (
+            "record.setup.moisture",
+            "A different moisture need not change the synthetic putt.",
+        ),
+        (
+            "record.setup.green_speed_m",
+            "A different green speed need not change this shot through the cup.",
+        ),
+        (
+            "record.settings.strike_variant",
+            "Exact replay supplies the recorded execution.",
+        ),
+        (
+            "record.settings.info_mode",
+            "Both information levels use the same exact stroke.",
+        ),
+        (
+            "record.settings.tour_slopes",
+            "This changes the HUD, outside exact replay.",
+        ),
+        (
+            "record.settings.hole_overview",
+            "This changes the HUD, outside exact replay.",
+        ),
+        (
+            "record.entries[*].club_id",
+            "Changing the club supplies a different valid replay input. Only downstream fields can diagnose it.",
+        ),
+        (
+            "record.entries[*].flagstick_in",
+            "Changing the flag supplies a different valid replay input. Only downstream fields can diagnose it.",
+        ),
+        (
+            "record.entries[*].execution.power",
+            "A different legal power reaches downstream physics. A power outside the meter range tests input validity.",
+        ),
+        (
+            "record.entries[*].execution.timing_fault",
+            "The value supplies the exact swing. Only downstream fields can diagnose a different value.",
+        ),
+        (
+            "record.entries[*].execution.has_strike",
+            "This changes the source for a lawful exact swing. Only downstream fields can diagnose a different value.",
+        ),
+    ];
+
+    fn without_axis(path: &str) -> &str {
+        path.rsplit_once('.')
+            .filter(|(_, tail)| matches!(*tail, "x" | "y" | "z"))
+            .map_or(path, |(head, _)| head)
+    }
+
+    fn is_mirror(path: &str, source: &Variant) -> bool {
+        if let Some(path) = path
+            .strip_prefix(PLAYBACK)
+            .and_then(|path| path.strip_prefix('.'))
+        {
+            if indexed(path, "positions")
+                .is_some_and(|index| index == 0 || index + 1 == times(source).len())
+            {
+                return true;
+            }
+            if let Some(index) = indexed(path, "events") {
+                return path.ends_with(".time_s")
+                    || without_axis(path).ends_with(".position")
+                    || index == 0
+                        && (without_axis(path).ends_with(".velocity")
+                            || without_axis(path).ends_with(".spin"));
+            }
+        }
+        let path = pattern(path);
+        [
+            "case.input.setup",
+            "case.input.profile.settings",
+            "case.input.course.revision",
+            "case.input.strokes[*].attempt",
+            "case.input.strokes[*].execution",
+            "case.output.decoded",
+            "case.output.bytes",
+            "case.input.strokes[*].playback.rest_position",
+            "transition.input.attempt",
+            "transition.input.outcome.rest",
+            "transition.input.outcome.end",
+            "transition.input.outcome.rest_surface",
+            "transition.output.prompt.kind",
+            "transition.output.prompt.ruling",
+            "transition.output.rules.tee",
+            "transition.output.rules.rulings[*].attempt",
+            "transition.output.rules.rulings[*].from",
+            "transition.output.rules.rulings[*].rest",
+        ]
+        .iter()
+        .any(|field| {
+            path == *field
+                || path
+                    .strip_prefix(field)
+                    .is_some_and(|tail| tail.starts_with('.') || tail.starts_with('['))
+        })
+    }
+
+    fn require_mutations_to_fail(
+        case: &Variant,
+        record: &Dict,
+        transition: &Dict,
+        run: impl Fn(&Dict, &Dict) -> Projected,
+        skip: impl Fn(&str) -> bool,
+    ) {
+        let source = object([
+            ("case", case.clone()),
+            ("record", Variant::Dict(record.clone())),
+            ("transition", Variant::Dict(transition.clone())),
+        ]);
+        let mut failures = Vec::new();
+        for (path, mut mutated) in mutations("", &source) {
+            let record_path = path.strip_prefix("case.").unwrap_or(&path);
+            if is_mirror(&path, &source)
+                || record_path == "transition.id"
+                || is_ignored_mutation(record_path)
+                || UNROUTABLE_MUTATIONS.iter().any(|(field, reason)| {
+                    assert!(!reason.is_empty());
+                    *field == without_axis(&pattern(record_path))
+                })
+                || skip(record_path)
+            {
+                continue;
+            }
+            // Change the source and then update its copies, leaving replay as independent evidence.
+            sync_rest_copies(&mut mutated, &path);
+            sync_playback_copies(&mut mutated, &source, &path);
+            sync_record_copies(&mut mutated, &path);
+            sync_transition_copies(&mut mutated, &path);
+            let case = value_at(&mutated, "case").as_dict().unwrap();
+            let transition = value_at(&mutated, "transition").as_dict().unwrap();
+            let diagnostic = run(case, transition)
+                .err()
+                .map_or_else(|| "mutation passed".into(), |err| err.to_string());
+            if !names_mutation(&path, &diagnostic) {
+                failures.push(format!("{path}: {diagnostic}"));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "unverified mutations:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    fn names_mutation(path: &str, diagnostic: &str) -> bool {
+        let path = path
+            .strip_prefix("case.")
+            .or_else(|| path.strip_prefix("record."))
+            .or_else(|| path.strip_prefix("transition."))
+            .unwrap_or(path);
+        let path = without_axis(path);
+        if diagnostic.contains(path) {
+            return true;
+        }
+        if let Some(tail) = path.strip_prefix("input.strokes[0].playback.") {
+            if tail.starts_with("times[")
+                && diagnostic.contains("playback.times: expected increasing finite playback times")
+            {
+                return true;
+            }
+            if tail.starts_with("events[")
+                && tail.ends_with(".kind")
+                && diagnostic.contains(tail.trim_end_matches(".kind"))
+            {
+                return true;
+            }
+            if [("rest_surface", "rest_surface"), ("end_reason", "end")]
+                .iter()
+                .any(|(leaf, pair)| {
+                    tail == *leaf && diagnostic.contains(&format!("input.outcome.{pair})"))
+                })
+            {
+                return true;
+            }
+        }
+        if let Some((index, field)) = path
+            .strip_prefix("entries[")
+            .and_then(|path| path.split_once("]."))
+        {
+            return (field.starts_with("lie.") && diagnostic.contains(field))
+                || (field == "rest"
+                    && diagnostic.contains(&format!("stroke {index}: rest differs")));
+        }
+        [
+            ("versions.record", "unsupported hole record version"),
+            ("course_revision", "the record needs course revision"),
+        ]
+        .iter()
+        .any(|(field, message)| path == *field && diagnostic.contains(message))
     }
 
     #[test]
@@ -2366,47 +2954,67 @@ mod tests {
         outcome.total_m = Vec3::new(direction.x, 0.0, direction.z).length();
         let mut settled = before.clone();
         settled.apply_recorded_stroke(entry, &outcome, lie).unwrap();
-        let transition = object([
-            ("call", "rules.after_stroke".into()),
-            (
-                "input",
-                object([
-                    ("attempt", 0.into()),
-                    ("rules", rules::rules_value(before.rules())),
-                    (
-                        "outcome",
-                        object([
-                            ("end", (outcome.end as i64).into()),
-                            ("start", rules::point_value(outcome.start)),
-                            ("rest", rules::point_value(outcome.rest)),
-                            ("rest_surface", (outcome.rest_surface as i64).into()),
-                            ("ball_radius_m", outcome.ball_radius_m.into()),
-                            ("carry_m", outcome.carry_m.into()),
-                            ("total_m", outcome.total_m.into()),
-                            ("embedded", Variant::Bool(outcome.embedded)),
-                            (
-                                "penalty_entry",
-                                rules::point_value(Vec3::new(
-                                    Real::INFINITY,
-                                    Real::INFINITY,
-                                    Real::INFINITY,
-                                )),
-                            ),
-                        ]),
-                    ),
-                ]),
-            ),
-            (
-                "output",
-                object([
-                    ("rules", rules::rules_value(settled.rules())),
-                    (
-                        "prompt",
-                        object([("kind", (settled.prompt().kind as i64).into())]),
-                    ),
-                ]),
-            ),
-        ]);
+        let transition_case = |outcome: &StrokeOutcome, after: &Hole| {
+            object([
+                ("id", "record/rules.after_stroke/case".into()),
+                ("call", "rules.after_stroke".into()),
+                (
+                    "input",
+                    object([
+                        ("attempt", 0.into()),
+                        ("rules", rules::rules_value(before.rules())),
+                        ("hole", rules::point_value(cup)),
+                        ("doubtful", Variant::Bool(false)),
+                        (
+                            "outcome",
+                            object([
+                                ("end", (outcome.end as i64).into()),
+                                ("start", rules::point_value(outcome.start)),
+                                ("rest", rules::point_value(outcome.rest)),
+                                ("rest_surface", (outcome.rest_surface as i64).into()),
+                                ("ball_radius_m", outcome.ball_radius_m.into()),
+                                ("carry_m", outcome.carry_m.into()),
+                                ("total_m", outcome.total_m.into()),
+                                ("embedded", Variant::Bool(outcome.embedded)),
+                                (
+                                    "penalty_entry",
+                                    rules::point_value(outcome.penalty_entry.unwrap_or(Vec3::new(
+                                        Real::INFINITY,
+                                        Real::INFINITY,
+                                        Real::INFINITY,
+                                    ))),
+                                ),
+                            ]),
+                        ),
+                    ]),
+                ),
+                (
+                    "output",
+                    object([
+                        ("rules", rules::rules_value(after.rules())),
+                        ("refusal", "".into()),
+                        (
+                            "prompt",
+                            object([
+                                ("kind", (after.prompt().kind as i64).into()),
+                                ("ruling", {
+                                    let rules = rules::rules_value(after.rules());
+                                    let Variant::Array(rulings) =
+                                        get(rules.as_dict().unwrap(), "rulings")
+                                    else {
+                                        unreachable!()
+                                    };
+                                    rulings.items.last().cloned().unwrap_or(Variant::Nil)
+                                }),
+                            ]),
+                        ),
+                    ]),
+                ),
+            ])
+        };
+        let ordinary_transition = transition_case(&first.outcome, &hole);
+        let ordinary_transition = ordinary_transition.as_dict().unwrap();
+        let transition = transition_case(&outcome, &settled);
         settled.act(Action::Stroke(choice)).unwrap();
         let mut finished =
             as_reference(decode_envelope(&settled.record().to_bytes().unwrap()).unwrap());
@@ -2474,21 +3082,6 @@ mod tests {
                 if departures.len() == 1 && departures[0].change.contains("flagstick"))
         );
 
-        for (path, value) in [
-            (
-                "input.outcome.rest",
-                rules::point_value(lie.spot + Vec3::new(100.0, 0.0, 0.0)),
-            ),
-            ("input.outcome.ball_radius_m", 100.0.into()),
-            ("input.outcome.future", 100.0.into()),
-        ] {
-            let bad = mutate(transition, path, Some(value));
-            let error = replay_with(&finished, shot(&playback).as_dict().unwrap().clone(), &bad)
-                .err()
-                .expect("unchecked companion field passed");
-            assert!(error.to_string().contains(path), "{error}");
-        }
-
         for path in [
             "call",
             "input",
@@ -2543,25 +3136,6 @@ mod tests {
                     .to_string();
                 assert!(error.contains(path), "{path}: {error}");
             }
-        }
-
-        let terminal = playback.events.len() - 1;
-        for (field, velocity, spin) in [
-            ("velocity", Vec3::new(100.0, 0.0, 0.0), Vec3::ZERO),
-            ("spin", Vec3::ZERO, Vec3::new(0.0, 100.0, 0.0)),
-        ] {
-            let mut changed = playback.clone();
-            changed.events[terminal].velocity = velocity;
-            changed.events[terminal].spin = spin;
-            let error = check(&finished, &changed)
-                .err()
-                .expect("moving Rest event passed");
-            assert!(
-                error
-                    .to_string()
-                    .contains(&format!("events[{terminal}].{field}")),
-                "{error}"
-            );
         }
 
         let mut truncated = playback.clone();
@@ -2658,12 +3232,64 @@ mod tests {
             hole.rules().strokes() as i64,
             hole.rules().penalties() as i64,
         );
-        let ordinary_run = |row: &Dict| replay(row, &course, &[], models, false);
+        let ordinary_run = |row: &Dict, transition: &Dict| {
+            replay(
+                row,
+                &course,
+                &[transition],
+                Versions::for_fixture(&Dict::default()),
+                false,
+            )
+        };
         assert!(
-            matches!(ordinary_run(ordinary_case.as_dict().unwrap()).unwrap().1,
+            matches!(ordinary_run(ordinary_case.as_dict().unwrap(), ordinary_transition).unwrap().1,
             CaseOutcome::Compared { departures, .. } if departures.is_empty())
         );
-        require_mutations_to_fail(&ordinary_case, ordinary_run, |_| false);
+        let ordinary = ordinary_case.as_dict().unwrap();
+        for (path, value) in [
+            (
+                "input.outcome.rest",
+                rules::point_value(first.outcome.rest + Vec3::new(100.0, 0.0, 0.0)),
+            ),
+            ("input.outcome.future", 100.0.into()),
+            ("output.prompt.ruling.penalty_strokes", 100.into()),
+        ] {
+            let bad = mutate(ordinary_transition, path, Some(value));
+            let error = ordinary_run(ordinary, &bad)
+                .err()
+                .expect("unchecked companion field passed");
+            assert!(error.to_string().contains(path), "{error}");
+        }
+        let auxiliary = object([
+            ("id", "record/rules.consequence/case".into()),
+            ("call", "rules.consequence".into()),
+            (
+                "input",
+                object([("found", 0.into()), ("future", 100.0.into())]),
+            ),
+            ("output", 0.into()),
+        ]);
+        let error = replay(
+            ordinary,
+            &course,
+            &[ordinary_transition, auxiliary.as_dict().unwrap()],
+            models,
+            false,
+        )
+        .err()
+        .expect("unclassified helper field passed");
+        assert!(
+            error.to_string().contains("transition[1].input.future"),
+            "{error}"
+        );
+
+        require_mutations_to_fail(
+            &ordinary_case,
+            &ordinary_record,
+            ordinary_transition,
+            ordinary_run,
+            |_| false,
+        );
 
         let departing_case = full_case(
             &finished,
@@ -2671,14 +3297,24 @@ mod tests {
             settled.rules().strokes() as i64,
             settled.rules().penalties() as i64,
         );
-        let departing_run = |row: &Dict| replay(row, &course, &[transition], models, false);
+        let departure_run =
+            |row: &Dict, transition: &Dict| replay(row, &course, &[transition], models, false);
+        let departing_run = |row: &Dict| departure_run(row, transition);
         assert!(
             matches!(departing_run(departing_case.as_dict().unwrap()).unwrap().1,
             CaseOutcome::Compared { departures, .. } if departures.len() == 1)
         );
-        require_mutations_to_fail(&departing_case, departing_run, |path| {
-            after_response(path, &playback, contact_time)
-        });
+        require_mutations_to_fail(
+            &departing_case,
+            &finished,
+            transition,
+            departure_run,
+            |path| {
+                after_response(path, &playback, contact_time)
+                    || without_axis(path) == "record.entries[0].rest"
+            },
+        );
+        let ordinary_run = |row: &Dict| ordinary_run(row, ordinary_transition);
 
         for (case, run) in [
             (&ordinary_case, &ordinary_run as &dyn Fn(&Dict) -> Projected),
