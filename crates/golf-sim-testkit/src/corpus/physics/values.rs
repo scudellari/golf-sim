@@ -76,10 +76,17 @@ impl TunableDepartures {
         let mut departures = Vec::new();
         match call {
             "tunables.constants" => {
+                let recorded = expected
+                    .as_dict()
+                    .ok_or("output: expected constants dictionary")?;
+                let version = recorded
+                    .get("VERSION")
+                    .and_then(Variant::as_str)
+                    .ok_or("output.VERSION: expected version string")?;
                 let mut actual_fields = Vec::new();
                 for (key, value) in dict(&actual).entries() {
                     let name = key.as_str().expect("named tunable");
-                    let compared = match dict(expected).get(name) {
+                    let compared = match recorded.get(name) {
                         Some(recorded)
                             if golf_sim_base::corpus::first_difference(recorded, value)
                                 .is_none() =>
@@ -88,7 +95,7 @@ impl TunableDepartures {
                         }
                         recorded => {
                             let explained = if name == "VERSION" {
-                                recorded.and_then(Variant::as_str) == self.recorded.as_deref()
+                                Some(version) == self.recorded.as_deref()
                             } else {
                                 recorded.is_none()
                             };
@@ -112,11 +119,12 @@ impl TunableDepartures {
                     }
                 }
             }
-            "tunables.VERSION"
-                if expected.as_str() == self.recorded.as_deref()
-                    && expected.as_str() != Some(t::VERSION) =>
-            {
-                if let Some(rule) = self.rule(call, "$") {
+            "tunables.VERSION" => {
+                let version = expected.as_str().ok_or("output: expected version string")?;
+                if version != t::VERSION
+                    && Some(version) == self.recorded.as_deref()
+                    && let Some(rule) = self.rule(call, "$")
+                {
                     departures.push(self.note(case, "$", rule));
                     if !drift {
                         actual = expected.clone();
@@ -799,6 +807,39 @@ fn run_case(case: &Dict) -> Result<Variant, String> {
 mod tests {
     use super::*;
     use golf_sim_base::digest::object;
+
+    #[test]
+    fn constants_require_a_version_even_without_an_oracle_version() {
+        let reader = TunableDepartures::new(
+            &Dict::default(),
+            vec![FieldDepartureRule {
+                call: "tunables.constants".into(),
+                fields: vec!["VERSION".into()],
+                reference_version: None,
+                change: "the implementations version their tunables independently".into(),
+            }],
+        )
+        .unwrap();
+        for version in [None, Some(Variant::Nil)] {
+            let snapshot = tunable_snapshot();
+            let mut fields = dict(&snapshot).entries().to_vec();
+            fields.retain(|(key, _)| key.as_str() != Some("VERSION"));
+            if let Some(version) = version {
+                fields.push(("VERSION".into(), version));
+            }
+            let case = object([
+                ("id", "synthetic".into()),
+                ("call", "tunables.constants".into()),
+                ("input", object([])),
+                ("output", Variant::Dict(Dict::new(fields))),
+            ]);
+            let error = reader
+                .run(dict(&case), false)
+                .err()
+                .expect("accepted malformed VERSION");
+            assert!(error.to_string().contains("VERSION"), "{error}");
+        }
+    }
 
     #[test]
     fn historical_field_departures_keep_other_tunables_exact() {
