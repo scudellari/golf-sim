@@ -7,7 +7,7 @@ use golf_sim::{
     setup::Mode,
 };
 use golf_sim_base::{
-    PromptKind, Vec3,
+    PromptKind, Real, Vec3,
     variant::{Dict, Variant},
 };
 use golf_sim_course::course::Course;
@@ -28,7 +28,16 @@ pub use observe::assert_last_stroke;
 pub use records::assert_replays;
 pub(super) use records::project as records;
 
-type Addresses<'a> = BTreeMap<usize, Vec<(usize, &'a Dict, Mode)>>;
+struct AddressCase<'a> {
+    index: usize,
+    case: &'a Dict,
+    input: Fields<'a>,
+    output: Fields<'a>,
+    mode: Mode,
+    attempt: i64,
+}
+
+type Addresses<'a> = BTreeMap<usize, Vec<AddressCase<'a>>>;
 
 pub(super) fn addresses(
     fixture: &mut FixtureRun,
@@ -46,17 +55,36 @@ pub(super) fn addresses(
             let (record, address) = id(case)
                 .rsplit_once("/address/")
                 .ok_or("expected a record id and address index")?;
-            let mode = info_mode(dict(case, "input"), "input")?;
-            Ok((record, address.parse::<usize>()?, mode))
+            let root = Fields::root(case);
+            let input = root.nested("input")?;
+            if input.dict.get("course").is_some() {
+                input.nested("course")?;
+            }
+            let mode = info_mode(input.dict, "input")?;
+            let attempt = input.integer("attempt")?;
+            root.read("call", "string", Variant::as_str)?;
+            let output = root.nested("output")?;
+            Ok((
+                record,
+                address.parse::<usize>()?,
+                AddressCase {
+                    index,
+                    case,
+                    input,
+                    output,
+                    mode,
+                    attempt,
+                },
+            ))
         };
         match parse() {
-            Ok((record, address, mode)) => {
+            Ok((record, address, case)) => {
                 by_record
                     .entry(record)
                     .or_default()
                     .entry(address)
                     .or_default()
-                    .push((index, case, mode));
+                    .push(case);
             }
             Err(error) => {
                 outputs.insert(index, Err(error));
@@ -74,8 +102,8 @@ pub(super) fn addresses(
             })
             .err()
             .unwrap_or_else(|| "reference address has no matching core address".into());
-        for (index, _, _) in addresses.into_values().flatten() {
-            outputs.insert(index, Err(error.clone().into()));
+        for case in addresses.into_values().flatten() {
+            outputs.insert(case.index, Err(error.clone().into()));
         }
     }
     Ok(outputs.into_values().collect())
@@ -88,7 +116,7 @@ fn replay_addresses(
     addresses: &mut Addresses<'_>,
     outputs: &mut BTreeMap<usize, Projected>,
 ) -> Result<()> {
-    let course = fixture.require_course(addresses.values().next().unwrap()[0].1)?;
+    let course = fixture.require_course(source)?;
     let reference = read_record(source, &course)?;
     let mode = reference.setup.settings.info_mode;
     let mut hole = Hole::start(Arc::clone(&course), reference.setup)?;
@@ -108,33 +136,33 @@ fn replay_addresses(
             advice::check_actions(&mut hole, &course, action.as_ref(), &prefix)?;
         }
         if hole.prompt().kind == PromptKind::Play {
-            for (index, case, expected_mode) in addresses.remove(&address).into_iter().flatten() {
+            for case in addresses.remove(&address).into_iter().flatten() {
                 let mut check = || -> Result<Pair> {
-                    let case_course = fixture.require_course(case)?;
+                    let case_course = fixture.require_course(case.case)?;
                     if !Arc::ptr_eq(&case_course, &course) {
                         return Err("course differs from its record".into());
                     }
-                    let input = dict(case, "input");
-                    let recorded_attempt = integer(get(input, "attempt"));
+                    let recorded_attempt = case.attempt;
                     if recorded_attempt != attempt {
                         return Err(format!(
                             "input.attempt: recorded {recorded_attempt}, replayed {attempt}"
                         )
                         .into());
                     }
-                    if expected_mode != mode {
+                    if case.mode != mode {
                         return Err(format!(
-                            "information mode {expected_mode:?} differs from record {mode:?}"
+                            "information mode {:?} differs from record {mode:?}",
+                            case.mode
                         )
                         .into());
                     }
                     if fixture.runner == Runner::HoleAdvice {
-                        advice::run(&hole, &course, case, mode, drift)
+                        advice::run(&hole, &course, &case, drift)
                     } else {
-                        observe::run(&hole, case, mode, last_stroke.as_ref())
+                        observe::run(&hole, &case, last_stroke.as_ref())
                     }
                 };
-                outputs.insert(index, check().map(compared));
+                outputs.insert(case.index, check().map(compared));
             }
             address += 1;
         }
@@ -152,9 +180,11 @@ fn replay_addresses(
 }
 
 fn read_record(case: &Dict, course: &Course) -> Result<ReferenceHoleRecord> {
-    let Variant::PackedByteArray(bytes) = get(dict(case, "output"), "bytes") else {
-        return Err(format!("{}: expected record bytes", id(case)).into());
-    };
+    let output = Fields::root(case).nested("output")?;
+    let bytes = output.read("bytes", "record bytes", |value| match value {
+        Variant::PackedByteArray(bytes) => Some(bytes.as_slice()),
+        _ => None,
+    })?;
     Ok(decode_hole(bytes, &course.data().id)?)
 }
 
@@ -207,4 +237,65 @@ fn vector(dict: &Dict, key: &str) -> Vec3 {
     };
     let [x, y, z] = vector.values;
     Vec3::new(x, y, z)
+}
+
+struct Fields<'a> {
+    dict: &'a Dict,
+    prefix: String,
+}
+
+impl<'a> Fields<'a> {
+    fn root(dict: &'a Dict) -> Self {
+        Self {
+            dict,
+            prefix: String::new(),
+        }
+    }
+
+    fn get(&self, key: &str) -> Result<&'a Variant> {
+        self.dict
+            .get(key)
+            .ok_or_else(|| format!("{}{key}: missing", self.prefix).into())
+    }
+
+    fn read<T>(
+        &self,
+        key: &str,
+        expected: &str,
+        read: impl FnOnce(&'a Variant) -> Option<T>,
+    ) -> Result<T> {
+        read(self.get(key)?)
+            .ok_or_else(|| format!("{}{key}: expected {expected}", self.prefix).into())
+    }
+
+    fn nested(&self, key: &str) -> Result<Self> {
+        Ok(Self {
+            dict: self.read(key, "dictionary", Variant::as_dict)?,
+            prefix: format!("{}{key}.", self.prefix),
+        })
+    }
+
+    fn integer(&self, key: &str) -> Result<i64> {
+        self.read(key, "integer", |value| match value {
+            Variant::Int(n) => Some(n.value()),
+            _ => None,
+        })
+    }
+
+    fn number(&self, key: &str) -> Result<Real> {
+        self.read(key, "float", |value| match value {
+            Variant::Float(n) => Some(n.value()),
+            _ => None,
+        })
+    }
+
+    fn point(&self, key: &str) -> Result<Vec3> {
+        self.read(key, "Vector3", |value| match value {
+            Variant::Vector3(point) if point.values.iter().all(|v| v.is_finite()) => {
+                let [x, y, z] = point.values;
+                Some(Vec3::new(x, y, z))
+            }
+            _ => None,
+        })
+    }
 }

@@ -717,6 +717,150 @@ fn golf_names_the_companion_layout_and_reports_bad_information_levels_per_case()
     assert!(error.contains("failed 2 cases"), "{error}");
 }
 
+#[test]
+fn malformed_hole_cases_fail_with_their_field_names() {
+    use golf_sim::{hole::Hole, records::hole::decode_envelope, setup::HoleSetup};
+    use golf_sim_base::{Seed, variant::Dict};
+    use golf_sim_course::course::Course;
+    use golf_sim_testkit::corpus::FixtureRun;
+
+    let work = TempDir::new();
+    let bundle = workspace().join("testdata/courses/test-course");
+    let course = Course::open(&bundle).unwrap();
+    let hole = Hole::start(course.clone(), HoleSetup::standard(&course, 1, Seed(42))).unwrap();
+    let advice = hole.advice().unwrap();
+    let point = |point: golf_sim_base::Vec3| {
+        Variant::Vector3(Components {
+            values: [point.x, point.y, point.z],
+            width: FloatWidth::Double,
+        })
+    };
+    let course_id = object([
+        ("id", course.data().id.as_str().into()),
+        ("revision", course.revision().into()),
+    ]);
+    let bytes = hole.record().to_bytes().unwrap();
+    let mut record = decode_envelope(&bytes).unwrap();
+    *record.get_mut("versions").unwrap() = object([
+        ("record", "4".into()),
+        ("sim", "0.8.0".into()),
+        ("stroke", "0.1.8".into()),
+        ("rules", "0.3.1".into()),
+    ]);
+    let body = variant::encode(&Variant::Dict(record)).unwrap();
+    let bytes = [&bytes[..8], &(body.len() as u32).to_le_bytes(), &body].concat();
+    let records = work.0.join("records/holes/fixture.bin");
+    fs::create_dir_all(records.parent().unwrap()).unwrap();
+    write_fixture(
+        &records,
+        &fixture(
+            "records/holes",
+            vec![object([
+                ("id", "synthetic".into()),
+                ("input", object([("course", course_id.clone())])),
+                (
+                    "output",
+                    object([("bytes", Variant::PackedByteArray(bytes))]),
+                ),
+            ])],
+        ),
+    );
+
+    let mutate = |fields: &Dict, key: &str, replacement: Option<Variant>| {
+        Variant::Dict(Dict::new(
+            fields
+                .entries()
+                .iter()
+                .filter_map(|(name, value)| {
+                    if name.as_str() == Some(key) {
+                        replacement
+                            .clone()
+                            .map(|replacement| (name.clone(), replacement))
+                    } else {
+                        Some((name.clone(), value.clone()))
+                    }
+                })
+                .collect(),
+        ))
+    };
+    for key in ["hole/advice", "hole/observe"] {
+        let path = work.0.join(key).join("fixture.bin");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let input = object([
+            ("course", course_id.clone()),
+            ("info_mode", 0.into()),
+            ("attempt", 0.into()),
+            ("ball_position", point(hole.ball_lie().unwrap().spot)),
+        ]);
+        let (call, output) = if key == "hole/advice" {
+            (
+                "hole_session.advice",
+                object([
+                    ("club_id", advice.club.name().into()),
+                    ("first_aim", point(advice.first_aim)),
+                ]),
+            )
+        } else {
+            (
+                "hole_session.view",
+                object([
+                    ("hud", object([])),
+                    ("address", object([])),
+                    ("ground", object([])),
+                    ("hole", object([])),
+                    ("ball_position", point(hole.ball_lie().unwrap().spot)),
+                    (
+                        "cup",
+                        point(hole.record().setup.cup(&course).unwrap().position),
+                    ),
+                    ("aim", point(advice.first_aim)),
+                ]),
+            )
+        };
+        let make_case = |input, output| {
+            object([
+                ("id", "synthetic/address/0".into()),
+                ("call", call.into()),
+                ("input", input),
+                ("output", output),
+            ])
+        };
+        let check = |case| {
+            write_fixture(&path, &fixture(key, vec![case]));
+            FixtureRun::read(&path, None, std::slice::from_ref(&bundle))
+                .and_then(FixtureRun::check)
+                .unwrap_err()
+                .to_string()
+        };
+        let case = make_case(input.clone(), output.clone());
+        for field in ["input", "output", "id", "call"] {
+            for replacement in [None, Some(Variant::Nil)] {
+                let error = check(mutate(case.as_dict().unwrap(), field, replacement));
+                assert!(error.contains(field), "{key} {field}: {error}");
+            }
+        }
+        for replacement in [None, Some(Variant::Nil)] {
+            let missing_attempt = mutate(input.as_dict().unwrap(), "attempt", replacement);
+            let error = check(make_case(missing_attempt, output.clone()));
+            assert!(error.contains("input.attempt"), "{key}: {error}");
+        }
+        if key == "hole/advice" {
+            let unknown = mutate(output.as_dict().unwrap(), "club_id", Some("unknown".into()));
+            let error = check(make_case(input.clone(), unknown));
+            assert!(error.contains("output.club_id: unknown club"), "{error}");
+        } else {
+            let bad_hud = mutate(output.as_dict().unwrap(), "hud", Some(Variant::Nil));
+            let error = check(make_case(input.clone(), bad_hud));
+            assert!(error.contains("output.hud: expected dictionary"), "{error}");
+            let error = check(make_case(input, output));
+            assert!(
+                error.contains("output.hud.target_distance_m: missing"),
+                "{error}"
+            );
+        }
+    }
+}
+
 fn fixture_paths(root: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(root).unwrap() {

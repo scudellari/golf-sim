@@ -9,7 +9,7 @@ use golf_sim_base::{
 };
 use golf_sim_physics::values::units::{FOOT, YARD};
 
-use super::{dict, get, id};
+use super::{AddressCase, Fields, Result, id};
 
 pub fn assert_last_stroke(report: Option<&ShotReport>, result: Option<&StrokeResult>, id: &str) {
     assert_eq!(report.is_some(), result.is_some(), "{id}");
@@ -68,10 +68,18 @@ impl Comparison<'_> {
         self.actual.push((name.into(), actual));
     }
 
-    fn fields<const N: usize>(&mut self, from: &Dict, fields: [(&str, Variant); N]) {
+    fn fields<const N: usize>(
+        &mut self,
+        from: &Fields<'_>,
+        fields: [(&str, Variant); N],
+    ) -> Result<()> {
         for (name, actual) in fields {
-            self.field(name, get(from, name).clone(), actual);
+            let expected = from.read(name, "value of the expected type", |value| {
+                (std::mem::discriminant(value) == std::mem::discriminant(&actual)).then_some(value)
+            })?;
+            self.field(name, expected.clone(), actual);
         }
+        Ok(())
     }
 
     fn distance(&mut self, name: &str, reference: Real, actual: Distance) {
@@ -121,69 +129,70 @@ impl Comparison<'_> {
     }
 }
 
-fn compare<'a>(
-    case: &'a Dict,
-    reading: &Observation,
-    mode: golf_sim::setup::Mode,
-) -> Comparison<'a> {
+fn compare<'a>(case: &AddressCase<'a>, reading: &Observation) -> Result<Comparison<'a>> {
     let mut cmp = Comparison {
-        id: id(case),
+        id: id(case.case),
         failure: None,
         reference: Vec::new(),
         actual: Vec::new(),
     };
-    let input = dict(case, "input");
-    let output = dict(case, "output");
-    let hud = dict(output, "hud");
-    let address = dict(output, "address");
-    let hole = dict(output, "hole");
-    let ground = dict(output, "ground");
-    let ball = reading.ball.unwrap();
-    let wind = reading.wind.as_ref().unwrap();
-    let stance = &reading.address.as_ref().unwrap().stance;
-    let read = reading.address.as_ref().unwrap();
+    let input = &case.input;
+    let output = &case.output;
+    let hud = output.nested("hud")?;
+    let address = output.nested("address")?;
+    let hole = output.nested("hole")?;
+    let ground = output.nested("ground")?;
+    let ball = reading.ball.ok_or("the core supplied no ball at address")?;
+    let wind = reading
+        .wind
+        .as_ref()
+        .ok_or("the core supplied no wind at address")?;
+    let read = reading
+        .address
+        .as_ref()
+        .ok_or("the core supplied no address")?;
+    let stance = &read.stance;
     cmp.fields(
         output,
         [
             ("ball_position", vector(ball.spot)),
             ("cup", vector(reading.cup)),
         ],
-    );
-    let reference_spot = coordinates(get(output, "ball_position"));
-    let reference_aim = coordinates(get(output, "aim"));
-    let aim_range = number(hud, "target_distance_m");
-    let reference_aim_point =
-        std::array::from_fn(|axis| reference_spot[axis] + reference_aim[axis] * aim_range);
+    )?;
+    let reference_spot = output.point("ball_position")?;
+    let reference_aim = output.point("aim")?;
+    let aim_range = hud.number("target_distance_m")?;
+    let reference_aim_point = reference_spot + reference_aim * aim_range;
     cmp.field(
         "aim_point",
-        vector(reference_aim_point),
+        super::super::rules::point_value(reference_aim_point),
         vector(read.aim_point),
     );
-    cmp.field("mode", (mode as i64).into(), (reading.mode as i64).into());
-    cmp.distance(
-        "target_distance_m",
-        number(hud, "target_distance_m"),
-        reading.to_flag.unwrap(),
+    cmp.field(
+        "mode",
+        (case.mode as i64).into(),
+        (reading.mode as i64).into(),
     );
+    let to_flag = reading
+        .to_flag
+        .ok_or("the core supplied no flag distance at address")?;
+    cmp.distance("target_distance_m", aim_range, to_flag);
     assert_eq!(
-        matches!(
-            reading.to_flag.unwrap().display,
-            DistanceDisplay::TenthsOfFeet(_)
-        ),
-        reading.to_flag.unwrap().exact_m < 12.0,
+        matches!(to_flag.display, DistanceDisplay::TenthsOfFeet(_)),
+        to_flag.exact_m < 12.0,
         "{}",
         cmp.id,
     );
-    if number(hud, "range_distance_m").is_finite() {
-        cmp.distance(
-            "range_distance_m",
-            number(hud, "range_distance_m"),
-            reading.to_cup.unwrap(),
-        );
-        cmp.fields(hud, [("range_rise_m", optional(reading.flag_rise_m))]);
+    let range = hud.number("range_distance_m")?;
+    if range.is_finite() {
+        let to_cup = reading
+            .to_cup
+            .ok_or("output.hud.range_distance_m: the core supplied no range distance")?;
+        cmp.distance("range_distance_m", range, to_cup);
+        cmp.fields(&hud, [("range_rise_m", optional(reading.flag_rise_m))])?;
     }
     cmp.fields(
-        hud,
+        &hud,
         [
             ("bag_index", (read.club as i64).into()),
             ("face_half_width_m", read.face_half_width_m.into()),
@@ -201,9 +210,9 @@ fn compare<'a>(
                 optional(read.stock_carry.map(|d| d.exact_m)),
             ),
         ],
-    );
+    )?;
     cmp.fields(
-        address,
+        &address,
         [
             ("flagstick_in", Variant::Bool(read.flagstick_in)),
             ("club_length_m", read.club_length_m.into()),
@@ -211,9 +220,9 @@ fn compare<'a>(
             ("slope_along_rad", stance.slope_along_rad.into()),
             ("slope_across_rad", stance.slope_across_rad.into()),
         ],
-    );
+    )?;
     cmp.fields(
-        dict(input, "ball_lie"),
+        &input.nested("ball_lie")?,
         [
             ("surface", (ball.surface as i64).into()),
             ("sit", (ball.sit as i64).into()),
@@ -223,9 +232,9 @@ fn compare<'a>(
             ("grass_density", ball.grass_density.into()),
             ("sand_firmness", ball.sand_firmness.into()),
         ],
-    );
+    )?;
     cmp.fields(
-        dict(input, "address_lie"),
+        &input.nested("address_lie")?,
         [
             ("ball_slope_along_rad", stance.ball_slope_along_rad.into()),
             (
@@ -241,19 +250,22 @@ fn compare<'a>(
                 (stance.club_entry_surface as i64).into(),
             ),
         ],
-    );
+    )?;
     cmp.fields(
-        dict(input, "wind"),
+        &input.nested("wind")?,
         [
             ("felt_mps", vector(wind.felt_vector_mps)),
             ("ground_mps", vector(wind.ground_mps)),
             ("under_trees", Variant::Bool(wind.under_trees)),
         ],
-    );
-    cmp.fields(ground, [("wind_mps", vectors(wind.at_heights_mps.clone()))]);
+    )?;
+    cmp.fields(
+        &ground,
+        [("wind_mps", vectors(wind.at_heights_mps.clone()))],
+    )?;
     let score = &reading.score;
     cmp.fields(
-        hole,
+        &hole,
         [
             ("number", score.number.into()),
             ("par", score.par.into()),
@@ -280,10 +292,11 @@ fn compare<'a>(
                 vector(read.landing.unwrap_or([Real::INFINITY; 3])),
             ),
         ],
-    );
-    let Variant::Array(card) = get(hole, "card") else {
-        unreachable!()
-    };
+    )?;
+    let card = hole.read("card", "array", |value| match value {
+        Variant::Array(card) => Some(card),
+        _ => None,
+    })?;
     let actual_card = score
         .card
         .iter()
@@ -303,20 +316,27 @@ fn compare<'a>(
         Variant::Array(card.clone()),
         Variant::Array(variant::Array::new(actual_card)),
     );
-    compare_preview(&mut cmp, input, hud, read.preview.as_ref());
-    cmp
+    compare_preview(&mut cmp, input, &hud, read.preview.as_ref())?;
+    Ok(cmp)
 }
 
 fn compare_preview(
     cmp: &mut Comparison<'_>,
-    input: &Dict,
-    hud: &Dict,
+    input: &Fields<'_>,
+    hud: &Fields<'_>,
     preview: Option<&golf_sim::observe::PreviewReading>,
-) {
-    let source = get(input, "preview").as_dict();
+) -> Result<()> {
+    let line = hud.read("putt_line", "PackedVector3Array", |value| match value {
+        Variant::PackedVector3Array(line) => Some(line),
+        _ => None,
+    })?;
+    let source = match input.get("preview")? {
+        Variant::Nil => None,
+        _ => Some(input.nested("preview")?),
+    };
     if let Some((source, preview)) = source.zip(preview) {
         cmp.fields(
-            source,
+            &source,
             [
                 ("plays_like_m", optional(preview.plays_like_m)),
                 ("carry_m", optional(preview.carry.map(|d| d.exact_m))),
@@ -324,11 +344,11 @@ fn compare_preview(
                 ("aloft", (preview.aloft as i64).into()),
                 ("wind_aloft_mps", vector(preview.wind_aloft_mps)),
             ],
-        );
+        )?;
         if let Some(yd) = preview.displayed_plays_like_yd {
             cmp.rounding(
                 "displayed_plays_like_m",
-                number(source, "plays_like_m"),
+                source.number("plays_like_m")?,
                 preview.plays_like_m.unwrap(),
                 5.0 * YARD,
                 yd / 5,
@@ -336,7 +356,7 @@ fn compare_preview(
             );
         }
         let displayed = preview.displayed_plays_like_yd.map(|yd| yd as Real * YARD);
-        let recorded = number(hud, "plays_like_m");
+        let recorded = hud.number("plays_like_m")?;
         if recorded.is_finite() != displayed.is_some() {
             cmp.failure
                 .get_or_insert_with(|| "output.hud.plays_like_m: visibility differs".into());
@@ -353,10 +373,8 @@ fn compare_preview(
                     optional(preview.nominal_roll.map(|d| d.exact_m)),
                 ),
             ],
-        );
-        let Variant::PackedVector3Array(reference) = get(hud, "putt_line") else {
-            unreachable!()
-        };
+        )?;
+        let reference = line;
         let actual = &preview.putt_line;
         let shared = actual.len().min(reference.values.len());
         if actual.len() != reference.values.len() {
@@ -366,7 +384,7 @@ fn compare_preview(
                     vectors(reference.values.clone()),
                     vectors(actual.clone()),
                 );
-                return;
+                return Ok(());
             }
             let range = |p: [Real; 3], start: [Real; 3]| {
                 (Vec3::new(p[0], p[1], p[2]) - Vec3::new(start[0], start[1], start[2])).length()
@@ -385,7 +403,7 @@ fn compare_preview(
                     vectors(reference.values.clone()),
                     vectors(actual.clone()),
                 );
-                return;
+                return Ok(());
             }
             println!(
                 "{} putt line: cutoff 0.9 m, shared Rust {rust:.9} m and reference {oracle:.9} m, last Rust {rust_last:.9} m and reference {oracle_last:.9} m",
@@ -397,15 +415,14 @@ fn compare_preview(
             vectors(reference.values[..shared].to_vec()),
             vectors(actual[..shared].to_vec()),
         );
-    } else if let Variant::PackedVector3Array(reference) = get(hud, "putt_line")
-        && !reference.values.is_empty()
-    {
+    } else if !line.values.is_empty() {
         cmp.field(
             "putt_line",
-            vectors(reference.values.clone()),
+            vectors(line.values.clone()),
             vectors(Vec::new()),
         );
     }
+    Ok(())
 }
 
 fn vector(values: [Real; 3]) -> Variant {
@@ -413,13 +430,6 @@ fn vector(values: [Real; 3]) -> Variant {
         values,
         width: FloatWidth::Double,
     })
-}
-
-fn coordinates(value: &Variant) -> [Real; 3] {
-    let Variant::Vector3(value) = value else {
-        panic!("expected a vector");
-    };
-    value.values
 }
 
 fn vectors(values: Vec<[Real; 3]>) -> Variant {
@@ -433,24 +443,16 @@ fn optional(value: Option<Real>) -> Variant {
     value.unwrap_or(Real::NAN).into()
 }
 
-fn number(dict: &Dict, key: &str) -> Real {
-    let Variant::Float(n) = get(dict, key) else {
-        panic!("{key}: expected float")
-    };
-    n.value()
-}
-
 pub(super) fn run(
     hole: &golf_sim::hole::Hole,
-    case: &Dict,
-    mode: golf_sim::setup::Mode,
+    case: &AddressCase<'_>,
     last_stroke: Option<&StrokeResult>,
 ) -> super::Result<super::Pair> {
     let bytes = hole.record().to_bytes().unwrap();
-    let reading = hole.observe(mode);
+    let reading = hole.observe(case.mode);
     assert_eq!(hole.record().to_bytes().unwrap(), bytes);
-    assert_last_stroke(reading.last_stroke.as_ref(), last_stroke, id(case));
-    let comparison = compare(case, &reading, mode);
+    assert_last_stroke(reading.last_stroke.as_ref(), last_stroke, id(case.case));
+    let comparison = compare(case, &reading)?;
     if let Some(error) = comparison.failure {
         return Err(error.into());
     }

@@ -3,10 +3,10 @@ use golf_sim::{
     hole::{Hole, prompt::ActionRefusal},
     setup::Mode,
 };
-use golf_sim_base::{ClubId, PromptKind, Real, Refusal, Vec3, digest::object, variant::Dict};
+use golf_sim_base::{ClubId, PromptKind, Real, Refusal, Vec3, digest::object};
 use golf_sim_course::course::{Course, Tee};
 
-use super::{Pair, dict, get, id, vector};
+use super::{AddressCase, Pair, id};
 use crate::corpus::rules::point_value;
 
 const HOLE_POSITION_STEPS: Real = 8.0 * f32::EPSILON as Real;
@@ -25,17 +25,31 @@ fn same_option(offered: &Action, played: &Action) -> bool {
 
 fn check_address(
     hole: &Hole,
-    case: &Dict,
-    mode: Mode,
+    case: &AddressCase<'_>,
+    reference_spot: Vec3,
     cup: Vec3,
     tee: &Tee,
     drift: bool,
 ) -> super::Result<Pair> {
-    let id = id(case);
-    let result = hole.advice().unwrap();
-    let expected = dict(case, "output");
-    let club = ClubId::from_name(get(expected, "club_id").as_str().unwrap()).unwrap();
-    let (reference_aim, actual_aim) = first_aim(hole, case, result.first_aim, cup, tee);
+    let id = id(case.case);
+    let result = hole
+        .advice()
+        .ok_or("the core offered no advice at address")?;
+    let name = case
+        .output
+        .read("club_id", "club id", |value| value.as_str())?;
+    let club =
+        ClubId::from_name(name).ok_or_else(|| format!("output.club_id: unknown club {name:?}"))?;
+    let reference_aim = case.output.point("first_aim")?;
+    let (reference_aim, actual_aim) = first_aim(
+        hole,
+        reference_spot,
+        reference_aim,
+        result.first_aim,
+        cup,
+        tee,
+        id,
+    );
     if !drift {
         check_position(actual_aim, reference_aim)?;
     }
@@ -46,7 +60,7 @@ fn check_address(
         ])
     };
     let choice = |club| StrokeChoice::stock(club, cup).with_aim_direction(result.first_aim);
-    if mode == Mode::Tour {
+    if case.mode == Mode::Tour {
         assert_eq!(
             hole.preview(&choice(result.club)).unwrap_err(),
             ActionRefusal::PreviewUnavailable,
@@ -101,11 +115,16 @@ fn check_address(
     ))
 }
 
-fn first_aim(hole: &Hole, case: &Dict, actual: Vec3, cup: Vec3, tee: &Tee) -> (Vec3, Vec3) {
-    let reference = vector(dict(case, "output"), "first_aim");
-    let reference_spot = vector(dict(case, "input"), "ball_position");
+fn first_aim(
+    hole: &Hole,
+    reference_spot: Vec3,
+    reference: Vec3,
+    actual: Vec3,
+    cup: Vec3,
+    tee: &Tee,
+    id: &str,
+) -> (Vec3, Vec3) {
     let ball = hole.ball_lie().unwrap();
-    let id = id(case);
     assert!(
         (actual.length() - 1.0).abs() <= HOLE_POSITION_STEPS && actual.y == 0.0,
         "{id}: aim must be a horizontal unit vector"
@@ -120,11 +139,13 @@ fn first_aim(hole: &Hole, case: &Dict, actual: Vec3, cup: Vec3, tee: &Tee) -> (V
     if flat(cup - reference_spot).length() > 230.0 {
         let direction_error =
             |point| (flat(point - reference_spot).normalized() - reference).length_squared();
-        target = *tee
+        if let Some(&point) = tee
             .play_line
             .iter()
             .min_by(|&&left, &&right| direction_error(left).total_cmp(&direction_error(right)))
-            .unwrap();
+        {
+            target = point;
+        }
     }
     let aim_point = |spot, direction| flat(spot) + direction * flat(target - spot).length();
     (
@@ -152,20 +173,25 @@ fn flat(point: Vec3) -> Vec3 {
 pub(super) fn run(
     hole: &Hole,
     course: &Course,
-    case: &Dict,
-    mode: Mode,
+    case: &AddressCase<'_>,
     drift: bool,
 ) -> super::Result<Pair> {
     let setup = &hole.record().setup;
     let cup = setup.cup(course).unwrap().position;
     let tee = setup.tee(course).unwrap();
     let bytes = hole.record().to_bytes().unwrap();
-    let delta = hole.ball_lie().unwrap().spot - vector(dict(case, "input"), "ball_position");
+    let reference_spot = case.input.point("ball_position")?;
+    let delta = hole.ball_lie().unwrap().spot - reference_spot;
     if !drift && delta.length() > STROKE_POSITION_M {
         return Err(format!("input.ball_position differs by {delta:?}").into());
     }
-    let pair = check_address(hole, case, mode, cup, tee, drift)?;
-    assert_eq!(hole.record().to_bytes().unwrap(), bytes, "{}", id(case));
+    let pair = check_address(hole, case, reference_spot, cup, tee, drift)?;
+    assert_eq!(
+        hole.record().to_bytes().unwrap(),
+        bytes,
+        "{}",
+        id(case.case)
+    );
     Ok(pair)
 }
 
