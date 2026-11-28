@@ -1,5 +1,5 @@
 use golf_sim_base::{
-    Basis, Real, Seed, Vec2, Vec3, Vec4, corpus,
+    Basis, Real, Seed, Vec2, Vec3, corpus,
     digest::object,
     fm,
     geometry::{get_closest_point_to_segment, is_point_in_polygon, segment_intersects_segment},
@@ -11,7 +11,8 @@ use golf_sim_base::{
 use super::{
     Result, Runner,
     projection::{Pair, id},
-    rules::{array, integer, items, outline, point_value},
+    read::{self, FieldError},
+    rules::{array, point_value},
 };
 
 const EDGE_TOLERANCE_M: Real = 1e-6;
@@ -19,12 +20,8 @@ const REFERENCE_POSITION_EPSILON: Real = 4.0 * f32::EPSILON as Real;
 
 pub(super) fn project(runner: Runner, case: &Dict, drift: bool) -> Result<Pair> {
     super::case_fields::foundation(runner, case)?;
-    let expected = field(case, "out");
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the runner validates the required fields and their types before replay"
-    )]
-    let op = field(case, "op").as_str().unwrap();
+    let expected = read::field(case, "out")?;
+    let op = read::text_at(case, "op")?;
     match runner {
         Runner::MathPrims => math(case, op, expected, drift),
         Runner::SeedStreams => seed(case, op, expected, drift),
@@ -34,10 +31,12 @@ pub(super) fn project(runner: Runner, case: &Dict, drift: bool) -> Result<Pair> 
 }
 
 fn math(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> {
-    let a = field(case, "a");
-    let b = field(case, "b");
+    let a = read::field(case, "a")?;
+    let b = read::field(case, "b")?;
+    let scalar = |key| read::real_at(case, key);
+    let out = |error: FieldError| error.within("out");
     if op.starts_with("f_") {
-        let (a, b, c) = (scalar(a), scalar(b), scalar(field(case, "c")));
+        let (a, b, c) = (scalar("a")?, scalar("b")?, scalar("c")?);
         let actual = match op {
             "f_lerpf" => lerpf(a, b, c),
             "f_smoothstep" => smoothstep(a, b, c),
@@ -56,16 +55,23 @@ fn math(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> 
     }
 
     let (actual, a_length, b_length, parameter, out_length) = if op == "v4_dot" {
-        let (a, b) = (vec4(a), vec4(b));
+        let (a, b) = (
+            read::at(case, "a", read::vec4)?,
+            read::at(case, "b", read::vec4)?,
+        );
         (
             a.dot(b).into(),
             a.length(),
             b.length(),
             0.0,
-            scalar(expected).abs(),
+            read::real(expected).map_err(out)?.abs(),
         )
     } else if op.starts_with("v2_") {
-        let (a, b, s) = (vec2(a), vec2(b), scalar(field(case, "s")));
+        let (a, b, s) = (
+            read::at(case, "a", read::vec2)?,
+            read::at(case, "b", read::vec2)?,
+            scalar("s")?,
+        );
         let pack = |value| Vec2::new(value, 0.0);
         let actual = match op {
             "v2_dot" => pack(a.dot(b)),
@@ -81,10 +87,10 @@ fn math(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> 
             a.length(),
             b.length(),
             s,
-            vec2(expected).length(),
+            read::vec2(expected).map_err(out)?.length(),
         )
     } else {
-        let (a, b, s) = (vec3(a), vec3(b), scalar(field(case, "s")));
+        let (a, b, s) = (read::vec3(a)?, read::vec3(b)?, scalar("s")?);
         let pack = |value| Vec3::new(value, 0.0, 0.0);
         let actual = match op {
             "dot" => pack(a.dot(b)),
@@ -107,7 +113,7 @@ fn math(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> 
             a.length(),
             b.length(),
             s,
-            vec3(expected).length(),
+            read::vec3(expected).map_err(out)?.length(),
         )
     };
     // A rounded product can cancel in the reference and leave a result smaller than its error.
@@ -127,20 +133,16 @@ fn math(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> 
 
 fn seed(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> {
     if op == "derive" {
-        let parent = Seed(integer(field(case, "parent")));
-        #[allow(
-            clippy::unwrap_used,
-            reason = "the runner validates the required fields and their types before replay"
-        )]
-        let label = field(case, "label").as_str().unwrap();
+        let parent = Seed(read::integer_at(case, "parent")?);
+        let label = read::text_at(case, "label")?;
         return Ok((expected.clone(), parent.derive(label).0.into()));
     }
     if op != "stream" {
         return Err(format!("{}: unknown seed operation {op}", id(case)).into());
     }
-    let mut stream = SeedStream::new(Seed(integer(field(case, "seed"))));
-    let calls = items(field(case, "calls"));
-    let expected = items(expected);
+    let mut stream = SeedStream::new(Seed(read::integer_at(case, "seed")?));
+    let calls = read::items_at(case, "calls")?;
+    let expected = read::items(expected).map_err(|error| error.within("out"))?;
     if calls.len() != expected.len() {
         return Err(format!("{}: stream output count differs", id(case)).into());
     }
@@ -180,18 +182,18 @@ fn seed(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> 
 }
 
 fn geometry(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> {
-    let point = |key| vec2(field(case, key));
+    let point = |key| read::vec2_at(case, key);
     let (actual, bound, exception) = match op {
         "is_point_in_polygon" => {
-            let polygon = outline(field(case, "polygon"));
-            let query = point("point");
+            let polygon = read::at(case, "polygon", read::outline)?;
+            let query = point("point")?;
             let actual = Variant::Bool(is_point_in_polygon(query, &polygon));
             let exception = (&actual != expected && near_edge(query, &polygon))
                 .then_some("within 1 µm of a polygon edge");
             (actual, 0.0, exception)
         }
         "get_closest_point_to_segment" => {
-            let [query, a, b] = ["point", "a", "b"].map(point);
+            let [query, a, b] = [point("point")?, point("a")?, point("b")?];
             (
                 vector2(get_closest_point_to_segment(query, a, b)),
                 position_tolerance(&[query, a, b]),
@@ -199,12 +201,12 @@ fn geometry(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pa
             )
         }
         "segment_intersects_segment" => {
-            let [a, b, c, d] = ["a", "b", "c", "d"].map(point);
+            let [a, b, c, d] = [point("a")?, point("b")?, point("c")?, point("d")?];
             let bound = position_tolerance(&[a, b, c, d]);
             let actual = segment_intersects_segment(a, b, c, d);
             let crossing = match (actual, expected) {
                 (Some(crossing), Variant::Nil) => Some(crossing),
-                (None, Variant::Vector2(_)) => Some(vec2(expected)),
+                (None, Variant::Vector2(_)) => Some(read::vec2(expected)?),
                 _ => None,
             };
             let exception = crossing
@@ -225,8 +227,8 @@ fn geometry(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pa
     }
     if exception.is_none() {
         check_bound(case, expected, &actual, bound)?;
-        if let (Variant::Vector2(_), Variant::Vector2(_)) = (expected, &actual)
-            && (vec2(expected) - vec2(&actual)).length_squared() > bound * bound
+        if let (Ok(expected), Ok(actual)) = (read::vec2(expected), read::vec2(&actual))
+            && (expected - actual).length_squared() > bound * bound
         {
             return Err(
                 format!("{}: {op} exceeds the {bound:e} m position bound", id(case)).into(),
@@ -246,61 +248,6 @@ fn check_bound(case: &Dict, expected: &Variant, actual: &Variant, absolute: Real
         return Err(format!("{}: output {path} exceeds the {absolute:e} bound", id(case)).into());
     }
     Ok(())
-}
-
-fn field<'a>(case: &'a Dict, key: &str) -> &'a Variant {
-    #[allow(
-        clippy::panic,
-        reason = "the runner validates the required fields and their types before replay"
-    )]
-    case.get(key).unwrap_or_else(|| panic!("missing {key}"))
-}
-
-fn scalar(value: &Variant) -> Real {
-    #[allow(
-        clippy::panic,
-        reason = "the runner validates the required fields and their types before replay"
-    )]
-    let Variant::Float(value) = value else {
-        panic!("expected a float, got {value:?}");
-    };
-    value.value()
-}
-
-fn vec2(value: &Variant) -> Vec2 {
-    #[allow(
-        clippy::panic,
-        reason = "the runner validates the required fields and their types before replay"
-    )]
-    let Variant::Vector2(value) = value else {
-        panic!("expected Vector2, got {value:?}");
-    };
-    let [x, y] = value.values;
-    Vec2::new(x, y)
-}
-
-fn vec3(value: &Variant) -> Vec3 {
-    #[allow(
-        clippy::panic,
-        reason = "the runner validates the required fields and their types before replay"
-    )]
-    let Variant::Vector3(value) = value else {
-        panic!("expected Vector3, got {value:?}");
-    };
-    let [x, y, z] = value.values;
-    Vec3::new(x, y, z)
-}
-
-fn vec4(value: &Variant) -> Vec4 {
-    #[allow(
-        clippy::panic,
-        reason = "the runner validates the required fields and their types before replay"
-    )]
-    let Variant::Vector4(value) = value else {
-        panic!("expected Vector4, got {value:?}");
-    };
-    let [x, y, z, w] = value.values;
-    Vec4::new(x, y, z, w)
 }
 
 fn vector2(vector: Vec2) -> Variant {

@@ -6,88 +6,75 @@ use golf_sim_base::{
 use golf_sim_rules::relief::{self, AbnormalCondition};
 
 use super::{
-    NO_POINT, condition_value, dict, double, field, integer, legal_course, outline, outline_value,
-    point_value, point3, read_condition, read_kind, read_relief, real, replay,
+    NO_POINT, condition_value, double, legal_course, outline_value, point_value,
+    read::{self, Read},
+    read_condition, read_kind, read_relief, replay,
 };
 
-fn run(call: &str, input: &Dict) -> std::result::Result<Variant, String> {
-    let get = |key| field(input, key);
-    let area = || read_relief(get("self"));
-    let condition = || read_condition(get("self"));
-    let course = || legal_course(dict(get("legal")));
-    let point = || point3(get("point"));
-    let plan = || point2(get("point"));
-    let radius = || real(get("radius"));
+fn run(call: &str, input: &Dict) -> Read<Option<Variant>> {
+    let area = || read::at(input, "self", read_relief);
+    let condition = || read::at(input, "self", read_condition);
+    let course = || read::at(input, "legal", |legal| legal_course(read::dict(legal)?));
+    let point = || read::vec3_at(input, "point");
+    let plan = || read::vec2_at(input, "point");
+    let radius = || read::real_at(input, "radius");
+    let outline = |key| read::at(input, key, read::outline);
     let position = |value| object([("position", value)]);
-    Ok(match call {
-        "relief_area.flat" => position(vector2(relief::flat(point()))),
-        "relief_area.back" => vector2(area().back()),
-        "relief_area.on_line" => Variant::Bool(area().on_line()),
-        "relief_area.penalty" => (area().penalty() as i64).into(),
-        "relief_area.reach_m" => area().reach_m().into(),
+    Ok(Some(match call {
+        "relief_area.flat" => position(vector2(relief::flat(point()?))),
+        "relief_area.back" => vector2(area()?.back()),
+        "relief_area.on_line" => Variant::Bool(area()?.on_line()),
+        "relief_area.penalty" => (area()?.penalty() as i64).into(),
+        "relief_area.reach_m" => area()?.reach_m().into(),
         "relief_area.outline" => {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "the corpus preflight validates these required fields before replay"
-            )]
-            let points = usize::try_from(integer(get("points"))).unwrap();
-            position(outline_value(&area().outline(points)))
+            let points = read::at(input, "points", read::index)?;
+            position(outline_value(&area()?.outline(points)))
         }
         "relief_area.accepts_first" => {
-            Variant::Bool(area().accepts_first(point(), &course()?.legal()))
+            Variant::Bool(area()?.accepts_first(point()?, &course()?.legal()))
         }
-        "relief_area.accepts_rest" => {
-            Variant::Bool(area().accepts_rest(point(), point3(get("first")), &course()?.legal()))
-        }
-        "relief_area.allows" => Variant::Bool(area().allows(point(), &course()?.legal())),
-        "abnormal_condition.create" => condition_value(&AbnormalCondition::new(
-            read_kind(get("label")),
-            outline(get("polygon")),
+        "relief_area.accepts_rest" => Variant::Bool(area()?.accepts_rest(
+            point()?,
+            read::vec3_at(input, "first")?,
+            &course()?.legal(),
         )),
-        "abnormal_condition.touches" => Variant::Bool(condition().touches(plan(), radius())),
+        "relief_area.allows" => Variant::Bool(area()?.allows(point()?, &course()?.legal())),
+        "abnormal_condition.create" => condition_value(&AbnormalCondition::new(
+            read::at(input, "label", read_kind)?,
+            outline("polygon")?,
+        )),
+        "abnormal_condition.touches" => Variant::Bool(condition()?.touches(plan()?, radius()?)),
         "abnormal_condition.interferes" => {
-            let end = point2(get("line_to"));
-            Variant::Bool(condition().interferes(
-                plan(),
-                &outline(get("offsets")),
-                radius(),
+            let end = read::vec2_at(input, "line_to")?;
+            Variant::Bool(condition()?.interferes(
+                plan()?,
+                &outline("offsets")?,
+                radius()?,
                 (end.x.is_finite() && end.y.is_finite()).then_some(end),
             ))
         }
         "abnormal_condition.closest_edge" => {
-            let closest = relief::closest_edge(plan(), &outline(get("polygon")))
+            let closest = relief::closest_edge(plan()?, &outline("polygon")?)
                 .unwrap_or(Vec2::new(Real::INFINITY, Real::INFINITY));
             position(vector2(closest))
         }
         "complete_relief.extent_limit" => relief::extent_limit(
-            &outline(get("outline")),
-            point2(get("origin")),
-            point2(get("offset")),
+            &outline("outline")?,
+            read::vec2_at(input, "origin")?,
+            read::vec2_at(input, "offset")?,
         )
         .into(),
         "complete_relief.nearest" => {
             let spot = relief::nearest(
-                point3(get("origin")),
-                &read_relief(get("area")),
+                read::vec3_at(input, "origin")?,
+                &read::at(input, "area", read_relief)?,
                 &course()?.legal(),
             );
             position(point_value(spot.unwrap_or(NO_POINT)))
         }
         "rules.after_drop" | "rules.place" => return replay(call, input),
-        _ => return Err(format!("call: unexpected relief call {call}")),
-    })
-}
-
-fn point2(value: &Variant) -> Vec2 {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Vector2(point) = value else {
-        panic!("expected a Vector2");
-    };
-    let [x, y] = point.values;
-    Vec2::new(x, y)
+        _ => return Ok(None),
+    }))
 }
 
 fn vector2(point: Vec2) -> Variant {
@@ -121,8 +108,8 @@ pub(in crate::corpus) fn project(
         let pair = (|| -> Result<Pair> {
             super::super::case_fields::validate(super::super::Runner::RulesRelief, case)?;
             let course = fixture.require_course(case)?;
-            let start = FixtureWorld::read(dict(field(case, "input")), &course)
-                .map_err(|error| format!("{}: {error}", id(case)))?;
+            let start = FixtureWorld::read(read::dict_at(case, "input")?, &course)
+                .map_err(|error| format!("{}: input.{error}", id(case)))?;
             let (_, paths) = paths
                 .entry((course.data().id.clone(), course.revision().to_owned()))
                 .or_insert_with(|| (Arc::clone(&course), CartPaths::default()));
@@ -140,7 +127,7 @@ pub(in crate::corpus) fn project(
             }
 
             super::super::case_fields::validate(super::super::Runner::RulesRelief, case)?;
-            let output = field(case, "output");
+            let output = read::field(case, "output")?;
             if matches!(call(case), "stroke.drop" | "stroke.place") {
                 if uses_generated_stroke(case) {
                     return Ok((output.clone(), Variant::Nil));
@@ -148,10 +135,16 @@ pub(in crate::corpus) fn project(
                 super::super::precision::validate_case(super::super::Runner::StrokeFacade, case)?;
                 let course = fixture.resolve_course(case)?;
                 let actual = stroke::facade(case, course.as_deref(), drift)?;
-                return Ok((stroke_positions(output), stroke_positions(&actual)));
+                return Ok((
+                    stroke_positions(output).map_err(|error| error.within("output"))?,
+                    stroke_positions(&actual)?,
+                ));
             }
 
-            let mut actual = run(call(case), dict(field(case, "input")))?;
+            let input = read::dict_at(case, "input")?;
+            let mut actual = run(call(case), input)
+                .map_err(|error| error.within("input"))?
+                .ok_or_else(|| format!("call: unexpected relief call {}", call(case)))?;
             let positional = matches!(
                 call(case),
                 "complete_relief.nearest"
@@ -173,24 +166,26 @@ pub(in crate::corpus) fn project(
                     .as_ref()
                     .is_none_or(|course| Arc::ptr_eq(owner, course))
             }) {
-                if let Some((reference, calculated)) = replay_cart_path(case, &owner.legal(), paths)
+                if let Some((reference, calculated)) =
+                    replay_cart_path(case, &owner.legal(), paths)?
                 {
                     dependent += 1;
-                    let join_fields = |plain, extra| {
-                        if positional {
+                    let join_fields = |plain: Variant, extra: Variant| -> Read<Variant> {
+                        Ok(if positional {
+                            let position = |value: &Variant| {
+                                read::at(read::dict(value)?, "position", |p| Ok(p.clone()))
+                            };
                             object([(
                                 "position",
-                                super::array([
-                                    field(dict(&plain), "position").clone(),
-                                    field(dict(&extra), "position").clone(),
-                                ]),
+                                super::array([position(&plain)?, position(&extra)?]),
                             )])
                         } else {
                             object([("recorded_outline", plain), ("computed_outline", extra)])
-                        }
+                        })
                     };
-                    expected = join_fields(expected, reference);
-                    actual = join_fields(actual, calculated);
+                    expected =
+                        join_fields(expected, reference).map_err(|error| error.within("output"))?;
+                    actual = join_fields(actual, calculated)?;
                     break;
                 }
             }
@@ -210,18 +205,18 @@ fn call(case: &Dict) -> &str {
         .unwrap_or_default()
 }
 
-fn stroke_positions(output: &Variant) -> Variant {
-    let (positions, fields): (Vec<_>, Vec<_>) = dict(output)
+fn stroke_positions(output: &Variant) -> Read<Variant> {
+    let (positions, fields): (Vec<_>, Vec<_>) = read::dict(output)?
         .entries()
         .iter()
         .cloned()
         .partition(|(key, _)| matches!(key.as_str(), Some("first" | "rest" | "spot")));
-    Variant::Dict(Dict::new(
+    Ok(Variant::Dict(Dict::new(
         [("position".into(), Variant::Dict(Dict::new(positions)))]
             .into_iter()
             .chain(fields)
             .collect(),
-    ))
+    )))
 }
 
 pub(in crate::corpus) fn uses_generated_stroke(case: &Dict) -> bool {

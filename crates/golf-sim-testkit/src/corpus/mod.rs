@@ -20,6 +20,7 @@ pub mod hole;
 pub mod physics;
 mod precision;
 mod projection;
+mod read;
 pub mod rules;
 pub mod stroke;
 pub mod swing;
@@ -903,7 +904,7 @@ mod generated;
 mod malformed_cases {
     use std::collections::BTreeMap;
 
-    use golf_sim_base::variant::Array;
+    use golf_sim_base::{Real, variant::Array};
 
     use super::*;
 
@@ -1013,8 +1014,13 @@ mod malformed_cases {
                 ("empty", "".into()),
                 ("unknown", "unknown-test-value".into()),
             ]),
-            Variant::Int(_) => {
-                values.extend([("unknown number", 999.into()), ("negative", (-2).into())])
+            Variant::Int(n) => values.extend([
+                ("unknown number", 999.into()),
+                ("negative", (-2).into()),
+                ("as float", (n.value() as Real).into()),
+            ]),
+            Variant::Float(n) if n.value().is_finite() && n.value().abs() < 1.0e15 => {
+                values.push(("as integer", (n.value().round() as i64).into()));
             }
             _ => {}
         }
@@ -1149,6 +1155,7 @@ mod malformed_cases {
         let mut calls = 0;
         let mut mutations_run = 0;
         let mut checks = 0;
+        let mut type_swaps = 0;
         for key in [
             "variant",
             "variant/digests",
@@ -1289,6 +1296,10 @@ mod malformed_cases {
                 }
             }
             mutations_run += fields.len();
+            type_swaps += fields
+                .iter()
+                .filter(|field| field.ends_with(" as float") || field.ends_with(" as integer"))
+                .count();
             if matches!(key, "variant" | "variant/digests") {
                 for (case, mutation) in batches.into_iter().zip(&fields) {
                     match run(&path, header, vec![case]) {
@@ -1343,7 +1354,7 @@ mod malformed_cases {
             checks += report.failure_count();
         }
         eprintln!(
-            "Ran {mutations_run} replay mutations without panics. Rejected {checks} mutations and {} invalid ids across {calls} passing cases.",
+            "Ran {mutations_run} replay mutations, {type_swaps} of them integer and float swaps, without panics. Rejected {checks} mutations and {} invalid ids across {calls} passing cases.",
             4 * calls
         );
     }

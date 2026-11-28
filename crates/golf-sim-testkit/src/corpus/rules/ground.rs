@@ -15,8 +15,9 @@ use golf_sim_rules::relief::{
 };
 
 use super::{
-    array, dict, double, field, items, outline, outline_value, point_value, point3, read_condition,
-    read_relief,
+    array, double, outline_value, point_value,
+    read::{self, FieldError, Read},
+    read_condition, read_relief,
 };
 
 pub(super) fn replay_world(
@@ -25,10 +26,10 @@ pub(super) fn replay_world(
     course: &Course,
     paths: &mut CartPaths,
 ) -> Result<(Variant, Variant), String> {
-    let input = dict(field(case, "input"));
-    let recorded = field(case, "output");
-    let id = label(case, "id");
-    Ok(match label(case, "call") {
+    let input = read::dict_at(case, "input")?;
+    let recorded = read::field(case, "output")?;
+    let id = read::text_at(case, "id")?;
+    Ok(match read::text_at(case, "call")? {
         "relief_ground.tee_outline" => (
             position(recorded.clone()),
             position(outline_value(relief_ground::tee_outline(
@@ -37,8 +38,9 @@ pub(super) fn replay_world(
             ))),
         ),
         "relief_ground._cart_path_outlines" => {
-            let query = point2(field(input, "point"));
-            let mut expected: Vec<_> = items(recorded).iter().map(outline).collect();
+            let query = read::vec2_at(input, "point").map_err(|error| error.within("input"))?;
+            let mut expected =
+                outlines(recorded, read::outline).map_err(|error| error.within("output"))?;
             let mut actual = relief_ground::cart_path_outlines(course, query);
             if expected.len() != actual.len() {
                 return Err(format!("{id}: output: cart-path outline count differs"));
@@ -52,8 +54,9 @@ pub(super) fn replay_world(
             )
         }
         "relief_ground.conditions" => {
-            let query = point3(field(input, "point"));
-            let mut expected: Vec<_> = items(recorded).iter().map(read_condition).collect();
+            let query = read::vec3_at(input, "point").map_err(|error| error.within("input"))?;
+            let mut expected =
+                outlines(recorded, read_condition).map_err(|error| error.within("output"))?;
             let mut actual = relief_ground::conditions(course, query, start.marked());
             if expected.len() != actual.len() {
                 return Err(format!("{id}: output: condition count differs"));
@@ -82,7 +85,8 @@ pub(super) fn replay_world(
             (positions(&expected), positions(&actual))
         }
         "relief_ground.drop_spots" => {
-            let mut area = read_relief(field(input, "area"));
+            let mut area =
+                read::at(input, "area", read_relief).map_err(|error| error.within("input"))?;
             if area.option == ReliefOption::ImmovableObstruction {
                 paths.substitute_area(&mut area);
             }
@@ -93,57 +97,82 @@ pub(super) fn replay_world(
     })
 }
 
+/// Replays a case that reads a cart path with the computed outline in place of the recorded one,
+/// or returns `None` when the case reads no recorded cart path.
 pub(super) fn replay_cart_path(
     case: &Dict,
     legal: &LegalMap<'_>,
     paths: &CartPaths,
-) -> Option<(Variant, Variant)> {
-    let input = dict(field(case, "input"));
-    let recorded = field(case, "output");
-    let call = label(case, "call");
-    let answer = match call {
+) -> Result<Option<(Variant, Variant)>, String> {
+    let input = read::dict_at(case, "input")?;
+    let recorded = read::field(case, "output")?;
+    let call = read::text_at(case, "call")?;
+    let answer =
+        cart_path_answer(call, input, legal, paths).map_err(|error| error.within("input"))?;
+    Ok(answer.map(|answer| match answer {
+        Answer::Flag(flag) => (recorded.clone(), Variant::Bool(flag)),
+        Answer::Spot(spot) => (position(recorded.clone()), position(point_value(spot))),
+    }))
+}
+
+enum Answer {
+    Flag(bool),
+    Spot(Vec3),
+}
+
+fn cart_path_answer(
+    call: &str,
+    input: &Dict,
+    legal: &LegalMap<'_>,
+    paths: &CartPaths,
+) -> Read<Option<Answer>> {
+    Ok(Some(match call {
         "abnormal_condition.touches" | "abnormal_condition.interferes" => {
-            let mut condition = read_condition(field(input, "self"));
+            let mut condition = read::at(input, "self", read_condition)?;
             if !paths.substitute(&mut condition) {
-                return None;
+                return Ok(None);
             }
-            let point = point2(field(input, "point"));
-            let radius = real(field(input, "radius"));
-            if call == "abnormal_condition.touches" {
+            let point = read::vec2_at(input, "point")?;
+            let radius = read::real_at(input, "radius")?;
+            Answer::Flag(if call == "abnormal_condition.touches" {
                 condition.touches(point, radius)
             } else {
-                let end = point2(field(input, "line_to"));
+                let end = read::vec2_at(input, "line_to")?;
                 let end = (end.x.is_finite() && end.y.is_finite()).then_some(end);
-                condition.interferes(point, &outline(field(input, "offsets")), radius, end)
-            }
+                let offsets = read::at(input, "offsets", read::outline)?;
+                condition.interferes(point, &offsets, radius, end)
+            })
         }
         "complete_relief.nearest" => {
-            let mut area = read_relief(field(input, "area"));
+            let mut area = read::at(input, "area", read_relief)?;
             if !paths.substitute_area(&mut area) {
-                return None;
+                return Ok(None);
             }
             let no_point = Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY);
-            let nearest = relief::nearest(point3(field(input, "origin")), &area, legal);
-            return Some((
-                position(recorded.clone()),
-                position(point_value(nearest.unwrap_or(no_point))),
-            ));
+            let nearest = relief::nearest(read::vec3_at(input, "origin")?, &area, legal);
+            Answer::Spot(nearest.unwrap_or(no_point))
         }
         "relief_area.allows" | "relief_area.accepts_first" | "relief_area.accepts_rest" => {
-            let mut area = read_relief(field(input, "self"));
+            let mut area = read::at(input, "self", read_relief)?;
             if !paths.substitute_area(&mut area) {
-                return None;
+                return Ok(None);
             }
-            let point = point3(field(input, "point"));
-            match call {
+            let point = read::vec3_at(input, "point")?;
+            Answer::Flag(match call {
                 "relief_area.allows" => area.allows(point, legal),
                 "relief_area.accepts_first" => area.accepts_first(point, legal),
-                _ => area.accepts_rest(point, point3(field(input, "first")), legal),
-            }
+                _ => area.accepts_rest(point, read::vec3_at(input, "first")?, legal),
+            })
         }
-        _ => return None,
-    };
-    Some((recorded.clone(), Variant::Bool(answer)))
+        _ => return Ok(None),
+    }))
+}
+
+fn outlines<T>(recorded: &Variant, read: impl Fn(&Variant) -> Read<T>) -> Read<Vec<T>> {
+    let items = read::items(recorded)?;
+    (0..items.len())
+        .map(|index| read::item(items, index, &read))
+        .collect()
 }
 
 pub(super) struct FixtureWorld<'a> {
@@ -163,8 +192,9 @@ impl<'a> FixtureWorld<'a> {
             .get("course")
             .and_then(Variant::as_dict)
             .ok_or("missing world course identity")?;
-        let id = label(identity, "id");
-        let revision = label(identity, "revision");
+        let id = read::text_at(identity, "id").map_err(|error| error.within("world.course"))?;
+        let revision =
+            read::text_at(identity, "revision").map_err(|error| error.within("world.course"))?;
         if id != course.data().id || revision != course.revision() {
             return Err(format!("course {id} revision {revision} is unavailable"));
         }
@@ -180,14 +210,17 @@ impl<'a> FixtureWorld<'a> {
         let setup =
             HoleSetup::from_dict(&Dict::new(fields), revision.into(), PlaySettings::default())
                 .map_err(|error| error.to_string())?;
-        let clock_s = real(field(world, "clock_s"));
+        let world_field = |error: FieldError| error.within("world");
+        let clock_s = read::real_at(world, "clock_s").map_err(world_field)?;
         let layers = |key| {
-            items(field(world, key))
-                .iter()
-                .map(|mark| outline(field(dict(mark), "outline")))
-                .collect()
+            read::at(world, key, |marks| {
+                outlines(marks, |mark| {
+                    read::at(read::dict(mark)?, "outline", read::outline)
+                })
+            })
+            .map_err(world_field)
         };
-        let (world, puddles, repairs) = match label(world, "kind") {
+        let (world, puddles, repairs) = match read::text_at(world, "kind").map_err(world_field)? {
             "standard" => (
                 setup
                     .world(course, clock_s)
@@ -199,11 +232,11 @@ impl<'a> FixtureWorld<'a> {
                 // Drop spots only sample height, which the generated ground takes from the course.
                 let ground =
                     CourseGround::new(course, setup.firmness, setup.moisture, setup.green_speed_m);
-                let cup = point3(field(world, "cup"));
+                let cup = read::vec3_at(world, "cup").map_err(world_field)?;
                 (
                     World::on_course(ground, setup.air(), Some(cup), clock_s),
-                    layers("puddles"),
-                    layers("repair_areas"),
+                    layers("puddles")?,
+                    layers("repair_areas")?,
                 )
             }
             kind => return Err(format!("unknown world kind {kind:?}")),
@@ -318,40 +351,6 @@ fn spots_value(points: Vec<Vec3>) -> Variant {
     ))
 }
 
-fn point2(value: &Variant) -> Vec2 {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Vector2(point) = value else {
-        panic!("expected a Vector2")
-    };
-    let [x, y] = point.values;
-    Vec2::new(x, y)
-}
-
 fn position(value: Variant) -> Variant {
     object([("position", value)])
-}
-
-fn label<'a>(dict: &'a Dict, name: &str) -> &'a str {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    field(dict, name)
-        .as_str()
-        .unwrap_or_else(|| panic!("{name}: expected a String"))
-}
-
-fn real(value: &Variant) -> Real {
-    match value {
-        Variant::Float(value) => value.value(),
-        Variant::Int(value) => value.value() as Real,
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        _ => panic!("expected a number"),
-    }
 }

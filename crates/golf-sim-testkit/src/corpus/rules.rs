@@ -18,50 +18,56 @@ use golf_sim_rules::{
 };
 use golf_sim_stroke::results::{DropResult, End, StrokeOutcome};
 
+use super::read::{self, FieldError, Read};
+
 mod ground;
 mod relief_fixture;
 
 pub(super) use relief_fixture::{project, uses_generated_stroke};
 
 pub(super) fn run(case: &Dict, drift: bool) -> Result<Variant, String> {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let call = field(case, "call").as_str().unwrap();
-    let actual = replay(call, dict(field(case, "input")))?;
-    if drift || integers_match(field(case, "output"), &actual) {
+    let call = read::text_at(case, "call")?;
+    let input = read::dict_at(case, "input")?;
+    let actual = replay(call, input)
+        .map_err(|error| error.within("input"))?
+        .ok_or_else(|| format!("call: unexpected rules call {call}"))?;
+    if drift || integers_match(read::field(case, "output")?, &actual) {
         Ok(actual)
     } else {
         Err("integer output differs".into())
     }
 }
 
-fn replay(call: &str, input: &Dict) -> Result<Variant, String> {
-    let get = |key| field(input, key);
-    let rules = || read_rules(get("rules"));
-    Ok(match call {
-        "rules.start_hole" => step_value(&transitions::start_hole(point3(get("tee_spot")))),
+/// Replays a rules call, or returns `None` for a call this runner does not know.
+fn replay(call: &str, input: &Dict) -> Read<Option<Variant>> {
+    let rules = || read::at(input, "rules", read_rules);
+    let relief = || read::at(input, "area", read_relief);
+    let legal = || read::at(input, "legal", |legal| legal_course(read::dict(legal)?));
+    let from_area = || read::at(input, "from_area", |code| choice(AREAS, code));
+    Ok(Some(match call {
+        "rules.start_hole" => {
+            step_value(&transitions::start_hole(read::vec3_at(input, "tee_spot")?))
+        }
         "rules.after_stroke" => {
-            let course = legal_course(dict(get("legal")))?;
+            let course = legal()?;
             step_value(&transitions::after_stroke(
-                &rules(),
-                &read_outcome(get("outcome"))?,
+                &rules()?,
+                &read::at(input, "outcome", read_outcome)?,
                 &course.legal(),
-                optional_point(get("hole")),
-                usize::try_from(integer(get("attempt"))).ok(),
-                boolean(get("doubtful")),
+                read::at(input, "hole", optional_point)?,
+                usize::try_from(read::integer_at(input, "attempt")?).ok(),
+                read::boolean_at(input, "doubtful")?,
             ))
         }
         "rules.status" => {
-            let course = legal_course(dict(get("legal")))?;
+            let course = legal()?;
             enum_value(
                 STATUSES,
-                transitions::status(&read_outcome(get("outcome"))?, &course.legal()),
+                transitions::status(&read::at(input, "outcome", read_outcome)?, &course.legal()),
             )
         }
         "rules.consequence" => {
-            let status = usize::try_from(integer(get("found")))
+            let status = usize::try_from(read::integer_at(input, "found")?)
                 .ok()
                 .and_then(|id| STATUSES.get(id));
             // An invalid wire status has no corresponding Rust enum variant.
@@ -71,83 +77,90 @@ fn replay(call: &str, input: &Dict) -> Result<Variant, String> {
             )
         }
         "rules.go_forward" => step_value(&transitions::go_forward(
-            &rules(),
-            nullable(get("area"), read_relief),
-            wire_choice(AREAS, get("from_area"), "input.from_area")?,
+            &rules()?,
+            read::at(input, "area", |area| read::nullable(area, read_relief))?,
+            from_area()?,
         )),
         "rules.provisional_available" => {
-            Variant::Bool(transitions::provisional_available(&rules()))
+            Variant::Bool(transitions::provisional_available(&rules()?))
         }
         "rules.declare_provisional" => step_value(&transitions::declare_provisional(
-            &rules(),
-            read_relief(get("area")),
-            wire_choice(AREAS, get("from_area"), "input.from_area")?,
+            &rules()?,
+            relief()?,
+            from_area()?,
         )),
         "rules.penalty_options" => array(
-            transitions::penalty_options(&rules())
+            transitions::penalty_options(&rules()?)
                 .into_iter()
                 .map(|option| enum_value(OPTIONS, option)),
         ),
         "rules.relief_available" => Variant::Bool(relief::relief_available(
-            &rules(),
-            &legal_course(dict(get("legal")))?.legal(),
-            &read_relief(get("area")),
-            &read_condition(get("condition")),
+            &rules()?,
+            &legal()?.legal(),
+            &relief()?,
+            &read::at(input, "condition", read_condition)?,
         )),
         "rules.ask_relief" => step_value(&relief::ask_relief(
-            &rules(),
-            read_relief(get("area")),
-            &legal_course(dict(get("legal")))?.legal(),
+            &rules()?,
+            relief()?,
+            &legal()?.legal(),
             &mut NoProbe,
         )),
         "rules.unplayable_options" => array(
             relief::unplayable_options(
-                &rules(),
-                boolean(get("in_bunker")),
-                boolean(get("in_penalty")),
+                &rules()?,
+                read::boolean_at(input, "in_bunker")?,
+                read::boolean_at(input, "in_penalty")?,
             )
             .into_iter()
             .map(|option| enum_value(OPTIONS, option)),
         ),
         "rules.declare_unplayable" => step_value(&relief::declare_unplayable(
-            &rules(),
-            read_relief(get("area")),
-            &legal_course(dict(get("legal")))?.legal(),
-            wire_choice(AREAS, get("from_area"), "input.from_area")?,
+            &rules()?,
+            relief()?,
+            &legal()?.legal(),
+            from_area()?,
             &mut NoProbe,
         )),
         "rules.embedded_available" => Variant::Bool(relief::embedded_available(
-            &rules(),
-            &read_relief(get("area")),
-            &legal_course(dict(get("legal")))?.legal(),
+            &rules()?,
+            &relief()?,
+            &legal()?.legal(),
         )),
         "rules.embedded_relief" => step_value(&relief::embedded_relief(
-            &rules(),
-            read_relief(get("area")),
-            &legal_course(dict(get("legal")))?.legal(),
+            &rules()?,
+            relief()?,
+            &legal()?.legal(),
             &mut NoProbe,
         )),
         "rules.after_drop" => {
-            let drop = dict(get("drop"));
+            let drop = read::dict_at(input, "drop")?;
+            let first = read::at(drop, "first", optional_point);
+            let rest = read::at(drop, "rest", optional_point);
+            let point = |result: Read<_>| result.map_err(|error: FieldError| error.within("drop"));
             step_value(&relief::after_drop(
-                &rules(),
+                &rules()?,
                 &DropResult {
-                    first: optional_point(field(drop, "first")),
-                    rest: optional_point(field(drop, "rest")),
+                    first: point(first)?,
+                    rest: point(rest)?,
                 },
-                &legal_course(dict(get("legal")))?.legal(),
+                &legal()?.legal(),
                 &mut NoProbe,
             ))
         }
-        "rules.place" => step_value(&relief::place(&rules(), point3(get("spot")), &mut NoProbe)),
-        "rules.choose_penalty" => step_value(&relief::choose_penalty(
-            &rules(),
-            read_relief(get("area")),
-            wire_choice(AREAS, get("from_area"), "input.from_area")?,
+        "rules.place" => step_value(&relief::place(
+            &rules()?,
+            read::vec3_at(input, "spot")?,
             &mut NoProbe,
         )),
-        _ => return Err(format!("call: unexpected rules call {call}")),
-    })
+        "rules.choose_penalty" => step_value(&relief::choose_penalty(
+            &rules()?,
+            relief()?,
+            from_area()?,
+            &mut NoProbe,
+        )),
+        _ => return Ok(None),
+    }))
 }
 
 pub(super) const STATUSES: &[Status] = &[
@@ -201,110 +214,113 @@ pub(super) const AREAS: &[Area] = &[
 pub(super) const ENDS: &[End] = &[End::AtRest, End::Holed, End::InWater, End::TimedOut];
 const NO_POINT: Vec3 = Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY);
 
-fn read_outcome(value: &Variant) -> Result<StrokeOutcome, String> {
-    let get = |key| field(dict(value), key);
+fn read_outcome(value: &Variant) -> Read<StrokeOutcome> {
+    let outcome = read::dict(value)?;
+    let point = |key| read::vec3_at(outcome, key);
+    let optional = |key| read::at(outcome, key, optional_point);
     Ok(StrokeOutcome {
-        end: wire_choice(ENDS, get("end"), "input.outcome.end")?,
-        start: point3(get("start")),
-        rest: point3(get("rest")),
-        rest_surface: choice(Surface::ALL, get("rest_surface")),
-        ball_radius_m: real(get("ball_radius_m")),
-        carry_m: real(get("carry_m")),
-        total_m: real(get("total_m")),
-        embedded: boolean(get("embedded")),
-        penalty_entry: optional_point(get("penalty_entry")),
+        end: read::at(outcome, "end", |code| choice(ENDS, code))?,
+        start: point("start")?,
+        rest: point("rest")?,
+        rest_surface: read::at(outcome, "rest_surface", |code| choice(Surface::ALL, code))?,
+        ball_radius_m: read::real_at(outcome, "ball_radius_m")?,
+        carry_m: read::real_at(outcome, "carry_m")?,
+        total_m: read::real_at(outcome, "total_m")?,
+        embedded: read::boolean_at(outcome, "embedded")?,
+        penalty_entry: optional("penalty_entry")?,
         marks: Vec::new(),
     })
 }
 
-fn read_rules(value: &Variant) -> HoleRules {
-    let rules = dict(value);
-    HoleRules {
-        tee: point3(field(rules, "tee")),
-        rulings: items(field(rules, "rulings"))
-            .iter()
-            .map(read_ruling)
-            .collect(),
-    }
+fn read_rules(value: &Variant) -> Read<HoleRules> {
+    let rules = read::dict(value)?;
+    let rulings = read::items_at(rules, "rulings")?;
+    Ok(HoleRules {
+        tee: read::vec3_at(rules, "tee")?,
+        rulings: (0..rulings.len())
+            .map(|index| read::item(rulings, index, read_ruling))
+            .collect::<Read<_>>()
+            .map_err(|error| error.within("rulings"))?,
+    })
 }
 
-fn read_ruling(value: &Variant) -> Ruling {
-    let get = |key| field(dict(value), key);
-    Ruling {
-        status: choice(STATUSES, get("status")),
-        consequence: choice(CONSEQUENCES, get("next")),
-        #[allow(
-            clippy::unwrap_used,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        penalty_strokes: usize::try_from(integer(get("penalty_strokes"))).unwrap(),
+fn read_ruling(value: &Variant) -> Read<Ruling> {
+    let ruling = read::dict(value)?;
+    let point = |key| read::vec3_at(ruling, key);
+    let optional = |key| read::at(ruling, key, optional_point);
+    let flag = |key| read::boolean_at(ruling, key);
+    let count = |key| read::at(ruling, key, read::index);
+    Ok(Ruling {
+        status: read::at(ruling, "status", |code| choice(STATUSES, code))?,
+        consequence: read::at(ruling, "next", |code| choice(CONSEQUENCES, code))?,
+        penalty_strokes: count("penalty_strokes")?,
         reason: None,
-        relief: nullable(get("relief"), read_relief),
-        #[allow(
-            clippy::unwrap_used,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        drops: usize::try_from(integer(get("drops"))).unwrap(),
-        place_at: optional_point(get("place_at")),
-        penalty_area: nullable(get("penalty_area"), read_penalty),
-        penalty_entry: optional_point(get("penalty_entry")),
-        playable_in_penalty_area: boolean(get("playable_in_penalty_area")),
-        embedded: boolean(get("embedded")),
-        attempt: usize::try_from(integer(get("attempt"))).ok(),
-        provisional: nullable(get("provisional"), |rules| Box::new(read_rules(rules))),
-        provisional_from_last: boolean(get("provisional_from_last")),
-        from: point3(get("from")),
-        rest: point3(get("rest")),
-        spot: optional_point(get("spot")),
-    }
+        relief: read::at(ruling, "relief", |area| read::nullable(area, read_relief))?,
+        drops: count("drops")?,
+        place_at: optional("place_at")?,
+        penalty_area: read::at(ruling, "penalty_area", |area| {
+            read::nullable(area, read_penalty)
+        })?,
+        penalty_entry: optional("penalty_entry")?,
+        playable_in_penalty_area: flag("playable_in_penalty_area")?,
+        embedded: flag("embedded")?,
+        attempt: usize::try_from(read::integer_at(ruling, "attempt")?).ok(),
+        provisional: read::at(ruling, "provisional", |rules| {
+            read::nullable(rules, |rules| read_rules(rules).map(Box::new))
+        })?,
+        provisional_from_last: flag("provisional_from_last")?,
+        from: point("from")?,
+        rest: point("rest")?,
+        spot: optional("spot")?,
+    })
 }
 
-fn read_relief(value: &Variant) -> ReliefArea {
-    let get = |key| field(dict(value), key);
-    ReliefArea {
-        option: choice(OPTIONS, get("option")),
-        reference: point3(get("reference")),
-        hole: point3(get("hole")),
-        club_length_m: real(get("club_length_m")),
-        bunker: outline(get("bunker")),
-        penalty_area: nullable(get("penalty_area"), read_penalty),
-        tee: outline(get("tee")),
-        green: outline(get("green")),
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "field validation bounds the recorded enum code before replay"
-        )]
-        required_area: id_of(get("required_area")).map(|id| AREAS[id]),
-        green_placement: boolean(get("green_placement")),
-        condition: nullable(get("condition"), read_condition),
-        footprint: outline(get("footprint")),
-        ball_radius_m: real(get("ball_radius_m")),
-    }
+fn read_relief(value: &Variant) -> Read<ReliefArea> {
+    let area = read::dict(value)?;
+    let point = |key| read::vec3_at(area, key);
+    let outline = |key| read::at(area, key, read::outline);
+    let required_area = read::integer_at(area, "required_area")?;
+    Ok(ReliefArea {
+        option: read::at(area, "option", |code| choice(OPTIONS, code))?,
+        reference: point("reference")?,
+        hole: point("hole")?,
+        club_length_m: read::real_at(area, "club_length_m")?,
+        bunker: outline("bunker")?,
+        penalty_area: read::at(area, "penalty_area", |area| {
+            read::nullable(area, read_penalty)
+        })?,
+        tee: outline("tee")?,
+        green: outline("green")?,
+        // The reference implementation writes -1 for no required area.
+        required_area: if required_area < 0 {
+            None
+        } else {
+            Some(read::at(area, "required_area", |code| choice(AREAS, code))?)
+        },
+        green_placement: read::boolean_at(area, "green_placement")?,
+        condition: read::at(area, "condition", |condition| {
+            read::nullable(condition, read_condition)
+        })?,
+        footprint: outline("footprint")?,
+        ball_radius_m: read::real_at(area, "ball_radius_m")?,
+    })
 }
 
-fn read_kind(value: &Variant) -> AbnormalKind {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    match value.as_str().unwrap() {
+fn read_kind(value: &Variant) -> Read<AbnormalKind> {
+    Ok(match read::text(value)? {
         "Temporary water" => AbnormalKind::TemporaryWater,
         "Ground under repair" => AbnormalKind::GroundUnderRepair,
         "Immovable obstruction" => AbnormalKind::ImmovableObstruction,
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        label => panic!("unknown condition {label}"),
-    }
+        label => return Err(FieldError::new("", format!("unknown condition {label:?}"))),
+    })
 }
 
-fn read_condition(value: &Variant) -> AbnormalCondition {
-    let condition = dict(value);
-    AbnormalCondition::new(
-        read_kind(field(condition, "name")),
-        outline(field(condition, "outline")),
-    )
+fn read_condition(value: &Variant) -> Read<AbnormalCondition> {
+    let condition = read::dict(value)?;
+    Ok(AbnormalCondition::new(
+        read::at(condition, "name", read_kind)?,
+        read::at(condition, "outline", read::outline)?,
+    ))
 }
 
 fn condition_value(condition: &AbnormalCondition) -> Variant {
@@ -314,16 +330,16 @@ fn condition_value(condition: &AbnormalCondition) -> Variant {
     ])
 }
 
-fn read_penalty(value: &Variant) -> PenaltyAreaValue {
-    let area = dict(value);
-    PenaltyAreaValue {
-        outline: outline(field(area, "outline")),
-        color: if boolean(field(area, "red")) {
+fn read_penalty(value: &Variant) -> Read<PenaltyAreaValue> {
+    let area = read::dict(value)?;
+    Ok(PenaltyAreaValue {
+        outline: read::at(area, "outline", read::outline)?,
+        color: if read::boolean_at(area, "red")? {
             PenaltyColor::Red
         } else {
             PenaltyColor::Yellow
         },
-    }
+    })
 }
 
 fn step_value(step: &RulesStep) -> Variant {
@@ -532,29 +548,35 @@ pub(super) fn legal_value(course: &Course) -> Variant {
     ])
 }
 
-fn legal_course(legal: &Dict) -> Result<std::sync::Arc<Course>, String> {
-    let get = |key| items(field(legal, key));
-    let bounds = get("in_bounds")
+fn legal_course(legal: &Dict) -> Read<std::sync::Arc<Course>> {
+    let get = |key| read::items_at(legal, key);
+    let bounds = get("in_bounds")?
         .iter()
         .map(surface_tile)
-        .collect::<Result<_, _>>()?;
+        .collect::<Read<_>>()
+        .map_err(|error| error.within("in_bounds"))?;
     let mut regions = Vec::new();
     for (key, kind) in [
         ("out_of_bounds", "out_of_bounds"),
         ("lost_ball", "lost_ball"),
     ] {
-        regions.extend(get(key).iter().map(|polygon| region(kind, polygon, "red")));
+        regions.extend(get(key)?.iter().map(|polygon| region(kind, polygon, "red")));
     }
-    regions.extend(get("penalty_areas").iter().map(|area| {
-        let area = dict(area);
-        let color = if boolean(field(area, "red")) {
-            "red"
-        } else {
-            "yellow"
-        };
-        region("penalty_area", field(area, "outline"), color)
-    }));
-    let bunkers = get("bunkers")
+    let penalty_areas = get("penalty_areas")?;
+    for index in 0..penalty_areas.len() {
+        let (outline, color) = read::item(penalty_areas, index, |area| {
+            let area = read::dict(area)?;
+            let color = if read::boolean_at(area, "red")? {
+                "red"
+            } else {
+                "yellow"
+            };
+            Ok((read::field(area, "outline")?, color))
+        })
+        .map_err(|error| error.within("penalty_areas"))?;
+        regions.push(region("penalty_area", outline, color));
+    }
+    let bunkers = get("bunkers")?
         .iter()
         .map(|polygon| {
             object([
@@ -565,7 +587,7 @@ fn legal_course(legal: &Dict) -> Result<std::sync::Arc<Course>, String> {
             ])
         })
         .collect();
-    build_synthetic_course(bounds, regions, bunkers)
+    build_synthetic_course(bounds, regions, bunkers).map_err(|error| FieldError::new("", error))
 }
 
 fn region(kind: &str, polygon: &Variant, color: &str) -> Variant {
@@ -578,19 +600,20 @@ fn region(kind: &str, polygon: &Variant, color: &str) -> Variant {
     ])
 }
 
-fn surface_tile(polygon: &Variant) -> Result<Variant, String> {
-    let [origin, right, end, left] = outline(polygon)
+fn surface_tile(polygon: &Variant) -> Read<Variant> {
+    let malformed = |message: &str| FieldError::new("", message);
+    let [origin, right, end, left] = read::outline(polygon)?
         .as_slice()
         .try_into()
-        .map_err(|_| "input.legal.in_bounds: expected a four-point rectangle")?;
+        .map_err(|_| malformed("expected a four-point rectangle"))?;
     if right != Vec2::new(end.x, origin.y) || left != Vec2::new(origin.x, end.y) {
-        return Err("input.legal.in_bounds: expected an axis-aligned rectangle".into());
+        return Err(malformed("expected an axis-aligned rectangle"));
     }
 
     // LegalMap takes baked tile spans from CourseData. Recreate those spans from the outlines.
     let span = end - origin;
     if !span.x.is_finite() || !span.y.is_finite() || span.x <= 0.0 || span.y <= 0.0 {
-        return Err("input.legal.in_bounds: expected finite positive spans".into());
+        return Err(malformed("expected finite positive spans"));
     }
     let mut cell = span.x;
     let mut remainder = span.y;
@@ -605,7 +628,7 @@ fn surface_tile(polygon: &Variant) -> Result<Variant, String> {
         || width.fract() != 0.0
         || height.fract() != 0.0
     {
-        return Err("input.legal.in_bounds: rectangle has no supported grid".into());
+        return Err(malformed("rectangle has no supported grid"));
     }
     Ok(object([
         ("origin", Variant::Vector2(double([origin.x, origin.y]))),
@@ -710,8 +733,8 @@ fn build_synthetic_course(
         ("grade_bound", 0.0.into()),
         ("turf_tiles", empty()),
     ]);
-    Course::parse(&variant::encode(&payload).map_err(|error| format!("input.legal: {error}"))?)
-        .map_err(|error| format!("input.legal: {error}"))
+    Course::parse(&variant::encode(&payload).map_err(|error| error.to_string())?)
+        .map_err(|error| error.to_string())
 }
 
 fn integers_match(expected: &Variant, actual: &Variant) -> bool {
@@ -750,134 +773,30 @@ fn outline_value(points: &[Vec2]) -> Variant {
     Variant::PackedVector2Array(double(points.iter().map(|p| [p.x, p.y]).collect()))
 }
 
-fn dict(value: &Variant) -> &Dict {
-    #[allow(
-        clippy::expect_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    value.as_dict().expect("expected a dictionary")
+fn optional_point(value: &Variant) -> Read<Option<Vec3>> {
+    let point = read::vec3(value)?;
+    Ok((point != NO_POINT).then_some(point))
 }
 
-fn field<'a>(dict: &'a Dict, key: &str) -> &'a Variant {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    dict.get(key)
-        .unwrap_or_else(|| panic!("missing field {key}"))
-}
-
-pub(super) fn items(value: &Variant) -> &[Variant] {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Array(array) = value else {
-        panic!("expected an array")
-    };
-    &array.items
-}
-
-pub(super) fn integer(value: &Variant) -> i64 {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Int(n) = value else {
-        panic!("expected an integer")
-    };
-    n.value()
-}
-
-fn real(value: &Variant) -> Real {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Float(n) = value else {
-        panic!("expected a float")
-    };
-    n.value()
-}
-
-fn boolean(value: &Variant) -> bool {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Bool(flag) = value else {
-        panic!("expected a boolean")
-    };
-    *flag
-}
-
-fn point3(value: &Variant) -> Vec3 {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Vector3(v) = value else {
-        panic!("expected a Vector3")
-    };
-    let [x, y, z] = v.values;
-    Vec3::new(x, y, z)
-}
-
-pub(super) fn outline(value: &Variant) -> Vec<Vec2> {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::PackedVector2Array(points) = value else {
-        panic!("expected an outline")
-    };
-    points
-        .values
-        .iter()
-        .map(|&[x, y]| Vec2::new(x, y))
-        .collect()
-}
-
-fn optional_point(value: &Variant) -> Option<Vec3> {
-    let point = point3(value);
-    (point != NO_POINT).then_some(point)
-}
-
-fn nullable<T>(value: &Variant, read: impl FnOnce(&Variant) -> T) -> Option<T> {
-    (!matches!(value, Variant::Nil)).then(|| read(value))
-}
-
-fn id_of(value: &Variant) -> Option<usize> {
-    usize::try_from(integer(value)).ok()
-}
-
-fn wire_choice<T: Copy>(choices: &[T], value: &Variant, path: &str) -> Result<T, String> {
-    let Variant::Int(code) = value else {
-        return Err(format!("{path}: expected enum integer"));
-    };
-    usize::try_from(code.value())
+/// Reads a wire enum code as its value in the reference implementation's table.
+pub(super) fn choice<T: Copy>(choices: &[T], value: &Variant) -> Read<T> {
+    let code = read::integer(value)?;
+    usize::try_from(code)
         .ok()
         .and_then(|index| choices.get(index))
         .copied()
-        .ok_or_else(|| format!("{path}: unknown enum value {}", code.value()))
+        .ok_or_else(|| FieldError::new("", format!("unknown enum value {code}")))
 }
 
-fn choice<T: Copy>(choices: &[T], value: &Variant) -> T {
-    #[allow(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        reason = "field validation bounds the recorded enum code before replay"
-    )]
-    choices[id_of(value).unwrap()]
-}
-
+/// The wire code of `value`, or -1, which no recorded code matches, for a value the table lacks.
 fn enum_value<T: PartialEq>(choices: &[T], value: T) -> Variant {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the wire tables include every enum value returned by these calls"
-    )]
-    (choices.iter().position(|choice| *choice == value).unwrap() as i64).into()
+    choices
+        .iter()
+        .position(|choice| *choice == value)
+        .map_or(-1, |index| index as i64)
+        .into()
 }
+
 pub fn outside_bunker_case(
     testdata: &std::path::Path,
 ) -> super::Result<(HoleRules, ReliefArea, std::sync::Arc<Course>, Vec3)> {
@@ -886,33 +805,26 @@ pub fn outside_bunker_case(
     let mut request = None;
     let mut drop = None;
     for case in super::projection::rows(header) {
-        super::case_fields::validate(super::Runner::RulesTransitions, case)?;
-        let input = dict(field(case, "input"));
-        match field(case, "call").as_str() {
-            Some("rules.ask_relief") if request.is_none() => {
-                let area = read_relief(field(input, "area"));
-                if area.option == ReliefOption::BunkerAbnormalOutside {
-                    request = Some((
-                        read_rules(field(input, "rules")),
-                        area,
-                        legal_course(dict(field(input, "legal")))?,
-                    ));
-                }
+        let input = read::dict_at(case, "input")?;
+        let rules = || read::at(input, "rules", read_rules);
+        let call = read::text_at(case, "call")?;
+        if call == "rules.ask_relief" && request.is_none() {
+            let area = read::at(input, "area", read_relief)?;
+            if area.option == ReliefOption::BunkerAbnormalOutside {
+                request = Some((
+                    rules()?,
+                    area,
+                    read::at(input, "legal", |legal| legal_course(read::dict(legal)?))?,
+                ));
             }
-            Some("rules.after_drop") if drop.is_none() => {
-                #[allow(
-                    clippy::collapsible_match,
-                    reason = "the corpus preflight validates these required fields before replay"
-                )]
-                if read_rules(field(input, "rules"))
-                    .last()
-                    .and_then(|ruling| ruling.relief.as_ref())
-                    .is_some_and(|area| area.option == ReliefOption::BunkerAbnormalOutside)
-                {
-                    drop = Some(point3(field(dict(field(input, "drop")), "first")));
-                }
-            }
-            _ => {}
+        } else if call == "rules.after_drop"
+            && drop.is_none()
+            && rules()?
+                .last()
+                .and_then(|ruling| ruling.relief.as_ref())
+                .is_some_and(|area| area.option == ReliefOption::BunkerAbnormalOutside)
+        {
+            drop = Some(read::vec3_at(read::dict_at(input, "drop")?, "first")?);
         }
     }
     let (rules, area, course) = request.ok_or("missing outside-bunker relief request")?;
