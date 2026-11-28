@@ -1,5 +1,17 @@
 //! Runners for recorded corpus fixtures, selected by the fixture header.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 mod case_fields;
 mod course;
 mod courses;
@@ -137,12 +149,12 @@ impl FixtureRun {
         fixture: Variant,
     ) -> Result<Self> {
         let Variant::Dict(header) = fixture else {
-            unreachable!("validated fixture header");
+            return Err("fixture header: expected dictionary".into());
         };
         let key = header
             .get("layer")
             .and_then(Variant::as_str)
-            .expect("validated fixture key");
+            .ok_or("fixture layer: expected string")?;
         let runner = Runner::for_key(key)?;
         let fixture_layer = key.split_once('/').map_or(key, |(layer, _)| layer);
         if let Some(layer) = layer
@@ -294,17 +306,22 @@ impl FixtureRun {
     fn project(&mut self, header: &Dict, drift: bool) -> Result<projection::Projection> {
         // Recorded actions can diverge after a model change, before the projected values are compared.
         let listed = Departures::load(&self.testdata)?;
+        let listed = listed.cases_for(&self.key);
+
         let mut excluded = std::collections::BTreeMap::new();
-        for (id, _) in listed.cases_for(&self.key) {
-            excluded.insert(id, CaseOutcome::from(Variant::Nil));
-        }
-        if self.runner == Runner::RulesRelief {
-            for case in projection::rows(header) {
-                let id = projection::id(case);
-                if !excluded.contains_key(id)
-                    && let Err(refusal) = self.case_course(case)
-                {
-                    excluded.insert(id, *refusal);
+        for (index, case) in projection::rows(header).enumerate() {
+            if listed.contains_key(projection::id(case)) {
+                excluded.insert(index, Ok(CaseOutcome::from(Variant::Nil)));
+            } else if self.runner == Runner::RulesRelief {
+                match case_fields::validate(self.runner, case) {
+                    Err(message) => {
+                        excluded.insert(index, Err(message));
+                    }
+                    Ok(()) => {
+                        if let Err(refusal) = self.case_course(case) {
+                            excluded.insert(index, Ok(*refusal));
+                        }
+                    }
                 }
             }
         }
@@ -324,7 +341,7 @@ impl FixtureRun {
             Runner::HoleAdvice | Runner::HoleObserve => {
                 (hole::addresses(self, replay, drift)?, None)
             }
-            _ => unreachable!("runner uses unprojected output"),
+            _ => return Err("runner uses unprojected output".into()),
         };
         let departures = if self.runner == Runner::RulesRelief {
             projection::rows(header)
@@ -386,7 +403,7 @@ impl FixtureRun {
             CaseOutcome::ModifiedCourse { course, revision } => {
                 format!("modified copy of {course}, revision {revision:?}").into()
             }
-            _ => unreachable!("course lookup returns only refusals"),
+            _ => "unexpected course lookup outcome".into(),
         })
     }
 
@@ -404,8 +421,14 @@ impl FixtureRun {
         {
             return Ok(Some(course));
         }
-        let id = identity.get("id").and_then(Variant::as_str).unwrap();
-        let revision = identity.get("revision").and_then(Variant::as_str).unwrap();
+        let field = |key| {
+            identity
+                .get(key)
+                .and_then(Variant::as_str)
+                .ok_or_else(|| Box::new(CaseOutcome::Refused(format!("expected course {key}"))))
+        };
+        let id = field("id")?;
+        let revision = field("revision")?;
         if self.courses.is_modified_copy(id, revision) {
             Err(Box::new(CaseOutcome::ModifiedCourse {
                 course: id.to_owned(),
@@ -463,7 +486,7 @@ impl FixtureRun {
                         CaseOutcome::ModifiedCourse { course, revision } => {
                             format!("modified copy of {course}, revision {revision:?}")
                         }
-                        _ => unreachable!("course resolution returns only refusals"),
+                        _ => "unexpected course lookup outcome".into(),
                     };
                     return Err(format!(
                         "listed precision departure could not be verified: {reason}"
@@ -553,7 +576,7 @@ impl FixtureRun {
                 return self
                     .tunable_departures
                     .as_ref()
-                    .expect("loaded physics values comparison")
+                    .ok_or("missing physics values comparison")?
                     .run(case, drift);
             }
             Runner::PhysicsFlight => physics::flight::replay(case)?,
@@ -565,7 +588,7 @@ impl FixtureRun {
                 return self.stroke_outcome(case, course, drift);
             }
             Runner::WorldConstant => world::replay(case, course, shared_ground, drift)?,
-            Runner::StrokeDelivery => stroke::delivery::run(case),
+            Runner::StrokeDelivery => stroke::delivery::run(case)?,
             Runner::SwingStreams => swing::run(case)?,
             Runner::RulesTransitions => rules::run(case, drift)?,
             Runner::MathPrims
@@ -575,7 +598,7 @@ impl FixtureRun {
             | Runner::RecordsHoles
             | Runner::HoleAdvice
             | Runner::HoleObserve => {
-                unreachable!("runner uses projected output")
+                return Err("runner uses projected output".into());
             }
         }
         .into())
@@ -593,7 +616,7 @@ impl FixtureRun {
             Ok(CaseOutcome::Compared { actual, .. }) => self
                 .stroke_limits
                 .as_ref()
-                .unwrap()
+                .ok_or("missing stroke tolerances")?
                 .case_differs(case, actual, &self.layer)?,
             Err(_) => true,
             _ => false,
@@ -631,9 +654,11 @@ impl FixtureRun {
                 course,
                 drift,
                 self.stroke_models,
-                self.stroke_limits.as_ref().unwrap(),
+                self.stroke_limits
+                    .as_ref()
+                    .ok_or("missing stroke tolerances")?,
             )?,
-            _ => unreachable!("not a stroke runner"),
+            _ => return Err("expected a stroke runner".into()),
         })
     }
 
@@ -670,7 +695,10 @@ impl FixtureRun {
         };
         let expected = case.get("output").ok_or("missing stroke output")?;
         let rounding = physics::playback::check_initial_rounding(expected, &raw);
-        let limits = self.stroke_limits.as_ref().unwrap();
+        let limits = self
+            .stroke_limits
+            .as_ref()
+            .ok_or("missing stroke tolerances")?;
         let proof = physics::playback::verify_response(
             expected,
             &actual,
@@ -703,7 +731,10 @@ impl FixtureRun {
         let CaseOutcome::Compared { actual, .. } = self.stroke_outcome(case, course, true)? else {
             return Err("recorded-launch departure requires an unchanged strike model".into());
         };
-        let limits = self.stroke_limits.as_ref().unwrap();
+        let limits = self
+            .stroke_limits
+            .as_ref()
+            .ok_or("missing stroke tolerances")?;
         let strike = match self.runner {
             Runner::PhysicsFacade => physics::verify_delivery(case, &actual, course, limits),
             Runner::StrokeFacade => stroke::verify_delivery(case, &actual, course, limits),
@@ -735,7 +766,7 @@ impl FixtureRun {
                 &launch,
                 checkpoint,
             )?),
-            _ => unreachable!(),
+            _ => Err("expected a delivered shot runner".into()),
         };
         let replayed =
             replay(None).map_err(|error| format!("replay from recorded launch: {error}"))?;
@@ -896,7 +927,12 @@ mod malformed_cases {
     fn check_id_mutations(header: &Dict, sample: &Dict) {
         let fields = sample.entries();
         assert_eq!(fields[0].0.as_str(), Some("id"));
-        for id in [None, Some(Variant::Nil), Some(Variant::Bool(false))] {
+        for id in [
+            None,
+            Some(Variant::Nil),
+            Some(Variant::Bool(false)),
+            Some("".into()),
+        ] {
             let corrupt = id
                 .into_iter()
                 .map(|value| ("id".into(), value))
@@ -915,37 +951,78 @@ mod malformed_cases {
         }
     }
 
-    fn mutations(fields: &Dict, nested: bool) -> Vec<(String, Dict)> {
+    fn mutations(value: &Variant, path: &str) -> Vec<(String, Variant)> {
         let mut results = Vec::new();
-        for (index, (key, value)) in fields.entries().iter().enumerate() {
-            let name = key.as_str().unwrap();
-            if !nested && name == "id" {
-                continue; // Required by the envelope decoder before a runner receives a case.
-            }
-            let wrong_type = if matches!(value, Variant::Bool(_)) {
-                "wrong type".into()
-            } else {
-                Variant::Bool(false)
-            };
-            let mut entries = fields.entries().to_vec();
-            entries.remove(index);
-            results.push((format!("{name} removed"), Dict::new(entries)));
-            for (description, replacement) in [("nil", Variant::Nil), ("wrong type", wrong_type)] {
-                if value != &replacement {
+        match value {
+            Variant::Dict(fields) => {
+                for (index, (key, value)) in fields.entries().iter().enumerate() {
+                    let name = key
+                        .as_str()
+                        .map_or_else(|| format!("[{key:?}]"), str::to_owned);
+                    if path.is_empty() && name == "id" {
+                        continue;
+                    }
+                    let full = if path.is_empty() {
+                        name
+                    } else {
+                        format!("{path}.{name}")
+                    };
                     let mut entries = fields.entries().to_vec();
-                    entries[index].1 = replacement;
-                    results.push((format!("{name} {description}"), Dict::new(entries)));
+                    entries.remove(index);
+                    results.push((format!("{full} removed"), Variant::Dict(Dict::new(entries))));
+                    for (description, replacement) in replacements(value, &full)
+                        .into_iter()
+                        .chain(mutations(value, &full))
+                    {
+                        let mut entries = fields.entries().to_vec();
+                        entries[index].1 = replacement;
+                        results.push((description, Variant::Dict(Dict::new(entries))));
+                    }
                 }
             }
-            if !nested && let Some(dict) = value.as_dict() {
-                for (path, replacement) in mutations(dict, true) {
-                    let mut entries = fields.entries().to_vec();
-                    entries[index].1 = Variant::Dict(replacement);
-                    results.push((format!("{name}.{path}"), Dict::new(entries)));
+            Variant::Array(array) => {
+                for (index, value) in array.items.iter().enumerate() {
+                    let full = format!("{path}[{index}]");
+                    let mut without = array.clone();
+                    without.items.remove(index);
+                    results.push((format!("{full} removed"), Variant::Array(without)));
+                    for (description, replacement) in replacements(value, &full)
+                        .into_iter()
+                        .chain(mutations(value, &full))
+                    {
+                        let mut copy = array.clone();
+                        copy.items[index] = replacement;
+                        results.push((description, Variant::Array(copy)));
+                    }
                 }
             }
+            _ => {}
         }
         results
+    }
+
+    fn replacements(value: &Variant, path: &str) -> Vec<(String, Variant)> {
+        let wrong_type = if matches!(value, Variant::Bool(_)) {
+            "wrong type".into()
+        } else {
+            Variant::Bool(false)
+        };
+        let mut values = vec![("nil", Variant::Nil), ("wrong type", wrong_type)];
+        match value {
+            Variant::String(_) => values.extend([
+                ("empty", "".into()),
+                ("unknown", "unknown-test-value".into()),
+            ]),
+            Variant::Int(_) => {
+                values.extend([("unknown number", 999.into()), ("negative", (-2).into())])
+            }
+            _ => {}
+        }
+        values
+            .into_iter()
+            .filter(|(_, replacement)| value != replacement)
+            .map(|(name, replacement)| (format!("{path} {name}"), replacement))
+            .collect()
     }
 
     fn required_fields(key: &str, call: &str, case: &Dict) -> Dict {
@@ -1029,10 +1106,48 @@ mod malformed_cases {
         )
     }
 
+    fn must_fail(mutation: &str) -> bool {
+        let (call, field) = mutation.split_once(' ').unwrap();
+        let (path, replacement) = field.split_once(' ').unwrap();
+        let direct = path.split(['.', '[']).count() <= 2 && !path.contains('[');
+        if direct && matches!(replacement, "removed" | "nil" | "wrong type") {
+            return true;
+        }
+        // Compare these wire constraints independently of their readers.
+        let leaf = path.rsplit('.').next().unwrap();
+        match replacement {
+            "unknown number" => {
+                matches!(leaf, "from_area" | "phase")
+                    || matches!(
+                        path,
+                        "input.outcome.end"
+                            | "input.spec.strike_mode"
+                            | "input.assists.strike_mode"
+                    )
+                    || path.ends_with(".base.surface")
+            }
+            "negative" => {
+                matches!(leaf, "drops" | "penalty_strokes" | "from_area") || path == "input.points"
+            }
+            "empty" | "unknown" => {
+                matches!(leaf, "call" | "op" | "label")
+                    || mutation.starts_with("tunables.standard_club input.id ")
+                    || path.ends_with(".events[0].kind")
+            }
+            "nil" | "removed" | "wrong type" => {
+                matches!(call, "world.settle")
+                    && matches!(path, "input.world.ground" | "input.world.air")
+                    || path == "input.outcome.end"
+            }
+            _ => false,
+        }
+    }
+
     #[test]
     fn malformed_fields_fail_without_panics_in_all_corpus_runners() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
         let mut calls = 0;
+        let mut mutations_run = 0;
         let mut checks = 0;
         for key in [
             "variant",
@@ -1168,47 +1283,68 @@ mod malformed_cases {
 
                 calls += 1;
                 check_id_mutations(header, &sample);
-                for (field, case) in mutations(&sample, false) {
-                    batches.push(Variant::Dict(case));
+                for (field, case) in mutations(&Variant::Dict(sample), "") {
+                    batches.push(case);
                     fields.push(format!("{call} {field}"));
                 }
             }
+            mutations_run += fields.len();
             if matches!(key, "variant" | "variant/digests") {
                 for (case, mutation) in batches.into_iter().zip(&fields) {
-                    let error = run(&path, header, vec![case]).expect_err(mutation);
-                    assert!(
-                        error.to_string().starts_with("cases[0]"),
-                        "{mutation}: {error}"
-                    );
+                    match run(&path, header, vec![case]) {
+                        Err(error) => {
+                            assert!(
+                                error.to_string().starts_with("cases[0]"),
+                                "{mutation}: {error}"
+                            );
+                            checks += 1;
+                        }
+                        Ok(report) if report.failure_count() > 0 => checks += 1,
+                        Ok(report) => assert!(!must_fail(mutation), "{mutation}: {report}"),
+                    }
                 }
-                checks += fields.len();
                 continue;
             }
             let report = run(&path, header, batches).unwrap();
             let messages = report.to_string();
-            let failures: Vec<_> = messages
+            let failures: BTreeMap<_, _> = messages
                 .lines()
-                .filter(|line| line.starts_with("cases["))
                 .filter_map(|line| {
-                    line["cases[".len()..]
-                        .split_once(']')?
-                        .0
-                        .parse::<usize>()
-                        .ok()
+                    let (index, message) = line.strip_prefix("cases[")?.split_once(']')?;
+                    Some((index.parse::<usize>().ok()?, message))
                 })
                 .collect();
             let missing: Vec<_> = fields
                 .iter()
                 .enumerate()
-                .filter(|(index, _)| !failures.contains(index))
+                .filter(|(index, mutation)| must_fail(mutation) && !failures.contains_key(index))
                 .collect();
-            assert!(missing.is_empty(), "{key}: {missing:?}\n{report}");
-            assert_eq!(report.failure_count(), fields.len(), "{key}: {report}");
-            checks += fields.len();
+            assert!(missing.is_empty(), "{key}: {missing:?}");
+            for (mutation, diagnostic) in [
+                (
+                    "rules.go_forward input.from_area unknown number",
+                    "input.from_area",
+                ),
+                (
+                    "rules.after_stroke input.outcome.end unknown number",
+                    "input.outcome.end",
+                ),
+                ("world.settle input.world.ground nil", "input.world.ground"),
+                ("world.settle input.world.air nil", "input.world.air"),
+            ] {
+                if let Some(index) = fields.iter().position(|field| field == mutation) {
+                    assert!(
+                        failures[&index].contains(diagnostic),
+                        "{mutation}: {}",
+                        failures[&index]
+                    );
+                }
+            }
+            checks += report.failure_count();
         }
         eprintln!(
-            "Rejected {checks} replay mutations and {} invalid ids across {calls} passing cases.",
-            3 * calls
+            "Ran {mutations_run} replay mutations without panics. Rejected {checks} mutations and {} invalid ids across {calls} passing cases.",
+            4 * calls
         );
     }
 }

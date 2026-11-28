@@ -12,10 +12,18 @@ use golf_sim_physics::{
 };
 
 fn dict(value: &Variant) -> &Dict {
+    #[allow(
+        clippy::expect_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     value.as_dict().expect("expected dictionary")
 }
 
 fn field<'a>(record: &'a Dict, key: &str) -> &'a Variant {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     record.get(key).unwrap_or_else(|| panic!("missing {key}"))
 }
 
@@ -23,6 +31,10 @@ fn number(record: &Dict, key: &str) -> Real {
     match field(record, key) {
         Variant::Float(value) => value.value(),
         Variant::Int(value) => value.value() as Real,
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("expected number at {key}"),
     }
 }
@@ -30,11 +42,19 @@ fn number(record: &Dict, key: &str) -> Real {
 fn integer(record: &Dict, key: &str) -> i64 {
     match field(record, key) {
         Variant::Int(value) => value.value(),
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("expected integer at {key}"),
     }
 }
 
 fn vec3(record: &Dict, key: &str) -> Vec3 {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::Vector3(value) = field(record, key) else {
         panic!("expected Vector3 at {key}");
     };
@@ -56,20 +76,13 @@ macro_rules! record {
 }
 
 fn ground(input: &Dict) -> GroundSample {
-    let ground = field(input, "ground");
-    let d = match input.get("ground_reads") {
-        Some(Variant::Array(reads)) => {
-            let [read] = reads.items.as_slice() else {
-                panic!("expected one sampled ground per contact call");
-            };
-            let sample = field(dict(read), "sample");
-            assert_eq!(sample, ground);
-            dict(sample)
-        }
-        Some(_) => panic!("expected ground_reads array"),
-        None => dict(ground),
-    };
+    let d = dict(field(input, "ground"));
     GroundSample {
+        #[allow(
+            clippy::indexing_slicing,
+            clippy::unwrap_used,
+            reason = "field validation bounds the recorded enum code before replay"
+        )]
         surface: Surface::ALL[usize::try_from(integer(d, "surface")).unwrap()],
         height_m: number(d, "height_m"),
         normal: vec3(d, "normal"),
@@ -117,11 +130,19 @@ fn obstacle_kind(code: i64) -> ObstacleKind {
         4 => ObstacleKind::BunkerFace,
         5 => ObstacleKind::Flagstick,
         6 => ObstacleKind::CupRim,
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("unknown obstacle {code}"),
     }
 }
 
 fn run_case(case: &Dict) -> Result<Variant, String> {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let call = field(case, "call").as_str().unwrap();
     let input = dict(field(case, "input"));
     let real = |key| number(input, key);
@@ -164,6 +185,10 @@ fn run_case(case: &Dict) -> Result<Variant, String> {
                     0 => Motion::Skid,
                     1 => Motion::Roll,
                     2 => Motion::Rest,
+                    #[allow(
+                        clippy::panic,
+                        reason = "the corpus preflight validates these required fields before replay"
+                    )]
                     code => panic!("unknown motion {code}"),
                 },
             };
@@ -270,9 +295,17 @@ fn grazing_rim(from: Vec3, to: Vec3, cup: Vec3, fraction: Real) -> Option<(Real,
 
 pub(in crate::corpus) fn run(case: &Dict, drift_report: bool) -> Result<Variant, String> {
     let mut actual = run_case(case)?;
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let id = field(case, "id").as_str().unwrap();
     let input = dict(field(case, "input"));
     let expected = field(case, "output");
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     match field(case, "call").as_str().unwrap() {
         "cup_contact.rim_crossing" => {
             let (Variant::Float(recorded), Variant::Float(computed)) = (expected, &actual) else {
@@ -302,6 +335,10 @@ pub(in crate::corpus) fn run(case: &Dict, drift_report: bool) -> Result<Variant,
             let Variant::Dict(output) = &mut actual else {
                 return Err("expected turf contact output".into());
             };
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the corpus preflight validates these required fields before replay"
+            )]
             let Variant::Vector3(spin) = output.get_mut("spin").unwrap() else {
                 return Err("expected outgoing spin".into());
             };

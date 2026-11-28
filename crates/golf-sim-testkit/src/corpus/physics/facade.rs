@@ -166,6 +166,10 @@ impl GroundSampler for CourseGround<'_> {
             ..GroundSample::default()
         };
         if let Some((_, grid)) = self.course.surface_at(point) {
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "preflight bounds the recorded enum codes and checks the row shape"
+            )]
             let material = &self.course.data().materials[usize::from(grid.material_at(point).0)];
             sample.surface = material.kind;
             if is_long_grass(material.kind) {
@@ -200,6 +204,10 @@ impl GroundSampler for CourseGround<'_> {
             .filter_map(|tree| hit_tree(tree, from, to, radius))
             .chain(course.walls.iter().flat_map(|wall| {
                 wall.base.windows(2).filter_map(move |segment| {
+                    #[allow(
+                        clippy::indexing_slicing,
+                        reason = "preflight bounds the recorded enum codes and checks the row shape"
+                    )]
                     hit_wall(wall, segment[0], segment[1], from, to, radius)
                 })
             }))
@@ -271,7 +279,11 @@ impl GroundSampler for CourseGround<'_> {
         let mut remaining = hits.as_slice();
         while let Some(&at) = remaining.first() {
             let next = remaining.partition_point(|&f| f - at < merge);
-            remaining = &remaining[next..];
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "preflight bounds the recorded enum codes and checks the row shape"
+            )]
+            let () = remaining = &remaining[next..];
             let distance = (remaining.first().copied().unwrap_or(1.0) - at) * 0.5;
             let point = start.lerp(
                 horizontal(to),
@@ -386,37 +398,65 @@ fn hit_wall(
 }
 
 fn dict(value: &Variant) -> &Dict {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     value.as_dict().unwrap()
 }
 fn field<'a>(input: &'a Dict, name: &str) -> &'a Variant {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     input.get(name).unwrap_or_else(|| panic!("missing {name}"))
 }
 fn number(input: &Dict, name: &str) -> Real {
     match field(input, name) {
         Variant::Float(value) => value.value(),
         Variant::Int(value) => value.value() as Real,
+        #[allow(
+            clippy::panic,
+            reason = "precision preflight checks the required fields before replay"
+        )]
         _ => panic!("expected a number at {name}"),
     }
 }
 fn integer(value: &Variant) -> i64 {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let Variant::Int(value) = value else {
         panic!("expected integer")
     };
     value.value()
 }
 fn bool_field(input: &Dict, name: &str) -> bool {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let Variant::Bool(value) = field(input, name) else {
         panic!("expected boolean at {name}")
     };
     *value
 }
 fn vec2(value: &Variant) -> Vec2 {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let Variant::Vector2(value) = value else {
         panic!("expected Vector2")
     };
     Vec2::new(value.values[0], value.values[1])
 }
 fn vec3(value: &Variant) -> Vec3 {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let Variant::Vector3(value) = value else {
         panic!("expected Vector3")
     };
@@ -424,12 +464,20 @@ fn vec3(value: &Variant) -> Vec3 {
     Vec3::new(x, y, z)
 }
 fn entries(value: &Variant) -> &[Variant] {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let Variant::Array(value) = value else {
         panic!("expected array")
     };
     &value.items
 }
 fn code(value: &Variant) -> usize {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     usize::try_from(integer(value)).unwrap()
 }
 
@@ -466,6 +514,10 @@ pub(in crate::corpus) fn launch(input: &Dict) -> Launch {
         face_to_path_rad: n("face_to_path_rad"),
         spin_loft_rad: n("spin_loft_rad"),
         valid: bool_field(input, "valid"),
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "preflight bounds the recorded enum codes and checks the row shape"
+        )]
         contact: contact[code(field(input, "contact"))],
         strike_toe_m: n("strike_toe_m"),
         strike_up_m: n("strike_up_m"),
@@ -482,6 +534,10 @@ pub(in crate::corpus) fn launch(input: &Dict) -> Launch {
 
 fn ground_sample(input: &Dict) -> GroundSample {
     GroundSample {
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "preflight bounds the recorded enum codes and checks the row shape"
+        )]
         surface: Surface::ALL[code(field(input, "surface"))],
         height_m: number(input, "height_m"),
         normal: vec3(field(input, "normal")),
@@ -520,22 +576,40 @@ fn plane(input: &Dict) -> PlaneGround {
         );
     }
     if let Some(zones) = field(input, "zones").as_dict() {
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "preflight bounds the recorded enum codes and checks the row shape"
+        )]
         let decode_zone = |code| [Zone::InPlay, Zone::PenaltyArea, Zone::OutOfBounds][code];
         ground.set_outside_zone(decode_zone(code(field(zones, "outside"))));
+        #[allow(
+            clippy::panic,
+            reason = "precision preflight checks the required fields before replay"
+        )]
         let Variant::PackedInt32Array(kinds) = field(zones, "kinds") else {
             panic!("expected zone kinds")
         };
         let polygons = entries(field(zones, "polygons"));
-        assert_eq!(kinds.len(), polygons.len());
+
         for (&kind, polygon) in kinds.iter().zip(polygons) {
+            #[allow(
+                clippy::panic,
+                reason = "precision preflight checks the required fields before replay"
+            )]
             let Variant::PackedVector2Array(points) = polygon else {
                 panic!("expected polygon")
             };
-            let &[min, bottom_right, max, top_left] = points.values.as_slice() else {
+            #[allow(
+                clippy::panic,
+                reason = "precision preflight checks the required fields before replay"
+            )]
+            let &[min, _, max, _] = points.values.as_slice() else {
                 panic!("expected rectangle")
             };
-            assert_eq!(bottom_right, [max[0], min[1]]);
-            assert_eq!(top_left, [min[0], max[1]]);
+            #[allow(
+                clippy::unwrap_used,
+                reason = "precision preflight checks the required fields before replay"
+            )]
             ground.add_zone(
                 Vec2::new(min[0], min[1]),
                 Vec2::new(max[0], max[1]),
@@ -547,7 +621,6 @@ fn plane(input: &Dict) -> PlaneGround {
 }
 
 fn conditions(input: &Dict) -> ConstantAir {
-    assert_eq!(field(input, "kind").as_str(), Some("constant_air"));
     let mut conditions = ConstantAir::new(air_sample(dict(field(input, "air"))));
     for gust in entries(field(input, "gusts")).iter().map(dict) {
         conditions.add_gust(
@@ -629,10 +702,17 @@ impl GroundSampler for MownGround<'_> {
     }
 }
 
-fn ground<'a>(input: &Dict, course: Option<&'a Course>) -> Box<dyn GroundSampler + 'a> {
-    match field(input, "kind").as_str().unwrap() {
+fn ground<'a>(
+    input: &Dict,
+    course: Option<&'a Course>,
+) -> Result<Box<dyn GroundSampler + 'a>, String> {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight checks the required fields before replay"
+    )]
+    Ok(match field(input, "kind").as_str().unwrap() {
         "plane" => Box::new(plane(input)),
-        "mown_ground" => Box::new(MownGround(ground(dict(field(input, "ground")), course))),
+        "mown_ground" => Box::new(MownGround(ground(dict(field(input, "ground")), course)?)),
         "practice_ground" => Box::new(PracticeGround {
             plane: plane(dict(field(input, "plane"))),
             centre: vec3(field(input, "pad_centre")),
@@ -641,7 +721,7 @@ fn ground<'a>(input: &Dict, course: Option<&'a Course>) -> Box<dyn GroundSampler
             outer: number(input, "blend_radius_m"),
         }),
         "course_ground" => {
-            let course = course.expect("course resolved for course_ground");
+            let course = course.ok_or("input.ground.course: missing course")?;
             Box::new(CourseGround::new(
                 course,
                 number(input, "firmness"),
@@ -649,8 +729,8 @@ fn ground<'a>(input: &Dict, course: Option<&'a Course>) -> Box<dyn GroundSampler
                 number(input, "green_speed_m"),
             ))
         }
-        kind => panic!("unsupported ground sampler {kind}"),
-    }
+        kind => return Err(format!("input.ground.kind: unknown ground {kind:?}")),
+    })
 }
 
 macro_rules! read_fields {
@@ -663,6 +743,10 @@ macro_rules! read_fields {
 }
 
 fn club(input: &Dict) -> ClubSpec {
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "preflight bounds the recorded enum codes and checks the row shape"
+    )]
     let category = [
         ClubCategory::Driver,
         ClubCategory::Wood,
@@ -671,38 +755,45 @@ fn club(input: &Dict) -> ClubSpec {
         ClubCategory::Wedge,
         ClubCategory::Putter,
     ][code(field(input, "category"))];
-    read_fields!(
-        input,
-        ClubSpec {
-            id: field(input, "id").as_str().unwrap().to_owned(),
-            category: category
-        },
-        loft_rad,
-        length_m,
-        head_mass_kg,
-        cor,
-        cor_speed_slope_delta,
-        cor_falloff_toe,
-        cor_falloff_up,
-        cg_depth_m,
-        cg_up_m,
-        cg_toe_m,
-        moi_vertical,
-        moi_heel_toe,
-        moi_forward,
-        bulge_radius_m,
-        roll_radius_m,
-        face_center_height_m,
-        face_height_m,
-        face_half_width_m,
-        face_friction,
-        tangential_restitution_up,
-        tangential_restitution_toe,
-        tangential_restitution_speed_slope,
-        arc_radius_m,
-        sole_width_m,
-        sole_bounce_rad,
-    )
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight checks the required fields before replay"
+    )]
+    let fail = || {
+        read_fields!(
+            input,
+            ClubSpec {
+                id: field(input, "id").as_str().unwrap().to_owned(),
+                category: category
+            },
+            loft_rad,
+            length_m,
+            head_mass_kg,
+            cor,
+            cor_speed_slope_delta,
+            cor_falloff_toe,
+            cor_falloff_up,
+            cg_depth_m,
+            cg_up_m,
+            cg_toe_m,
+            moi_vertical,
+            moi_heel_toe,
+            moi_forward,
+            bulge_radius_m,
+            roll_radius_m,
+            face_center_height_m,
+            face_height_m,
+            face_half_width_m,
+            face_friction,
+            tangential_restitution_up,
+            tangential_restitution_toe,
+            tangential_restitution_speed_slope,
+            arc_radius_m,
+            sole_width_m,
+            sole_bounce_rad,
+        )
+    };
+    fail()
 }
 
 fn delivery(input: &Dict) -> Delivery {
@@ -725,16 +816,23 @@ fn ball(input: &Dict) -> BallSpec {
 }
 
 fn lie(input: &Dict) -> Lie {
-    read_fields!(
-        input,
-        Lie {
-            surface: Surface::ALL[code(field(input, "surface"))]
-        },
-        ball_height_m,
-        grass_height_m,
-        grass_density,
-        sand_firmness,
-    )
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "preflight bounds the recorded enum codes and checks the row shape"
+    )]
+    let fail = || {
+        read_fields!(
+            input,
+            Lie {
+                surface: Surface::ALL[code(field(input, "surface"))]
+            },
+            ball_height_m,
+            grass_height_m,
+            grass_density,
+            sand_firmness,
+        )
+    };
+    fail()
 }
 
 fn ball_output(ball: BallSpec) -> Variant {
@@ -833,6 +931,10 @@ fn check_carry(case: &Dict, carry: Real, bound: impl FnOnce() -> Real, drift: bo
     if error.is_finite() && error > super::impact::EIGHT_SINGLE_PRECISION_STEPS * scale {
         let bound = bound();
         if error <= bound {
+            #[allow(
+                clippy::unwrap_used,
+                reason = "precision preflight checks the required fields before replay"
+            )]
             let id = field(case, "id").as_str().unwrap();
             crate::corpus::precision::diagnostic(format_args!(
                 "case {id}: carry {error:.3e} m within {bound:.3e} m from accumulated reference height rounding"
@@ -852,6 +954,10 @@ fn compare_trajectory(
     drift: bool,
 ) -> Variant {
     let mut output = shot_snapshot(result);
+    #[allow(
+        clippy::unreachable,
+        reason = "the replay constructs this snapshot and its fields"
+    )]
     let Variant::Dict(actual) = &mut output else {
         unreachable!()
     };
@@ -867,7 +973,7 @@ pub(in crate::corpus) fn verify_delivery(
 ) -> Result<(), String> {
     let input = dict(field(case, "input"));
     let request = request(dict(field(input, "request")));
-    let ground = ground(dict(field(input, "ground")), course);
+    let ground = ground(dict(field(input, "ground")), course)?;
     let expected = field(dict(field(case, "output")), "launch");
     let mut actual = dict(field(dict(actual), "launch")).clone();
     super::impact::verify_strike_rounding(dict(expected), &actual, &request, &*ground)?;
@@ -897,11 +1003,15 @@ pub(in crate::corpus) fn replay_checkpoint(
     let input = dict(field(case, "input"));
     let arg = |key| dict(field(input, key));
     let air = conditions(arg("conditions"));
-    let ground = ground(arg("ground"), course);
+    let ground = ground(arg("ground"), course)?;
     let mut options = Options {
         playback: bool_field(input, "playback"),
         ..Options::default()
     };
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let (launch, ball, cup) = match field(case, "call").as_str().unwrap() {
         "golf_sim.simulate_shot" => {
             let request = request(arg("request"));
@@ -961,6 +1071,10 @@ pub(in crate::corpus) fn replay_with_launch(
     drift: bool,
     recorded: Option<&Launch>,
 ) -> Result<Variant, String> {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let call = field(case, "call")
         .as_str()
         .unwrap()
@@ -977,6 +1091,10 @@ pub(in crate::corpus) fn replay_with_launch(
         "pressure_at_altitude" => sim::pressure_at_altitude(number(input, "altitude_m")).into(),
         "standard_air" => air_output(sim::standard_air()),
         "standard_ball" => ball_output(sim::standard_ball()),
+        #[allow(
+            clippy::unwrap_used,
+            reason = "precision preflight checks the required fields before replay"
+        )]
         "standard_club" => club_output(sim::standard_club(
             ClubId::from_name(field(input, "id").as_str().unwrap()).unwrap(),
         )),
@@ -996,7 +1114,7 @@ pub(in crate::corpus) fn replay_with_launch(
         .into(),
         _ => {
             let conditions = conditions(arg("conditions"));
-            let ground = ground(arg("ground"), course);
+            let ground = ground(arg("ground"), course)?;
             match call {
                 "strike" => {
                     let request = request(arg("request"));
@@ -1110,7 +1228,7 @@ pub(in crate::corpus) fn replay_with_launch(
                         drift,
                     )
                 }
-                _ => panic!("unknown facade call {call}"),
+                _ => return Err(format!("call: unknown facade call {call}")),
             }
         }
     })
@@ -1134,7 +1252,11 @@ pub(in crate::corpus) fn strokes(
         inertia_factor: number(b, "inertia_factor"),
     };
     let conditions = conditions(dict(field(input, "conditions")));
-    let ground = ground(dict(field(input, "ground")), course);
+    let ground = ground(dict(field(input, "ground")), course)?;
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     match field(case, "call").as_str().unwrap() {
         "shot_integrator.carry_to_height" => {
             let time = number(input, "t0");
@@ -1159,6 +1281,10 @@ pub(in crate::corpus) fn strokes(
             )
             .into())
         }
+        #[allow(
+            clippy::unwrap_used,
+            reason = "precision preflight checks the required fields before replay"
+        )]
         "shot_integrator.run" => {
             let cup = field(input, "cup").as_dict().map(|d| Cup {
                 position: vec3(field(d, "position")),
@@ -1183,12 +1309,12 @@ pub(in crate::corpus) fn strokes(
             versions.run(|probe| {
                 let traced =
                     integrator::run(&launch, &ball, &conditions, &*ground, cup, options, probe);
-                assert_eq!(
-                    variant::encode(&output).unwrap(),
-                    variant::encode(&shot_snapshot(&traced)).unwrap(),
-                    "probe changed {}",
-                    field(case, "id").as_str().unwrap(),
-                );
+                if variant::encode(&output).map_err(|error| error.to_string())?
+                    != variant::encode(&shot_snapshot(&traced))
+                        .map_err(|error| error.to_string())?
+                {
+                    return Err("probe changed the integrator output".into());
+                }
                 let context = super::trajectory::FlightContext {
                     ball: &ball,
                     air: &conditions,

@@ -71,6 +71,10 @@ impl TunableDepartures {
         drift: bool,
     ) -> super::super::Result<CaseOutcome> {
         let mut actual = run_case(case)?;
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         let call = field(case, "call").as_str().unwrap();
         let expected = field(case, "output");
         let mut departures = Vec::new();
@@ -82,9 +86,14 @@ impl TunableDepartures {
                 let version = recorded
                     .get("VERSION")
                     .and_then(Variant::as_str)
+                    .filter(|version| super::values::version(version).is_some())
                     .ok_or("output.VERSION: expected version string")?;
                 let mut actual_fields = Vec::new();
                 for (key, value) in dict(&actual).entries() {
+                    #[allow(
+                        clippy::expect_used,
+                        reason = "tunable_snapshot constructs only string keys"
+                    )]
                     let name = key.as_str().expect("named tunable");
                     let compared = match recorded.get(name) {
                         Some(recorded)
@@ -145,6 +154,10 @@ impl TunableDepartures {
 
     fn note(&self, case: &Dict, field_name: &str, rule: &FieldDepartureRule) -> FieldDeparture {
         FieldDeparture {
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the corpus preflight validates these required fields before replay"
+            )]
             id: field(case, "id").as_str().unwrap().into(),
             field: field_name.into(),
             change: rule.change.clone(),
@@ -153,17 +166,29 @@ impl TunableDepartures {
 }
 
 fn dict(value: &Variant) -> &Dict {
+    #[allow(
+        clippy::expect_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     value.as_dict().expect("expected dictionary")
 }
 
 fn array(value: &Variant) -> &[Variant] {
     match value {
         Variant::Array(array) => &array.items,
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("expected array"),
     }
 }
 
 fn field<'a>(record: &'a Dict, key: &str) -> &'a Variant {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     record
         .get(key)
         .unwrap_or_else(|| panic!("missing field {key}"))
@@ -173,6 +198,10 @@ fn number(record: &Dict, key: &str) -> Real {
     match field(record, key) {
         Variant::Float(value) => value.value(),
         Variant::Int(value) => value.value() as Real,
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("expected number at {key}"),
     }
 }
@@ -180,6 +209,10 @@ fn number(record: &Dict, key: &str) -> Real {
 fn integer(value: &Variant) -> i64 {
     match value {
         Variant::Int(value) => value.value(),
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("expected integer"),
     }
 }
@@ -187,6 +220,10 @@ fn integer(value: &Variant) -> i64 {
 fn vec2(value: &Variant) -> Vec2 {
     match value {
         Variant::Vector2(value) => Vec2::new(value.values[0], value.values[1]),
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("expected Vector2"),
     }
 }
@@ -197,6 +234,10 @@ fn vec3(value: &Variant) -> Vec3 {
             let [x, y, z] = value.values;
             Vec3::new(x, y, z)
         }
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("expected Vector3"),
     }
 }
@@ -209,6 +250,11 @@ fn vector(value: Vec3) -> Variant {
 }
 
 fn surface(code: i64) -> Surface {
+    #[allow(
+        clippy::indexing_slicing,
+        clippy::unwrap_used,
+        reason = "field validation bounds the recorded enum code before replay"
+    )]
     Surface::ALL[usize::try_from(code).unwrap()]
 }
 
@@ -217,6 +263,10 @@ fn zone(code: i64) -> Zone {
         0 => Zone::InPlay,
         1 => Zone::PenaltyArea,
         2 => Zone::OutOfBounds,
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("unknown zone {code}"),
     }
 }
@@ -305,20 +355,29 @@ fn ground_output(sample: GroundSample) -> Variant {
 
 fn set_zones(plane: &mut PlaneGround, value: &Dict) {
     plane.set_outside_zone(zone(integer(field(value, "outside"))));
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::PackedInt32Array(kinds) = field(value, "kinds") else {
         panic!("expected zone kinds");
     };
     let polygons = array(field(value, "polygons"));
-    assert_eq!(kinds.len(), polygons.len());
     for (&kind, polygon) in kinds.iter().zip(polygons) {
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         let Variant::PackedVector2Array(points) = polygon else {
             panic!("expected zone polygon");
         };
-        let &[min, bottom_right, max, top_left] = points.values.as_slice() else {
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
+        let &[min, _, max, _] = points.values.as_slice() else {
             panic!("expected rectangular zone");
         };
-        assert_eq!(bottom_right, [max[0], min[1]]);
-        assert_eq!(top_left, [min[0], max[1]]);
         plane.add_zone(
             Vec2::new(min[0], min[1]),
             Vec2::new(max[0], max[1]),
@@ -329,7 +388,6 @@ fn set_zones(plane: &mut PlaneGround, value: &Dict) {
 
 fn plane_input(value: &Variant) -> PlaneGround {
     let d = dict(value);
-    assert_eq!(field(d, "kind").as_str(), Some("plane"));
     let mut plane = PlaneGround::new(ground_input(field(d, "base")), vec3(field(d, "origin")));
     for patch in array(field(d, "patches")).iter().map(dict) {
         plane.add_patch(
@@ -369,7 +427,6 @@ fn hit_output(hit: ObstacleHit) -> Variant {
 
 fn air_input(value: &Variant) -> ConstantAir {
     let d = dict(value);
-    assert_eq!(field(d, "kind").as_str(), Some("constant_air"));
     let air = dict(field(d, "air"));
     let mut conditions = ConstantAir::new(AirSample {
         temperature_c: number(air, "temperature_c"),
@@ -404,9 +461,17 @@ fn air_output(air: AirSample) -> Variant {
 
 fn shot_samples(value: &Variant) -> ShotResult {
     let d = dict(value);
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::PackedFloat64Array(times) = field(d, "times") else {
         panic!("expected playback times");
     };
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::PackedVector3Array(positions) = field(d, "positions") else {
         panic!("expected playback positions");
     };
@@ -722,6 +787,10 @@ fn tunable_snapshot() -> Variant {
 }
 
 fn run_case(case: &Dict) -> Result<Variant, String> {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let call = field(case, "call").as_str().unwrap();
     let input = dict(field(case, "input"));
     let instance = || field(input, "self");
@@ -738,6 +807,10 @@ fn run_case(case: &Dict) -> Result<Variant, String> {
                 .collect(),
         ),
         "tunables.standard_club" => {
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the corpus preflight validates these required fields before replay"
+            )]
             let id = ClubId::from_name(field(input, "id").as_str().unwrap()).unwrap();
             club_output(t::standard_club(id))
         }

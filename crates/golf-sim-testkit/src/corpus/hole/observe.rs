@@ -12,48 +12,56 @@ use golf_sim_rules::rulings::Status;
 
 use super::{AddressCase, Fields, Result, id};
 
-pub fn assert_last_stroke(report: Option<&ShotReport>, result: Option<&StrokeResult>, id: &str) {
-    assert_eq!(report.is_some(), result.is_some(), "{id}");
+pub fn check_last_stroke(
+    report: Option<&ShotReport>,
+    result: Option<&StrokeResult>,
+    id: &str,
+) -> Result<()> {
+    if report.is_some() != result.is_some() {
+        return Err(format!("{id}: last stroke visibility differs").into());
+    }
     let Some((report, result)) = report.zip(result) else {
-        return;
+        return Ok(());
     };
     let shot = &result.playback;
-    let launch = shot.launch.unwrap();
-    assert_eq!(report.end, result.outcome.end, "{id}");
-    assert_eq!(report.quality, result.quality, "{id}");
-    assert_eq!(report.fat, result.fat, "{id}");
-    assert_eq!(report.contact, launch.contact, "{id}");
-    assert_eq!(
-        [
-            report.carry.exact_m,
-            report.total.exact_m,
-            report.offline.exact_m,
-            report.total_offline.exact_m,
-            report.apex_m,
-            report.hang_time_s,
-            report.land_angle_rad,
-            report.ball_speed_mps,
-            report.launch_angle_rad,
-            report.spin_rate_rad_s,
-            report.club_speed_mps,
-            report.dynamic_loft_rad,
-        ],
-        [
-            shot.carry_m(),
-            shot.total_m(),
-            shot.carry_side_m(),
-            shot.total_side_m(),
-            shot.apex_height_m(),
-            shot.hang_time_s(),
-            shot.land_angle_rad(),
-            launch.readout.ball_speed_mps,
-            launch.readout.launch_angle_rad,
-            launch.readout.spin_rate_rad_s,
-            launch.club_speed_mps,
-            launch.dynamic_loft_rad,
-        ],
-        "{id}"
-    );
+    let launch = shot.launch.ok_or("last stroke: missing launch")?;
+    if report.end != result.outcome.end
+        || report.quality != result.quality
+        || report.fat != result.fat
+        || report.contact != launch.contact
+    {
+        return Err(format!("{id}: last stroke classification differs").into());
+    }
+    if [
+        report.carry.exact_m,
+        report.total.exact_m,
+        report.offline.exact_m,
+        report.total_offline.exact_m,
+        report.apex_m,
+        report.hang_time_s,
+        report.land_angle_rad,
+        report.ball_speed_mps,
+        report.launch_angle_rad,
+        report.spin_rate_rad_s,
+        report.club_speed_mps,
+        report.dynamic_loft_rad,
+    ] != [
+        shot.carry_m(),
+        shot.total_m(),
+        shot.carry_side_m(),
+        shot.total_side_m(),
+        shot.apex_height_m(),
+        shot.hang_time_s(),
+        shot.land_angle_rad(),
+        launch.readout.ball_speed_mps,
+        launch.readout.launch_angle_rad,
+        launch.readout.spin_rate_rad_s,
+        launch.club_speed_mps,
+        launch.dynamic_loft_rad,
+    ] {
+        return Err(format!("{id}: last stroke numbers differ").into());
+    }
+    Ok(())
 }
 
 struct Comparison<'a> {
@@ -281,7 +289,13 @@ fn compare<'a>(case: &AddressCase<'a>, reading: &Observation) -> Result<Comparis
             ("par", score.par.into()),
             ("length_yd", score.length_yd.into()),
             ("strokes", (score.strokes as i64).into()),
-            ("stroke", (score.next_stroke.unwrap() as i64).into()),
+            (
+                "stroke",
+                (score
+                    .next_stroke
+                    .ok_or("output.hole.stroke: no next stroke")? as i64)
+                    .into(),
+            ),
             ("penalties", (score.penalties as i64).into()),
             ("prompt", (reading.prompt as i64).into()),
             ("provisional", Variant::Bool(score.provisional)),
@@ -427,9 +441,13 @@ fn compare_preview(
             ],
         )?;
         if let Some(yd) = preview.displayed_plays_like_yd {
-            let exact = preview.plays_like_m.unwrap();
+            let exact = preview
+                .plays_like_m
+                .ok_or("output.hud.plays_like_m: missing exact distance")?;
             let step = 5.0 * YARD;
-            assert_eq!(yd / 5, (exact / step).round() as i64, "{}", cmp.id);
+            if yd / 5 != (exact / step).round() as i64 {
+                return Err(format!("{}: displayed plays-like distance differs", cmp.id).into());
+            }
             cmp.rounding(
                 "displayed_plays_like_m",
                 source.number("plays_like_m")?,
@@ -470,12 +488,20 @@ fn compare_preview(
                 return Ok(());
             }
             let range = |p: [Real; 3], start: [Real; 3]| {
-                (Vec3::new(p[0], p[1], p[2]) - Vec3::new(start[0], start[1], start[2])).length()
+                let [x, y, z] = p;
+                let [x0, y0, z0] = start;
+                Vec3::new(x - x0, y - y0, z - z0).length()
             };
-            let rust = range(actual[shared - 1], actual[0]);
-            let oracle = range(reference.values[shared - 1], reference.values[0]);
-            let rust_last = range(*actual.last().unwrap(), actual[0]);
-            let oracle_last = range(*reference.values.last().unwrap(), reference.values[0]);
+            let sample = |points: &[[Real; 3]]| -> Result<(Real, Real)> {
+                let first = *points.first().ok_or("putt_line: no initial sample")?;
+                let shared_sample = *points
+                    .get(shared - 1)
+                    .ok_or("putt_line: no common sample")?;
+                let last = *points.last().ok_or("putt_line: no last sample")?;
+                Ok((range(shared_sample, first), range(last, first)))
+            };
+            let (rust, rust_last) = sample(actual)?;
+            let (oracle, oracle_last) = sample(&reference.values)?;
             if (rust - 0.9).abs() > 0.05
                 || (oracle - 0.9).abs() > 0.05
                 || (rust < 0.9) != (actual.len() > reference.values.len())
@@ -495,8 +521,8 @@ fn compare_preview(
         }
         cmp.field(
             "putt_line",
-            vectors(reference.values[..shared].to_vec()),
-            vectors(actual[..shared].to_vec()),
+            vectors(reference.values.iter().take(shared).copied().collect()),
+            vectors(actual.iter().take(shared).copied().collect()),
         );
     } else if !line.values.is_empty() {
         cmp.field(
@@ -531,10 +557,12 @@ pub(super) fn run(
     case: &AddressCase<'_>,
     last_stroke: Option<&StrokeResult>,
 ) -> super::Result<super::Pair> {
-    let bytes = hole.record().to_bytes().unwrap();
+    let bytes = hole.record().to_bytes()?;
     let reading = hole.observe(case.mode);
-    assert_eq!(hole.record().to_bytes().unwrap(), bytes);
-    assert_last_stroke(reading.last_stroke.as_ref(), last_stroke, id(case.case));
+    if hole.record().to_bytes()? != bytes {
+        return Err("observation changed the record".into());
+    }
+    check_last_stroke(reading.last_stroke.as_ref(), last_stroke, id(case.case))?;
     let comparison = compare(case, &reading)?;
     if let Some(error) = comparison.failure {
         return Err(error.into());

@@ -108,6 +108,10 @@ fn align_tick(
         };
     let period = t::SAMPLE_INTERVAL_S;
     let index = long.times.len() - 2;
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "the preceding sample-count checks bound this index"
+    )]
     let extra = long.times[index];
     let before = rest_short - dt;
     let tick = fm::floor((extra + CLOCK_EPSILON) / period) * period;
@@ -115,7 +119,15 @@ fn align_tick(
         let steps = (stamp - start) / dt;
         steps >= 0.0 && (stamp - (start + steps.round() * dt)).abs() <= CLOCK_EPSILON
     };
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "the preceding sample-count checks bound this index"
+    )]
     let preceding = short.times[short.times.len() - 2];
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "the preceding sample-count checks bound this index"
+    )]
     let preceding_long = long.times[index - 1];
     if !(dt > 0.0
         && (rest_long - extra - dt).abs() <= CLOCK_EPSILON
@@ -134,6 +146,10 @@ fn align_tick(
         return Err(fail());
     }
     let mut shorter = if remove_expected { expected } else { actual }.clone();
+    #[allow(
+        clippy::unreachable,
+        reason = "the preceding playback selection checked the value shape"
+    )]
     let Variant::Dict(shot) = &mut shorter else {
         unreachable!("checked playback dictionary")
     };
@@ -222,6 +238,10 @@ impl Checkpoint {
                         .copied()
                         .map(Real::abs)
                         .fold(1.0, Real::max);
+                    #[allow(
+                        clippy::indexing_slicing,
+                        reason = "the preceding sample-count checks bound this index"
+                    )]
                     Some((value.values[index], scale))
                 }
                 _ => None,
@@ -372,6 +392,10 @@ fn checkpoints(a: &Dict, b: &Dict) -> Vec<Checkpoint> {
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, kind)| *kind)
     };
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "the preceding sample-count checks bound this index"
+    )]
     for checkpoint in &mut result[1..] {
         let is_apex = [&checkpoint.a, &checkpoint.b].iter().any(|event| {
             event.as_dict().and_then(|fields| code(fields, "kind")) == Some(EventKind::Apex as i64)
@@ -659,7 +683,15 @@ fn align_outputs(
         (positions(b_before)?, positions(a_shot)?)
     };
     let index = long.len() - 2;
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "the preceding sample-count checks bound this index"
+    )]
     let midpoint = std::array::from_fn(|axis| (short[index - 1][axis] + short[index][axis]) * 0.5);
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "the preceding sample-count checks bound this index"
+    )]
     limits
         .checkpoint_difference(
             &vector_variant(long[index]),
@@ -674,7 +706,11 @@ fn align_outputs(
                 }
                 let mut output = result.clone();
                 if let Variant::Dict(fields) = &mut output {
-                    *fields.get_mut("playback").unwrap() = shot;
+                    #[allow(
+                        clippy::unwrap_used,
+                        reason = "the preceding playback selection checked the value shape"
+                    )]
+                    let () = *fields.get_mut("playback").unwrap() = shot;
                 }
                 output
             };
@@ -683,6 +719,10 @@ fn align_outputs(
 }
 
 fn include_launch_readouts(points: &mut [Checkpoint], expected: &Dict, actual: &Dict) {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the preceding playback selection checked the value shape"
+    )]
     let launch = points
         .iter_mut()
         .find(|point| point.path == "launch")

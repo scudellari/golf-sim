@@ -30,8 +30,8 @@ mod advice;
 mod observe;
 mod records;
 
-pub use observe::assert_last_stroke;
-pub use records::assert_replays;
+pub use observe::check_last_stroke;
+pub use records::check_replay;
 pub(super) use records::project as records;
 
 struct AddressCase<'a> {
@@ -51,13 +51,17 @@ pub(super) fn addresses(
     drift: bool,
 ) -> Result<Vec<Projected>> {
     let companion = fixture.companion("records/holes")?;
-    let records: BTreeMap<_, _> = rows(companion.as_dict().unwrap())
-        .map(|record| (id(record), record))
-        .collect();
+    let records: BTreeMap<_, _> = rows(
+        companion
+            .as_dict()
+            .ok_or("expected record companion dictionary")?,
+    )
+    .map(|record| (id(record), record))
+    .collect();
     let expected_call = match fixture.runner {
         Runner::HoleAdvice => "hole_session.advice",
         Runner::HoleObserve => "hole_session.view",
-        _ => unreachable!("not an address runner"),
+        _ => return Err("expected an address runner".into()),
     };
     let mut by_record = BTreeMap::<_, Addresses<'_>>::new();
     let mut outputs = BTreeMap::new();
@@ -156,7 +160,7 @@ fn replay_addresses(
         .enumerate()
     {
         let prefix = format!("{}/prefix/{index}", id(source));
-        let action = entry.map(replay_action);
+        let action = entry.map(replay_action).transpose()?;
         if fixture.runner == Runner::HoleAdvice && !drift {
             advice::check_actions(&mut hole, &course, action.as_ref(), &prefix)?;
         }
@@ -233,19 +237,27 @@ fn exact_stroke(facts: &StrokeFacts) -> Action {
     Action::Stroke(choice)
 }
 
-fn replay_action(entry: ReferenceEntry) -> Action {
-    match entry {
+fn relief_option(value: i64) -> Result<golf_sim::action::ReliefOption> {
+    usize::try_from(value)
+        .ok()
+        .and_then(|index| OPTIONS.get(index))
+        .copied()
+        .ok_or_else(|| format!("entries.option: unknown relief option {value}").into())
+}
+
+fn replay_action(entry: ReferenceEntry) -> Result<Action> {
+    Ok(match entry {
         ReferenceEntry::Stroke(facts) => exact_stroke(&facts),
         ReferenceEntry::Decision(decision) => match decision.kind {
             DecisionKind::GoForward => Action::GoForward,
             DecisionKind::Drop => Action::Drop(decision.point),
             DecisionKind::Place => Action::Place(decision.point),
             DecisionKind::Relief => Action::Relief {
-                option: OPTIONS[decision.option as usize],
+                option: relief_option(decision.option)?,
                 footprint: decision.footprint,
             },
         },
-    }
+    })
 }
 
 struct Fields<'a> {

@@ -1,5 +1,17 @@
 //! Tolerances for comparisons with recorded results.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 use std::{
     borrow::Cow,
     cell::OnceCell,
@@ -246,6 +258,10 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn read(path: &Path) -> Result<Self, Error> {
+        #[allow(
+            clippy::unreachable,
+            reason = "the envelope decoder validates the header, rows, and case IDs"
+        )]
         let Variant::Dict(fixture) = corpus::read(path)? else {
             unreachable!("validated corpus dictionary");
         };
@@ -269,6 +285,10 @@ impl Fixture {
     }
 
     fn key(&self) -> &str {
+        #[allow(
+            clippy::expect_used,
+            reason = "the envelope decoder validates the header, rows, and case IDs"
+        )]
         self.fields
             .get("layer")
             .and_then(Variant::as_str)
@@ -283,6 +303,10 @@ impl Fixture {
     }
 
     fn cases(&self) -> impl Iterator<Item = Case<'_>> {
+        #[allow(
+            clippy::unreachable,
+            reason = "the envelope decoder validates the header, rows, and case IDs"
+        )]
         let Some(Variant::Array(cases)) = self.fields.get("cases") else {
             unreachable!("validated corpus cases");
         };
@@ -294,6 +318,10 @@ impl Fixture {
             .map(move |(index, case)| Case {
                 index,
                 layer,
+                #[allow(
+                    clippy::expect_used,
+                    reason = "the envelope decoder validates the header, rows, and case IDs"
+                )]
                 fields: case.as_dict().expect("validated corpus case"),
             })
     }
@@ -307,6 +335,10 @@ struct Case<'a> {
 
 impl Case<'_> {
     fn id(&self) -> &str {
+        #[allow(
+            clippy::expect_used,
+            reason = "the envelope decoder validates the header, rows, and case IDs"
+        )]
         self.fields
             .get("id")
             .and_then(Variant::as_str)
@@ -1190,8 +1222,13 @@ impl Fixture {
                     let mut text = String::new();
                     use fmt::Write;
                     for departure in &report.skipped {
+                        #[allow(clippy::unwrap_used, reason = "writing into a String cannot fail")]
                         writeln!(text, "{departure}").unwrap();
                     }
+                    #[allow(
+                        clippy::indexing_slicing,
+                        reason = "the range starts at a matched string delimiter"
+                    )]
                     text.push_str(&report.failures[0]);
                     text.into()
                 }

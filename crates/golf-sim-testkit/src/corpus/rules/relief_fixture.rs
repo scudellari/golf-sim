@@ -10,7 +10,7 @@ use super::{
     point_value, point3, read_condition, read_kind, read_relief, real, replay,
 };
 
-fn run(call: &str, input: &Dict) -> Variant {
+fn run(call: &str, input: &Dict) -> std::result::Result<Variant, String> {
     let get = |key| field(input, key);
     let area = || read_relief(get("self"));
     let condition = || read_condition(get("self"));
@@ -19,23 +19,27 @@ fn run(call: &str, input: &Dict) -> Variant {
     let plan = || point2(get("point"));
     let radius = || real(get("radius"));
     let position = |value| object([("position", value)]);
-    match call {
+    Ok(match call {
         "relief_area.flat" => position(vector2(relief::flat(point()))),
         "relief_area.back" => vector2(area().back()),
         "relief_area.on_line" => Variant::Bool(area().on_line()),
         "relief_area.penalty" => (area().penalty() as i64).into(),
         "relief_area.reach_m" => area().reach_m().into(),
         "relief_area.outline" => {
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the corpus preflight validates these required fields before replay"
+            )]
             let points = usize::try_from(integer(get("points"))).unwrap();
             position(outline_value(&area().outline(points)))
         }
         "relief_area.accepts_first" => {
-            Variant::Bool(area().accepts_first(point(), &course().legal()))
+            Variant::Bool(area().accepts_first(point(), &course()?.legal()))
         }
         "relief_area.accepts_rest" => {
-            Variant::Bool(area().accepts_rest(point(), point3(get("first")), &course().legal()))
+            Variant::Bool(area().accepts_rest(point(), point3(get("first")), &course()?.legal()))
         }
-        "relief_area.allows" => Variant::Bool(area().allows(point(), &course().legal())),
+        "relief_area.allows" => Variant::Bool(area().allows(point(), &course()?.legal())),
         "abnormal_condition.create" => condition_value(&AbnormalCondition::new(
             read_kind(get("label")),
             outline(get("polygon")),
@@ -65,16 +69,20 @@ fn run(call: &str, input: &Dict) -> Variant {
             let spot = relief::nearest(
                 point3(get("origin")),
                 &read_relief(get("area")),
-                &course().legal(),
+                &course()?.legal(),
             );
             position(point_value(spot.unwrap_or(NO_POINT)))
         }
-        "rules.after_drop" | "rules.place" => replay(call, input),
-        _ => panic!("unexpected call {call}"),
-    }
+        "rules.after_drop" | "rules.place" => return replay(call, input),
+        _ => return Err(format!("call: unexpected relief call {call}")),
+    })
 }
 
 fn point2(value: &Variant) -> Vec2 {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::Vector2(point) = value else {
         panic!("expected a Vector2");
     };
@@ -137,12 +145,13 @@ pub(in crate::corpus) fn project(
                 if uses_generated_stroke(case) {
                     return Ok((output.clone(), Variant::Nil));
                 }
+                super::super::precision::validate_case(super::super::Runner::StrokeFacade, case)?;
                 let course = fixture.resolve_course(case)?;
                 let actual = stroke::facade(case, course.as_deref(), drift)?;
                 return Ok((stroke_positions(output), stroke_positions(&actual)));
             }
 
-            let mut actual = run(call(case), dict(field(case, "input")));
+            let mut actual = run(call(case), dict(field(case, "input")))?;
             let positional = matches!(
                 call(case),
                 "complete_relief.nearest"

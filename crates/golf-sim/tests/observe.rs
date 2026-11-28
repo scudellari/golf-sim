@@ -7,7 +7,7 @@ use golf_sim::{
 };
 use golf_sim_base::{ClubId, Seed, Vec3};
 use golf_sim_course::course::Course;
-use golf_sim_testkit::corpus::{FixtureRun, hole::assert_last_stroke};
+use golf_sim_testkit::corpus::{FixtureRun, hole::check_last_stroke};
 
 #[test]
 fn reference_observation() {
@@ -47,7 +47,7 @@ fn requested_mode_changes_the_readings_and_leaves_the_hole_replayable() {
     let bytes = hole.record().to_bytes().unwrap();
     let tour = hole.observe(Mode::Tour);
     let caddie = hole.observe(Mode::Caddie);
-    assert_last_stroke(tour.last_stroke.as_ref(), step.stroke.as_ref(), "drive");
+    check_last_stroke(tour.last_stroke.as_ref(), step.stroke.as_ref(), "drive").unwrap();
     assert_eq!(caddie.last_stroke, tour.last_stroke);
     assert_eq!(tour.score.strokes, 1);
     assert_eq!(tour.to_flag, caddie.to_flag);

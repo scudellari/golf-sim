@@ -15,14 +15,26 @@ macro_rules! record {
 }
 
 fn field<'a>(dict: &'a Dict, key: &str) -> &'a Variant {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     dict.get(key).unwrap_or_else(|| panic!("missing {key}"))
 }
 
 fn dict(value: &Variant) -> &Dict {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     value.as_dict().unwrap()
 }
 
 fn items(value: &Variant) -> &[Variant] {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::Array(array) = value else {
         panic!("expected an array");
     };
@@ -30,6 +42,10 @@ fn items(value: &Variant) -> &[Variant] {
 }
 
 fn integer(input: &Dict, key: &str) -> i64 {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::Int(value) = field(input, key) else {
         panic!("expected an integer at {key}");
     };
@@ -40,11 +56,19 @@ fn number(input: &Dict, key: &str) -> Real {
     match field(input, key) {
         Variant::Float(value) => value.value(),
         Variant::Int(value) => value.value() as Real,
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("expected a number at {key}"),
     }
 }
 
 fn vec2(input: &Dict, key: &str) -> Vec2 {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::Vector2(vector) = field(input, key) else {
         panic!("expected a Vector2 at {key}");
     };
@@ -73,6 +97,10 @@ fn spec(input: &Dict) -> SwingSpec {
         strike_mode: match integer(input, "strike_mode") {
             0 => StrikeMode::Reticle,
             1 => StrikeMode::None,
+            #[allow(
+                clippy::panic,
+                reason = "the corpus preflight validates these required fields before replay"
+            )]
             value => panic!("unknown strike mode {value}"),
         },
         drift_bias_m: vec2(input, "drift_bias_m"),
@@ -80,6 +108,10 @@ fn spec(input: &Dict) -> SwingSpec {
         drift_slide_sd_mps: vec2(input, "drift_slide_sd_mps"),
         steer_vertical: match field(input, "steer_vertical") {
             Variant::Bool(value) => *value,
+            #[allow(
+                clippy::panic,
+                reason = "the corpus preflight validates these required fields before replay"
+            )]
             _ => panic!("expected a boolean at steer_vertical"),
         },
         downswing_slide_gain: number(input, "downswing_slide_gain"),
@@ -111,10 +143,18 @@ impl<'a> Stream<'a> {
 
 fn apply(session: &mut SwingSession, event: &Dict) {
     let time = integer(event, "usec");
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     match field(event, "kind").as_str().unwrap() {
         "press" => session.press(time),
         "steer" => session.steer(time, vec2(event, "delta_m")),
         "advance" => session.advance(time),
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         kind => panic!("unknown event {kind}"),
     }
 }
@@ -193,14 +233,15 @@ fn replay(id: &str, stream: Stream<'_>, expected: &Dict) -> Result<Variant, Stri
     for (index, event) in stream.events.iter().enumerate() {
         let event = dict(event);
         let stamp = integer(event, "usec");
-        while queries
-            .peek()
-            .is_some_and(|query| integer(dict(query), "usec") < stamp)
-        {
-            observe(&session, queries.next().unwrap())?;
+        while let Some(query) = queries.next_if(|query| integer(dict(query), "usec") < stamp) {
+            observe(&session, query)?;
         }
         apply(&mut session, event);
         let close = session.close_usec();
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "the replay checked that states and events have equal lengths"
+        )]
         if close != integer(dict(&states[index]), "close_usec") {
             return Err(format!("{id}: output.states[{index}].close_usec differs"));
         }
@@ -239,7 +280,10 @@ fn replay(id: &str, stream: Stream<'_>, expected: &Dict) -> Result<Variant, Stri
 }
 
 pub(super) fn run(case: &Dict) -> Result<Variant, String> {
-    assert_eq!(field(case, "call").as_str(), Some("session"));
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let id = field(case, "id").as_str().unwrap();
     let stream = Stream::read(dict(field(case, "input")));
     replay(id, stream, dict(field(case, "output")))
@@ -271,7 +315,12 @@ fn at_cadence(stream: &Stream<'_>, end_usec: i64, step: Option<i64>) -> Option<E
     session.execution()
 }
 
-pub fn check_cadence(case: &Dict) {
+pub fn check_cadence(case: &Dict) -> Result<(), String> {
+    super::case_fields::validate(super::Runner::SwingStreams, case)?;
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let id = field(case, "id").as_str().unwrap();
     let stream = Stream::read(dict(field(case, "input")));
     let mut recorded = stream.session();
@@ -281,14 +330,12 @@ pub fn check_cadence(case: &Dict) {
         end_usec = end_usec.max(integer(event, "usec"));
     }
     let expected = recorded.execution();
-    assert_eq!(
-        at_cadence(&stream, end_usec, None),
-        expected,
-        "{id} with no intermediate advances"
-    );
-    assert_eq!(
-        at_cadence(&stream, end_usec, Some(1_000)),
-        expected,
-        "{id} with advances every 1 ms"
-    );
+    for cadence in [None, Some(1_000)] {
+        if at_cadence(&stream, end_usec, cadence) != expected {
+            return Err(format!(
+                "{id}: swing execution differs at cadence {cadence:?}"
+            ));
+        }
+    }
+    Ok(())
 }

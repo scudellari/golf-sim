@@ -39,14 +39,26 @@ macro_rules! record {
 }
 
 pub(super) fn field<'a>(input: &'a Dict, name: &str) -> &'a Variant {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     input.get(name).unwrap_or_else(|| panic!("missing {name}"))
 }
 
 pub(super) fn dict(value: &Variant) -> &Dict {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     value.as_dict().unwrap()
 }
 
 fn items(value: &Variant) -> &[Variant] {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let Variant::Array(array) = value else {
         panic!("expected an array");
     };
@@ -54,6 +66,10 @@ fn items(value: &Variant) -> &[Variant] {
 }
 
 fn integer(value: &Variant) -> i64 {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let Variant::Int(number) = value else {
         panic!("expected an integer");
     };
@@ -61,6 +77,10 @@ fn integer(value: &Variant) -> i64 {
 }
 
 fn code(value: &Variant) -> usize {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     usize::try_from(integer(value)).unwrap()
 }
 
@@ -68,11 +88,19 @@ pub(super) fn number(input: &Dict, name: &str) -> Real {
     match field(input, name) {
         Variant::Int(number) => number.value() as Real,
         Variant::Float(number) => number.value(),
+        #[allow(
+            clippy::panic,
+            reason = "precision preflight checks the required fields before replay"
+        )]
         _ => panic!("expected a number at {name}"),
     }
 }
 
 fn boolean(value: &Variant) -> bool {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let Variant::Bool(value) = value else {
         panic!("expected a boolean");
     };
@@ -80,6 +108,10 @@ fn boolean(value: &Variant) -> bool {
 }
 
 fn vector2(value: &Variant) -> Vec2 {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let Variant::Vector2(vector) = value else {
         panic!("expected a Vector2");
     };
@@ -88,6 +120,10 @@ fn vector2(value: &Variant) -> Vec2 {
 }
 
 pub(super) fn vector3(value: &Variant) -> Vec3 {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let Variant::Vector3(vector) = value else {
         panic!("expected a Vector3");
     };
@@ -109,12 +145,24 @@ fn array(values: impl IntoIterator<Item = Variant>) -> Variant {
 fn ball_lie(input: &Dict) -> BallLie {
     BallLie {
         spot: vector3(field(input, "spot")),
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "preflight bounds the recorded enum codes and checks the row shape"
+        )]
         surface: Surface::ALL[code(field(input, "surface"))],
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "preflight bounds the recorded enum codes and checks the row shape"
+        )]
         sit: [Sit::Up, Sit::Normal, Sit::Down][code(field(input, "sit"))],
         ball_height_m: number(input, "ball_height_m"),
         grass_height_m: number(input, "grass_height_m"),
         grass_density: number(input, "grass_density"),
         sand_firmness: number(input, "sand_firmness"),
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "preflight bounds the recorded enum codes and checks the row shape"
+        )]
         divot: [
             DivotLie::None,
             DivotLie::Fresh,
@@ -194,6 +242,10 @@ pub(super) fn stroke_input(input: &Dict) -> StrokeInput {
     let address = dict(field(input, "address"));
     StrokeInput {
         delivery: DeliveryInput {
+            #[allow(
+                clippy::unwrap_used,
+                reason = "precision preflight checks the required fields before replay"
+            )]
             club: ClubId::from_name(field(input, "club_id").as_str().unwrap()).unwrap(),
             address: Address::from_dict(address),
             lie: AddressLie {
@@ -201,8 +253,20 @@ pub(super) fn stroke_input(input: &Dict) -> StrokeInput {
                 slope_along_rad: number(lie, "slope_along_rad"),
                 slope_across_rad: number(lie, "slope_across_rad"),
                 ball_slope_along_rad: number(lie, "ball_slope_along_rad"),
+                #[allow(
+                    clippy::indexing_slicing,
+                    reason = "preflight bounds the recorded enum codes and checks the row shape"
+                )]
                 lead_foot_surface: Surface::ALL[code(field(lie, "lead_foot_surface"))],
+                #[allow(
+                    clippy::indexing_slicing,
+                    reason = "preflight bounds the recorded enum codes and checks the row shape"
+                )]
                 trail_foot_surface: Surface::ALL[code(field(lie, "trail_foot_surface"))],
+                #[allow(
+                    clippy::indexing_slicing,
+                    reason = "preflight bounds the recorded enum codes and checks the row shape"
+                )]
                 club_entry_surface: Surface::ALL[code(field(lie, "club_entry_surface"))],
             },
             attempt_seed: Seed(integer(field(input, "attempt_seed"))),
@@ -322,6 +386,10 @@ fn lie_snapshot(lie: BallLie) -> Variant {
 
 fn replay(case: &Dict, world: &World<'_>, probe: &mut impl Probe) -> Variant {
     let args = dict(field(case, "input"));
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let call = field(case, "call").as_str().unwrap();
     match call {
         "stroke.drop" => {
@@ -349,6 +417,10 @@ fn replay(case: &Dict, world: &World<'_>, probe: &mut impl Probe) -> Variant {
                         &input,
                         Assists {
                             window_scale: number(assists, "window_scale"),
+                            #[allow(
+                                clippy::indexing_slicing,
+                                reason = "preflight bounds the recorded enum codes and checks the row shape"
+                            )]
                             strike_mode: [StrikeMode::Reticle, StrikeMode::None]
                                 [code(field(assists, "strike_mode"))],
                         },
@@ -370,6 +442,10 @@ fn replay(case: &Dict, world: &World<'_>, probe: &mut impl Probe) -> Variant {
                         stock.as_ref(),
                     ))
                 }
+                #[allow(
+                    clippy::panic,
+                    reason = "precision preflight checks the required fields before replay"
+                )]
                 _ => panic!("unknown stroke call {call}"),
             }
         }
@@ -379,6 +455,10 @@ fn replay(case: &Dict, world: &World<'_>, probe: &mut impl Probe) -> Variant {
 const SINGLE_STEP: Real = 1.0 / 8_388_608.0;
 
 pub(super) fn fields_mut(value: &mut Variant) -> &mut Dict {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight checks the required fields before replay"
+    )]
     let Variant::Dict(dict) = value else {
         panic!("expected a dictionary");
     };
@@ -451,7 +531,11 @@ impl DerivedChecks<'_> {
                 self.id
             ));
             if !self.drift {
-                *actual.get_mut(key).unwrap() = field(expected, key).clone();
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the replay constructs this snapshot and its fields"
+                )]
+                let () = *actual.get_mut(key).unwrap() = field(expected, key).clone();
             }
         }
     }
@@ -524,7 +608,11 @@ impl DerivedChecks<'_> {
             .into_iter()
             .any(|(a, b)| exceeds_default(a, b, scale));
         if needs_check && !self.drift {
-            *actual.get_mut(key).unwrap() = field(expected, key).clone();
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the replay constructs this snapshot and its fields"
+            )]
+            let () = *actual.get_mut(key).unwrap() = field(expected, key).clone();
         }
         needs_check
     }
@@ -559,6 +647,10 @@ impl DerivedChecks<'_> {
         );
 
         let expected_marks = items(field(expected, "marks"));
+        #[allow(
+            clippy::panic,
+            reason = "precision preflight checks the required fields before replay"
+        )]
         let Some(Variant::Array(actual_marks)) = actual.get_mut("marks") else {
             panic!("expected wear marks");
         };
@@ -699,6 +791,10 @@ pub(in crate::corpus) fn verify_delivery(
         false,
     )?;
     let mut checks = DerivedChecks {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "precision preflight checks the required fields before replay"
+        )]
         id: field(case, "id").as_str().unwrap(),
         drift: false,
         failure: None,
@@ -733,12 +829,20 @@ fn check_derived_fields(
     model_departure: bool,
 ) -> Result<(), String> {
     let mut checks = DerivedChecks {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "precision preflight checks the required fields before replay"
+        )]
         id: field(case, "id").as_str().unwrap(),
         drift,
         failure: None,
     };
     let expected = dict(field(case, "output"));
     let actual = fields_mut(actual);
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the replay constructs this snapshot and its fields"
+    )]
     match field(case, "call").as_str().unwrap() {
         "stroke.launch" => {
             let args = dict(field(case, "input"));
@@ -757,6 +861,10 @@ fn check_derived_fields(
         "stroke.play" => {
             let expected_shot = dict(field(expected, "playback"));
             if !model_departure {
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the replay constructs this snapshot and its fields"
+                )]
                 let mut outcome =
                     std::mem::replace(actual.get_mut("outcome").unwrap(), Variant::Nil);
                 checks.outcome(
@@ -765,11 +873,19 @@ fn check_derived_fields(
                     expected_shot,
                     dict(field(actual, "playback")),
                 );
-                *actual.get_mut("outcome").unwrap() = outcome;
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the replay constructs this snapshot and its fields"
+                )]
+                let () = *actual.get_mut("outcome").unwrap() = outcome;
             }
             let args = dict(field(case, "input"));
             let input = stroke_input(dict(field(args, "input")));
             let request = impact_request(&input, execution(dict(field(args, "execution"))), true);
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the replay constructs this snapshot and its fields"
+            )]
             let playback = fields_mut(actual.get_mut("playback").unwrap());
             crate::corpus::physics::impact::compare_shot_launch(
                 expected_shot,
@@ -858,6 +974,10 @@ pub(in crate::corpus) fn run_with_model(
         CaseOutcome::ModelDeparture { actual, .. } => {
             check_derived_fields(case, &world, actual, drift, true)?;
         }
+        #[allow(
+            clippy::unreachable,
+            reason = "the replay constructs this snapshot and its fields"
+        )]
         _ => unreachable!("a replay produces a comparison"),
     }
     Ok(outcome)
@@ -912,12 +1032,20 @@ pub(in crate::corpus) fn replay_from_launch(
     })?;
     if let CaseOutcome::Compared { actual, .. } = &mut outcome {
         let mut checks = DerivedChecks {
+            #[allow(
+                clippy::unwrap_used,
+                reason = "precision preflight checks the required fields before replay"
+            )]
             id: field(case, "id").as_str().unwrap(),
             drift: false,
             failure: None,
         };
         let expected = dict(field(case, "output"));
         let actual = fields_mut(actual);
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the replay constructs this snapshot and its fields"
+        )]
         let mut interpreted = std::mem::replace(actual.get_mut("outcome").unwrap(), Variant::Nil);
         checks.outcome(
             dict(field(expected, "outcome")),
@@ -925,7 +1053,11 @@ pub(in crate::corpus) fn replay_from_launch(
             dict(field(expected, "playback")),
             dict(field(actual, "playback")),
         );
-        *actual.get_mut("outcome").unwrap() = interpreted;
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the replay constructs this snapshot and its fields"
+        )]
+        let () = *actual.get_mut("outcome").unwrap() = interpreted;
         if let Some(failure) = checks.failure {
             return Err(failure);
         }

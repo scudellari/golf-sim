@@ -25,14 +25,26 @@ macro_rules! record {
 }
 
 fn field<'a>(input: &'a Dict, name: &str) -> &'a Variant {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     input.get(name).unwrap_or_else(|| panic!("missing {name}"))
 }
 
 fn dict(value: &Variant) -> &Dict {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     value.as_dict().unwrap()
 }
 
 fn items(value: &Variant) -> &[Variant] {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::Array(array) = value else {
         panic!("expected an array");
     };
@@ -40,6 +52,10 @@ fn items(value: &Variant) -> &[Variant] {
 }
 
 fn integer(value: &Variant) -> i64 {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::Int(number) = value else {
         panic!("expected an integer");
     };
@@ -47,10 +63,18 @@ fn integer(value: &Variant) -> i64 {
 }
 
 fn code(value: &Variant) -> usize {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     usize::try_from(integer(value)).unwrap()
 }
 
 fn number(input: &Dict, name: &str) -> Real {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::Float(number) = field(input, name) else {
         panic!("expected a float at {name}");
     };
@@ -58,6 +82,10 @@ fn number(input: &Dict, name: &str) -> Real {
 }
 
 fn boolean(value: &Variant) -> bool {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::Bool(value) = value else {
         panic!("expected a boolean");
     };
@@ -98,6 +126,10 @@ fn array(values: impl IntoIterator<Item = Variant>) -> Variant {
 
 fn ground_sample(input: &Dict, path: &str) -> Result<GroundSample, String> {
     Ok(GroundSample {
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "field validation bounds the recorded enum code before replay"
+        )]
         surface: Surface::ALL[code(field(input, "surface"))],
         height_m: number(input, "height_m"),
         normal: vector3(input, "normal", path)?,
@@ -110,7 +142,6 @@ fn ground_sample(input: &Dict, path: &str) -> Result<GroundSample, String> {
 }
 
 fn plane(input: &Dict, path: &str) -> Result<PlaneGround, String> {
-    assert_eq!(field(input, "kind").as_str(), Some("plane"));
     let mut ground = PlaneGround::new(
         ground_sample(dict(field(input, "base")), &format!("{path}.base"))?,
         vector3(input, "origin", path)?,
@@ -139,15 +170,20 @@ fn plane(input: &Dict, path: &str) -> Result<PlaneGround, String> {
     }
     if let Some(zones) = field(input, "zones").as_dict() {
         let kinds = [Zone::InPlay, Zone::PenaltyArea, Zone::OutOfBounds];
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "field validation bounds the recorded enum code before replay"
+        )]
         ground.set_outside_zone(kinds[code(field(zones, "outside"))]);
         let Variant::PackedInt32Array(codes) = field(zones, "kinds") else {
-            panic!("expected zone kinds");
+            return Err(format!("{path}.zones.kinds: expected packed integers"));
         };
         let polygons = items(field(zones, "polygons"));
-        assert_eq!(codes.len(), polygons.len());
         for (index, (&kind, polygon)) in codes.iter().zip(polygons).enumerate() {
             let Variant::PackedVector2Array(polygon) = polygon else {
-                panic!("expected a zone polygon");
+                return Err(format!(
+                    "{path}.zones.polygons[{index}]: expected a packed polygon"
+                ));
             };
             if !polygon
                 .values
@@ -160,10 +196,20 @@ fn plane(input: &Dict, path: &str) -> Result<PlaneGround, String> {
                 ));
             }
             let &[[x0, z0], lower_right, [x1, z1], upper_left] = polygon.values.as_slice() else {
-                panic!("expected a rectangular zone");
+                return Err(format!(
+                    "{path}.zones.polygons[{index}]: expected a rectangular zone"
+                ));
             };
-            assert_eq!(lower_right, [x1, z0]);
-            assert_eq!(upper_left, [x0, z1]);
+            if lower_right != [x1, z0] || upper_left != [x0, z1] {
+                return Err(format!(
+                    "{path}.zones.polygons[{index}]: expected a rectangular zone"
+                ));
+            }
+            #[allow(
+                clippy::indexing_slicing,
+                clippy::unwrap_used,
+                reason = "field validation bounds the recorded enum code before replay"
+            )]
             ground.add_zone(
                 Vec2::new(x0, z0),
                 Vec2::new(x1, z1),
@@ -175,7 +221,6 @@ fn plane(input: &Dict, path: &str) -> Result<PlaneGround, String> {
 }
 
 fn air(input: &Dict) -> Result<ConstantAir, String> {
-    assert_eq!(field(input, "kind").as_str(), Some("constant_air"));
     let sample = dict(field(input, "air"));
     let mut air = ConstantAir::new(AirSample {
         temperature_c: number(sample, "temperature_c"),
@@ -205,6 +250,7 @@ fn world_with_ground<'a>(
     course: Option<&'a Course>,
     shared_ground: Option<&CourseGround<'a>>,
 ) -> Result<World<'a>, String> {
+    super::precision::validate_world(input)?;
     let ground = dict(field(input, "ground"));
     let air = air(dict(field(input, "air")))?;
     let cup = match input.get("cup") {
@@ -212,6 +258,10 @@ fn world_with_ground<'a>(
         _ => Some(vector3(input, "cup", "input.world")?),
     };
     let clock = number(input, "clock_s");
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     Ok(match field(ground, "kind").as_str().unwrap() {
         "course_ground" => {
             let course = course.ok_or("input.world.ground.course: missing course identity")?;
@@ -324,6 +374,10 @@ fn wear(input: &Dict) -> Result<Wear, String> {
                     length_m: number(divot, "length_m"),
                     width_m: number(divot, "width_m"),
                     depth_m: number(divot, "depth_m"),
+                    #[allow(
+                        clippy::indexing_slicing,
+                        reason = "field validation bounds the recorded enum code before replay"
+                    )]
                     state: [DivotState::Fresh, DivotState::Old, DivotState::SandFilled]
                         [code(field(divot, "state"))],
                     own: boolean(field(divot, "own")),
@@ -436,7 +490,7 @@ fn compare_stance(
 ) -> Result<(), String> {
     let expected = dict(field(case, "output"));
     let Variant::Dict(actual) = output else {
-        unreachable!("address lie output");
+        return Err("expected computed address lie dictionary".into());
     };
     let centre = footprint.centre_m();
     for (key, a, b, span) in [
@@ -470,12 +524,20 @@ fn compare_stance(
         let heights =
             stance_height_error(course, ball, aim, a) + stance_height_error(course, ball, aim, b);
         let bound = slope_rounding_bound(heights, span, exact);
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         let id = field(case, "id").as_str().unwrap();
         println!(
             "case {id}: {key} drift {error:.3e} rad, stance placement and height rounding bound {bound:.3e} rad"
         );
         if !drift_report && error <= bound {
-            *actual.get_mut(key).unwrap() = field(expected, key).clone();
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the replay snapshot always constructs this field"
+            )]
+            let () = *actual.get_mut(key).unwrap() = field(expected, key).clone();
         }
     }
     Ok(())
@@ -511,6 +573,10 @@ pub(super) fn replay(
     let world_input = dict(field(input, "world"));
     let world = world_with_ground(world_input, course, shared_ground)?;
     let spot = |name| vector3(input, name, "input");
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     Ok(match field(case, "call").as_str().unwrap() {
         "course_ground.sample_ground" | "practice_ground.sample_ground" => {
             let position = spot("position")?;
@@ -531,7 +597,9 @@ pub(super) fn replay(
             let spot = spot("spot")?;
             let without_trace = ball_snapshot(world.settle(spot, seed, &mut NoProbe));
             let traced = ball_snapshot(world.settle(spot, seed, &mut Trace::default()));
-            assert_eq!(corpus::first_difference(&without_trace, &traced), None);
+            if let Some(field) = corpus::first_difference(&without_trace, &traced) {
+                return Err(format!("world.settle trace differs at {field}"));
+            }
             without_trace
         }
         "world.address_lie" => {
@@ -595,7 +663,7 @@ pub(super) fn replay(
         }
         "world.wind_at_heights" => {
             let Variant::PackedFloat32Array(heights) = field(input, "heights_m") else {
-                panic!("expected packed heights");
+                return Err("input.heights_m: expected packed heights".into());
             };
             let wind = world.wind_at_heights(spot("spot")?, number(input, "gust_time_s"), heights);
             Variant::PackedVector3Array(Components {
@@ -614,11 +682,19 @@ pub(super) fn replay(
                 .map(|(index, mark)| {
                     let path = format!("input.marks[{index}]");
                     Ok(WearMark {
+                        #[allow(
+                            clippy::indexing_slicing,
+                            reason = "field validation bounds the recorded enum code before replay"
+                        )]
                         kind: [WearMarkKind::Divot, WearMarkKind::PitchMark]
                             [code(field(mark, "kind"))],
                         start: vector3(mark, "start", &path)?,
                         end: vector3(mark, "end", &path)?,
                         depth_m: number(mark, "depth_m"),
+                        #[allow(
+                            clippy::indexing_slicing,
+                            reason = "field validation bounds the recorded enum code before replay"
+                        )]
                         surface: Surface::ALL[code(field(mark, "surface"))],
                     })
                 })
@@ -635,7 +711,7 @@ pub(super) fn replay(
                 })),
             }
         }
-        call => panic!("unknown call {call}"),
+        call => return Err(format!("call: unknown world call {call}")),
     })
 }
 

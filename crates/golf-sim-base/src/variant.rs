@@ -1,5 +1,17 @@
 //! Godot 4.7 binary Variants used by courses, fixtures and records.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 use crate::{Error, Real};
 
 const WIDE: u32 = 1 << 16;
@@ -258,7 +270,9 @@ impl<'a> Reader<'a> {
     }
 
     fn bytes<const N: usize>(&mut self) -> Result<[u8; N], Error> {
-        Ok(self.take(N)?.try_into().unwrap())
+        self.take(N)?
+            .try_into()
+            .map_err(|_| self.error("truncated value"))
     }
 
     fn word(&mut self) -> Result<u32, Error> {

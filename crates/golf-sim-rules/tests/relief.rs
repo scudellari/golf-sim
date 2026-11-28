@@ -27,7 +27,7 @@ fn relief_matches_reference() {
 #[test]
 fn outside_bunker_reason_survives_drop_retries_and_placement() {
     let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
-    let (rules, area, course, first) = outside_bunker_case(&testdata);
+    let (rules, area, course, first) = outside_bunker_case(&testdata).unwrap();
     let legal = course.legal();
     let mut trace = Trace::default();
 

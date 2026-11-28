@@ -1,5 +1,17 @@
 //! Oracle fixtures and first differences between Variant values.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -69,9 +81,12 @@ pub fn read_with_local(path: &Path, local: Option<&Path>) -> Result<Variant, Err
     check_fixture_inventory(&root, &listed)?;
 
     let Variant::Dict(header) = &mut public else {
-        unreachable!("validated fixture header");
+        return Err(wrong_type("$", "Dictionary"));
     };
-    let key = header.get("layer").and_then(Variant::as_str).unwrap();
+    let key = header
+        .get("layer")
+        .and_then(Variant::as_str)
+        .ok_or_else(|| wrong_type("layer", "String"))?;
     if let Some(entry) = ledger.fixtures.get(key) {
         append_cases(header, &root.join(key).join("fixture.bin"), entry.cases)?;
     }
@@ -111,17 +126,23 @@ fn append_cases(public: &mut Dict, path: &Path, count: usize) -> Result<(), Erro
     let Variant::Dict(mut local) =
         read_file(path).map_err(|error| fixture_error(path, error.to_string()))?
     else {
-        unreachable!("validated fixture header");
+        return Err(fixture_error(path, "expected fixture header dictionary"));
     };
     for field in ["format", "layer", "oracle"] {
-        if first_difference(public.get(field).unwrap(), local.get(field).unwrap()).is_some() {
+        let left = public
+            .get(field)
+            .ok_or_else(|| malformed(&format!("missing {field}")))?;
+        let right = local
+            .get(field)
+            .ok_or_else(|| malformed(&format!("missing {field}")))?;
+        if first_difference(left, right).is_some() {
             return Err(fixture_error(
                 path,
                 format!("fixture header differs in {field}"),
             ));
         }
     }
-    let local_cases = fixture_cases(&mut local);
+    let local_cases = fixture_cases(&mut local)?;
     if local_cases.len() != count {
         return Err(fixture_error(
             path,
@@ -131,7 +152,7 @@ fn append_cases(public: &mut Dict, path: &Path, count: usize) -> Result<(), Erro
             ),
         ));
     }
-    let public_cases = fixture_cases(public);
+    let public_cases = fixture_cases(public)?;
     let public_ids: BTreeSet<_> = public_cases.iter().map(case_id).collect();
     for id in local_cases.iter().map(case_id) {
         if public_ids.contains(id) {
@@ -146,14 +167,18 @@ fn append_cases(public: &mut Dict, path: &Path, count: usize) -> Result<(), Erro
     Ok(())
 }
 
-fn fixture_cases(header: &mut Dict) -> &mut Vec<Variant> {
+fn fixture_cases(header: &mut Dict) -> Result<&mut Vec<Variant>, Error> {
     let Some(Variant::Array(cases)) = header.get_mut("cases") else {
-        unreachable!("validated fixture cases");
+        return Err(wrong_type("cases", "Array"));
     };
-    &mut cases.items
+    Ok(&mut cases.items)
 }
 
 fn case_id(case: &Variant) -> &str {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "decode required a dictionary with a string ID"
+    )]
     case.as_dict()
         .unwrap()
         .get("id")
@@ -185,7 +210,10 @@ pub fn decode(bytes: &[u8]) -> Result<Variant, Error> {
         .strip_prefix(MAGIC)
         .and_then(|bytes| bytes.split_at_checked(4))
         .ok_or_else(|| malformed("missing GSCORP01 header"))?;
-    if body.len() != u32::from_le_bytes(size.try_into().unwrap()) as usize {
+    let size = size
+        .try_into()
+        .map_err(|_| malformed("invalid fixture length word"))?;
+    if usize::try_from(u32::from_le_bytes(size)).ok() != Some(body.len()) {
         return Err(malformed("fixture length does not match header"));
     }
 
@@ -225,7 +253,13 @@ pub fn decode(bytes: &[u8]) -> Result<Variant, Error> {
             .as_dict()
             .ok_or_else(|| wrong_type(format!("cases[{index}]"), "Dictionary"))?;
         match case.entries().first() {
-            Some((Variant::String(key), Variant::String(_))) if key == "id" => {}
+            Some((Variant::String(key), Variant::String(id))) if key == "id" && !id.is_empty() => {}
+            Some((Variant::String(key), Variant::String(_))) if key == "id" => {
+                return Err(Error::Malformed {
+                    path: format!("cases[{index}].id"),
+                    message: "empty case ID".into(),
+                });
+            }
             Some((Variant::String(key), _)) if key == "id" => {
                 return Err(wrong_type(format!("cases[{index}].id"), "String"));
             }
@@ -302,7 +336,11 @@ struct Comparer<'a> {
 impl Comparer<'_> {
     fn at(&mut self, segment: fmt::Arguments<'_>, same: impl FnOnce(&mut Self) -> bool) -> bool {
         let end = self.path.len();
-        self.path.write_fmt(segment).unwrap();
+        #[allow(
+            clippy::unwrap_used,
+            reason = "writing a path into a String cannot fail"
+        )]
+        let () = self.path.write_fmt(segment).unwrap();
         if same(self) {
             self.path.truncate(end);
             true

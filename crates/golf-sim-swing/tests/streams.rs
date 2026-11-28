@@ -38,7 +38,7 @@ fn advance_cadence_preserves_every_execution() {
     let mut checked = 0;
     fixture
         .check_observing(|case| {
-            swing::check_cadence(case);
+            swing::check_cadence(case).unwrap();
             checked += 1;
         })
         .unwrap();

@@ -27,6 +27,10 @@ impl Versions {
     pub(in crate::corpus) fn for_fixture(header: &Dict) -> Self {
         Self {
             recorded: recorded_tunables(header).and_then(version),
+            #[allow(
+                clippy::expect_used,
+                reason = "the built-in model version is a fixed numeric version string"
+            )]
             current: version(tunables::VERSION).expect("physics model version"),
         }
     }
@@ -111,6 +115,10 @@ impl AffectedEvent {
             return Some(transform(output, &[], |key, value| match key {
                 "playback" => playback.clone(),
                 "outcome" => {
+                    #[allow(
+                        clippy::expect_used,
+                        reason = "the immediately preceding validation checked this playback value"
+                    )]
                     let fields = value.as_dict().expect("stroke outcome");
                     let mut ignored = vec![
                         "end",
@@ -178,12 +186,20 @@ impl AffectedEvent {
         if (cutoff - self.time).abs() > 1e-3 {
             return None;
         }
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "the validated sample lengths and preceding range checks bound the indexes"
+        )]
         let first_response = events.items[index].as_dict()?;
         let changed: &[&str] = match self.response {
             Response::Flagstick => &["velocity", "spin"],
             Response::SlopeCapture => &[],
             Response::GreenBounce => &["kind", "velocity", "spin"],
         };
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "the validated sample lengths and preceding range checks bound the indexes"
+        )]
         let mut prefix_events = events.items[..index].to_vec();
         prefix_events.push(transform(first_response, changed, |_, value| value.clone()));
         let prefix_contacts: Vec<_> = touchdowns
@@ -215,6 +231,10 @@ impl AffectedEvent {
             |key, value| match key {
                 "events" => Variant::Array(Array::new(prefix_events.clone())),
                 "touchdowns" => Variant::Array(Array::new(prefix_contacts.clone())),
+                #[allow(
+                    clippy::indexing_slicing,
+                    reason = "the validated sample lengths and preceding range checks bound the indexes"
+                )]
                 "times" => Variant::PackedFloat64Array(times[..prefix_samples].to_vec()),
                 "positions" => Variant::PackedVector3Array(positions.clone()),
                 _ => value.clone(),
@@ -235,6 +255,10 @@ impl<'a> PlaybackSamples<'a> {
         let Some(Variant::PackedFloat64Array(times)) = playback.get("times") else {
             return Err("times: expected PackedFloat64Array".into());
         };
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "the validated sample lengths and preceding range checks bound the indexes"
+        )]
         if times.is_empty()
             || times.iter().any(|time| !time.is_finite())
             || times.windows(2).any(|pair| pair[0] >= pair[1])
@@ -266,6 +290,10 @@ impl<'a> PlaybackSamples<'a> {
     }
 
     fn point(&self, index: usize) -> Vec3 {
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "the validated sample lengths and preceding range checks bound the indexes"
+        )]
         let [x, y, z] = self.positions.values[index];
         Vec3::new(x, y, z)
     }
@@ -277,6 +305,10 @@ impl<'a> PlaybackSamples<'a> {
         }
         // Apex is estimated inside a flight step and does not emit a playback sample.
         (kind == EventKind::Apex as i64 && i > 0 && i < self.times.len()).then(|| {
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the validated sample lengths and preceding range checks bound the indexes"
+            )]
             let (before, after) = (self.times[i - 1], self.times[i]);
             self.point(i - 1)
                 .lerp(self.point(i), (time - before) / (after - before))
@@ -304,6 +336,10 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
     let samples = PlaybackSamples::read(playback)?;
     let rest = point(playback, "rest_position").ok_or("rest_position: expected finite Vector3")?;
     let end = int(playback, "end_reason").ok_or("end_reason: expected integer")?;
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "the validated sample lengths and preceding range checks bound the indexes"
+    )]
     let finish = samples.times[samples.times.len() - 1];
     if finish > tunables::MAX_SHOT_TIME_S + EVENT_TIME_S {
         return Err(format!(
@@ -319,6 +355,10 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
     let first_sample = samples.point(0);
     let launch_position =
         point(launch, "position").ok_or("launch.position: expected finite Vector3")?;
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "the validated sample lengths and preceding range checks bound the indexes"
+    )]
     if samples.times[0] != 0.0 || (launch_position - first_sample).length() > POSITION_M {
         return Err("launch.position differs from initial playback sample at times[0]".into());
     }
@@ -346,7 +386,9 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
                 .ok_or_else(|| format!("{path}: expected dictionary"))?;
             let time = number(row, "time_s")
                 .filter(|&t| {
-                    t.is_finite() && t >= previous && t <= samples.times[samples.times.len() - 1]
+                    #[allow(clippy::indexing_slicing, reason = "the validated sample lengths and preceding range checks bound the indexes")]
+let value = t.is_finite() && t >= previous && t <= samples.times[samples.times.len() - 1];
+value
                 })
                 .ok_or_else(|| format!("{path}.time_s: expected ordered finite playback time"))?;
             previous = time;
@@ -367,6 +409,10 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
                 let spin = point(row, "spin")
                     .ok_or_else(|| format!("{path}.spin: expected finite Vector3"))?;
                 if kind == EventKind::Rest as i64 {
+                    #[allow(
+                        clippy::unwrap_used,
+                        reason = "the immediately preceding validation checked this playback value"
+                    )]
                     for (field, value) in [
                         ("velocity", point(row, "velocity").unwrap()),
                         ("spin", spin),
@@ -395,9 +441,18 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
                 let sample = samples
                     .event_position(time, kind)
                     .ok_or_else(|| format!("{path}.time_s: no matching playback sample"))?;
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the immediately preceding validation checked this playback value"
+                )]
                 if (point(row, "position").unwrap() - sample).length() > POSITION_M {
                     return Err(format!("{path}.position differs from playback sample"));
                 }
+                #[allow(
+                    clippy::indexing_slicing,
+                    clippy::unwrap_used,
+                    reason = "the validated sample lengths and preceding range checks bound the indexes"
+                )]
                 if time == samples.times[samples.times.len() - 1]
                     && matches!(end, n if (0..=EndReason::Water as i64).contains(&n))
                     && (point(row, "position").unwrap() - rest).length() > POSITION_M
@@ -517,6 +572,10 @@ pub(in crate::corpus) fn visit_fields(
         } else {
             format!("{parent}.{key}")
         };
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "the entry index comes from enumerating the same dictionary"
+        )]
         if dict.entries()[..i]
             .iter()
             .any(|(previous, _)| previous.as_str() == Some(key))

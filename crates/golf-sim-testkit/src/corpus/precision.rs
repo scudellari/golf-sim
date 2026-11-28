@@ -18,7 +18,10 @@ use crate::tolerance::{CaseOutcome, CheckReport, Departures, PrecisionDepartureR
 
 use super::{FixtureRun, Result, projection};
 
-pub(super) use fields::{validate_case, validate_impact};
+pub(super) use fields::{
+    validate_air, validate_air_sample, validate_ball, validate_case, validate_delivery,
+    validate_ground_sample, validate_impact, validate_plane, validate_world, validate_zones,
+};
 
 thread_local! {
     static SCANNING: Cell<bool> = const { Cell::new(false) };
@@ -128,6 +131,10 @@ impl Recordings {
             for byte in hash {
                 write!(id, "{byte:02x}")?;
             }
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the ledger parser and preceding rule checks establish this entry"
+            )]
             let (&rule, &proved) = proofs.first_key_value().unwrap();
             if proofs.len() > 1 {
                 let conflicts = proofs
@@ -191,6 +198,10 @@ pub fn rebuild_precision(
         let report = run.check_with(|_| {});
         SCANNING.set(previous);
         let report = CheckReport::from_result(report)?;
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the ledger parser and preceding rule checks establish this entry"
+        )]
         let scan = run.precision_scan.take().unwrap();
         let admitted = scan.count();
         writeln!(
@@ -263,20 +274,34 @@ fn replace_rules(original: &str, mut replacements: BTreeMap<&str, Vec<String>>) 
     let mut slots = BTreeMap::<_, Vec<_>>::new();
     for rule in &spans.precision_departure {
         let fields = rule.get_ref();
-        let key = fields["fixture"].get_ref().as_str().unwrap();
+        let key = fields
+            .get("fixture")
+            .and_then(|field| field.get_ref().as_str())
+            .ok_or("precision rule fixture: expected a string")?;
         if replacements.contains_key(key) {
             let start = rule.span().start;
-            if !original[start..].starts_with("[[") {
+            if !original
+                .get(start..)
+                .is_some_and(|suffix| suffix.starts_with("[["))
+            {
                 return Err(
                     "precision rules to replace must use [[precision_departure]] tables".into(),
                 );
             }
-            let end = fields.values().map(|field| field.span().end).max().unwrap();
+            let end = fields
+                .values()
+                .map(|field| field.span().end)
+                .max()
+                .ok_or("precision rule is empty")?;
             slots.entry(key).or_default().push(start..end);
         }
     }
     let mut edits = Vec::new();
     for (key, ranges) in slots {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the ledger parser and preceding rule checks establish this entry"
+        )]
         let blocks = replacements.remove(key).unwrap();
         let mut blocks = blocks.into_iter();
         let count = ranges.len();
@@ -329,10 +354,7 @@ fn write_replacement(path: &Path, rewritten: &str) -> Result<()> {
 }
 
 mod fields {
-    use golf_sim_base::{
-        ClubId, Real, Surface,
-        variant::{Dict, Variant},
-    };
+    use golf_sim_base::variant::{Dict, Variant};
     use golf_sim_physics::values::{EndReason, EventKind, Zone};
     use golf_sim_stroke::address::Setting;
 
@@ -340,153 +362,7 @@ mod fields {
 
     type Result<T = ()> = std::result::Result<T, String>;
 
-    struct Fields<'a> {
-        dict: &'a Dict,
-        path: String,
-    }
-
-    impl<'a> Fields<'a> {
-        fn root(dict: &'a Dict) -> Self {
-            Self {
-                dict,
-                path: String::new(),
-            }
-        }
-
-        fn path(&self, key: &str) -> String {
-            if self.path.is_empty() {
-                key.to_owned()
-            } else {
-                format!("{}.{key}", self.path)
-            }
-        }
-
-        fn error(&self, key: &str, message: &str) -> String {
-            format!("{}: {message}", self.path(key))
-        }
-
-        fn get(&self, key: &str) -> Result<&'a Variant> {
-            self.dict.get(key).ok_or_else(|| self.error(key, "missing"))
-        }
-
-        fn read<T>(
-            &self,
-            key: &str,
-            expected: &str,
-            read: impl FnOnce(&'a Variant) -> Option<T>,
-        ) -> Result<T> {
-            read(self.get(key)?).ok_or_else(|| self.error(key, expected))
-        }
-
-        fn dict(&self, key: &str) -> Result<Self> {
-            Ok(Self {
-                dict: self.read(key, "expected dictionary", Variant::as_dict)?,
-                path: self.path(key),
-            })
-        }
-
-        fn nullable(&self, key: &str, check: impl FnOnce(&Self) -> Result) -> Result {
-            if matches!(self.get(key)?, Variant::Nil) {
-                Ok(())
-            } else {
-                check(&self.dict(key)?)
-            }
-        }
-
-        fn items(&self, key: &str) -> Result<&'a [Variant]> {
-            self.read(key, "expected array", |value| match value {
-                Variant::Array(items) => Some(items.items.as_slice()),
-                _ => None,
-            })
-        }
-
-        fn rows(&self, key: &str, mut check: impl FnMut(&Self) -> Result) -> Result {
-            for (index, item) in self.items(key)?.iter().enumerate() {
-                let path = format!("{}[{index}]", self.path(key));
-                let dict = item
-                    .as_dict()
-                    .ok_or_else(|| format!("{path}: expected dictionary"))?;
-                check(&Self { dict, path })?;
-            }
-            Ok(())
-        }
-
-        fn string(&self, key: &str) -> Result<&'a str> {
-            self.read(key, "expected string", Variant::as_str)
-        }
-
-        fn boolean(&self, key: &str) -> Result {
-            self.read(key, "expected boolean", |value| {
-                matches!(value, Variant::Bool(_)).then_some(())
-            })
-        }
-
-        fn integer(&self, key: &str) -> Result<i64> {
-            self.read(key, "expected integer", |value| match value {
-                Variant::Int(value) => Some(value.value()),
-                _ => None,
-            })
-        }
-
-        fn code(&self, key: &str, choices: usize) -> Result {
-            if (0..choices as i64).contains(&self.integer(key)?) {
-                Ok(())
-            } else {
-                Err(self.error(key, "unknown enum value"))
-            }
-        }
-
-        fn number(&self, key: &str, accepts_integer: bool) -> Result<Real> {
-            self.read(key, "expected number", |value| match value {
-                Variant::Float(value) => Some(value.value()),
-                Variant::Int(value) if accepts_integer => Some(value.value() as Real),
-                _ => None,
-            })
-        }
-
-        fn numbers(&self, keys: &[&str], accepts_integer: bool) -> Result {
-            for key in keys {
-                self.number(key, accepts_integer)?;
-            }
-            Ok(())
-        }
-
-        fn vector(&self, key: &str, finite: bool) -> Result {
-            self.read(
-                key,
-                if finite {
-                    "expected finite Vector3"
-                } else {
-                    "expected Vector3"
-                },
-                |value| match value {
-                    Variant::Vector3(value)
-                        if !finite || value.values.iter().all(|n| n.is_finite()) =>
-                    {
-                        Some(())
-                    }
-                    _ => None,
-                },
-            )
-        }
-
-        fn vector2(&self, key: &str) -> Result {
-            self.read(key, "expected finite Vector2", |value| match value {
-                Variant::Vector2(value) if value.values.iter().all(|n| n.is_finite()) => Some(()),
-                _ => None,
-            })
-        }
-
-        fn club_id(&self, key: &str) -> Result {
-            ClubId::from_name(self.string(key)?)
-                .map(|_| ())
-                .ok_or_else(|| self.error(key, "unknown club"))
-        }
-
-        fn surface(&self, key: &str) -> Result {
-            self.code(key, Surface::ALL.len())
-        }
-    }
+    use crate::corpus::case_fields::Fields;
 
     pub(in crate::corpus) fn validate_case(runner: Runner, case: &Dict) -> Result {
         let case = Fields::root(case);
@@ -528,6 +404,10 @@ mod fields {
                 }
             }
             Runner::StrokeFacade => stroke_facade(call, &input, &case.dict("output")?),
+            #[allow(
+                clippy::unreachable,
+                reason = "the ledger parser and preceding rule checks establish this entry"
+            )]
             _ => unreachable!("only the precision runners use these formats"),
         }
     }
@@ -964,6 +844,64 @@ mod fields {
             }
             touchdown.surface("surface")
         })
+    }
+
+    pub(in crate::corpus) fn validate_plane(input: &Fields<'_>) -> Result {
+        plane(input, true)
+    }
+
+    pub(in crate::corpus) fn validate_air(input: &Fields<'_>) -> Result {
+        conditions(input, true)
+    }
+
+    pub(in crate::corpus) fn validate_air_sample(input: &Fields<'_>) -> Result {
+        air_sample(input, true)
+    }
+
+    pub(in crate::corpus) fn validate_ground_sample(input: &Fields<'_>) -> Result {
+        sample_ground(input, true)
+    }
+
+    pub(in crate::corpus) fn validate_ball(input: &Fields<'_>) -> Result {
+        ball(input)
+    }
+
+    pub(in crate::corpus) fn validate_zones(input: &Fields<'_>) -> Result {
+        zones(input)
+    }
+
+    pub(in crate::corpus) fn validate_world(input: &Dict) -> Result {
+        world(&Fields {
+            dict: input,
+            path: "input.world".into(),
+        })
+    }
+
+    pub(in crate::corpus) fn validate_delivery(case: &Dict) -> Result {
+        let case = Fields::root(case);
+        let args = case.dict("input")?;
+        let input = args.dict("input")?;
+        input.club_id("club_id")?;
+        address(&input.dict("address")?)?;
+        input.integer("attempt_seed")?;
+        let lie = input.dict("lie")?;
+        ball_lie(&lie.dict("ball")?)?;
+        lie.numbers(
+            &[
+                "slope_along_rad",
+                "slope_across_rad",
+                "ball_slope_along_rad",
+            ],
+            true,
+        )?;
+        for key in [
+            "lead_foot_surface",
+            "trail_foot_surface",
+            "club_entry_surface",
+        ] {
+            lie.surface(key)?;
+        }
+        execution(&args.dict("execution")?)
     }
 
     fn world(input: &Fields<'_>) -> Result {

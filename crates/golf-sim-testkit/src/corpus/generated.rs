@@ -15,6 +15,10 @@ impl WithDepartures {
         if !matches!(runner, Runner::PhysicsFacade | Runner::PhysicsStrokes) {
             return Ok(None);
         }
+        #[allow(
+            clippy::unreachable,
+            reason = "the envelope decoder validates the header, rows, and case IDs"
+        )]
         let Some(Variant::Array(cases)) = header.get("cases") else {
             unreachable!("validated fixture cases");
         };
@@ -35,6 +39,10 @@ impl WithDepartures {
                         )
                     })
                     .then(|| {
+                        #[allow(
+                            clippy::expect_used,
+                            reason = "the envelope decoder validates the header, rows, and case IDs"
+                        )]
                         case.get("id")
                             .and_then(Variant::as_str)
                             .expect("validated case id")

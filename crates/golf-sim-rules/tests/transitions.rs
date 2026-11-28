@@ -75,7 +75,7 @@ fn pick_up_ends_play_at_the_current_count() {
     assert_eq!(empty.prompt().kind, PromptKind::Done);
     assert_eq!(empty.rules.strokes(), 0);
 
-    let legal = synthetic_course(Vec::new(), Vec::new(), Vec::new());
+    let legal = synthetic_course(Vec::new(), Vec::new(), Vec::new()).unwrap();
     let oob = StrokeOutcome {
         end: End::AtRest,
         start: tee,

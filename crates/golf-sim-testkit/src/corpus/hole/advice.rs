@@ -49,7 +49,7 @@ fn check_address(
         cup,
         tee,
         id,
-    );
+    )?;
     if !drift {
         check_position(actual_aim, reference_aim)?;
     }
@@ -61,36 +61,37 @@ fn check_address(
     };
     let choice = |club| StrokeChoice::stock(club, cup).with_aim_direction(result.first_aim);
     if case.mode == Mode::Tour {
-        assert_eq!(
-            hole.preview(&choice(result.club)).unwrap_err(),
-            ActionRefusal::PreviewUnavailable,
-            "{id}"
-        );
+        if hole.preview(&choice(result.club)).err() != Some(ActionRefusal::PreviewUnavailable) {
+            return Err(format!("{id}: unexpected Tour preview").into());
+        }
         return Ok((
             snapshot(club, reference_aim),
             snapshot(result.club, actual_aim),
         ));
     }
-    let preview = hole.preview(&choice(result.club)).unwrap();
-    assert!(
-        preview.carry_m.is_finite() || preview.roll_m.is_finite(),
-        "{id}"
-    );
+    let preview = hole.preview(&choice(result.club))?;
+    if !preview.carry_m.is_finite() && !preview.roll_m.is_finite() {
+        return Err(format!("{id}: preview must report finite carry or roll").into());
+    }
 
-    let needed = 0.95 * flat(cup - hole.ball_lie().unwrap().spot).length();
-    let clubs = &ClubId::ALL[ClubId::Wood3 as usize..=ClubId::LobWedge as usize];
-    let carry = |club| hole.preview(&choice(club)).unwrap().carry_to_target_m;
+    let needed = 0.95 * flat(cup - hole.ball_lie().ok_or("missing address ball")?.spot).length();
+    let clubs = ClubId::ALL
+        .get(ClubId::Wood3 as usize..=ClubId::LobWedge as usize)
+        .ok_or("club bag has no woods through wedges")?;
+    let carry = |club| {
+        hole.preview(&choice(club))
+            .map(|preview| preview.carry_to_target_m)
+    };
     let mut neighbouring_club = false;
     if !hole.prompt().from_last_spot() && needed >= 0.95 * 35.0 && clubs.contains(&result.club) {
         for (index, &threshold_club) in clubs.iter().enumerate() {
-            let threshold_carry = carry(threshold_club);
+            let threshold_carry = carry(threshold_club)?;
             if (threshold_carry - needed).abs() <= STROKE_CARRY_M {
-                let neighbour = if index == 0 {
-                    clubs[1]
-                } else {
-                    clubs[index - 1]
-                };
-                let neighbour_carry = carry(neighbour);
+                let neighbour_index = if index == 0 { 1 } else { index - 1 };
+                let &neighbour = clubs
+                    .get(neighbour_index)
+                    .ok_or("missing neighbouring club")?;
+                let neighbour_carry = carry(neighbour)?;
                 println!(
                     "{id}: wanted {needed:.6} m, {} {threshold_carry:.6} m, {} {neighbour_carry:.6} m",
                     threshold_club.name(),
@@ -123,14 +124,13 @@ fn first_aim(
     cup: Vec3,
     tee: &Tee,
     id: &str,
-) -> (Vec3, Vec3) {
-    let ball = hole.ball_lie().unwrap();
-    assert!(
-        (actual.length() - 1.0).abs() <= HOLE_POSITION_STEPS && actual.y == 0.0,
-        "{id}: aim must be a horizontal unit vector"
-    );
+) -> super::Result<(Vec3, Vec3)> {
+    let ball = hole.ball_lie().ok_or("missing address ball")?;
+    if (actual.length() - 1.0).abs() > HOLE_POSITION_STEPS || actual.y != 0.0 {
+        return Err(format!("{id}: aim must be a horizontal unit vector").into());
+    }
     if ball.is_teed() && (ball.spot - tee.position).length() < 5.0 {
-        return (reference, actual);
+        return Ok((reference, actual));
     }
 
     // Replay can move the origin by the stroke tolerance. Compare where each
@@ -148,10 +148,10 @@ fn first_aim(
         }
     }
     let aim_point = |spot, direction| flat(spot) + direction * flat(target - spot).length();
-    (
+    Ok((
         aim_point(reference_spot, reference),
         aim_point(ball.spot, actual),
-    )
+    ))
 }
 
 fn check_position(actual: Vec3, reference: Vec3) -> super::Result<()> {
@@ -177,21 +177,18 @@ pub(super) fn run(
     drift: bool,
 ) -> super::Result<Pair> {
     let setup = &hole.record().setup;
-    let cup = setup.cup(course).unwrap().position;
-    let tee = setup.tee(course).unwrap();
-    let bytes = hole.record().to_bytes().unwrap();
+    let cup = setup.cup(course).ok_or("missing cup")?.position;
+    let tee = setup.tee(course).ok_or("missing tee")?;
+    let bytes = hole.record().to_bytes()?;
     let reference_spot = case.input.point("ball_position")?;
-    let delta = hole.ball_lie().unwrap().spot - reference_spot;
+    let delta = hole.ball_lie().ok_or("missing address ball")?.spot - reference_spot;
     if !drift && delta.length() > STROKE_POSITION_M {
         return Err(format!("input.ball_position differs by {delta:?}").into());
     }
     let pair = check_address(hole, case, reference_spot, cup, tee, drift)?;
-    assert_eq!(
-        hole.record().to_bytes().unwrap(),
-        bytes,
-        "{}",
-        id(case.case)
-    );
+    if hole.record().to_bytes()? != bytes {
+        return Err(format!("{}: advice changed the record", id(case.case)).into());
+    }
     Ok(pair)
 }
 
@@ -202,35 +199,34 @@ pub(super) fn check_actions(
     at: &str,
 ) -> super::Result<()> {
     let actions = hole.legal();
-    let bytes = hole.record().to_bytes().unwrap();
-    assert_eq!(hole.prompt(), hole.rules().prompt(), "{at}");
-    assert_eq!(
-        hole.prompt().kind == PromptKind::Done,
-        actions.is_empty(),
-        "{at}"
-    );
+    let bytes = hole.record().to_bytes()?;
+    if hole.prompt() != hole.rules().prompt()
+        || (hole.prompt().kind == PromptKind::Done) != actions.is_empty()
+    {
+        return Err(format!("{at}: inconsistent prompt and legal actions").into());
+    }
     for action in &actions {
-        let mut trial = Hole::resume(course.clone(), &bytes).unwrap();
+        let mut trial = Hole::resume(course.clone(), &bytes)?;
         trial
             .act(action.clone())
-            .unwrap_or_else(|error| panic!("{at}: offered {action:?}: {error}"));
+            .map_err(|error| format!("{at}: offered {action:?}: {error}"))?;
     }
     let outside = if hole.prompt().kind == PromptKind::MaybeLost {
         Action::Place(Vec3::ZERO)
     } else {
         Action::GoForward
     };
-    assert!(!actions.contains(&outside), "{at}");
-    assert_eq!(
-        hole.act(outside).unwrap_err(),
-        ActionRefusal::Rules(Refusal::NotNow {
-            prompt: hole.prompt().kind
-        }),
-        "{at}"
-    );
-    assert_eq!(hole.record().to_bytes().unwrap(), bytes, "{at}");
-    if hole.prompt().kind != PromptKind::Play {
-        assert_eq!(hole.advice(), None, "{at}");
+    if actions.contains(&outside)
+        || hole.act(outside).err()
+            != Some(ActionRefusal::Rules(Refusal::NotNow {
+                prompt: hole.prompt().kind,
+            }))
+        || hole.record().to_bytes()? != bytes
+    {
+        return Err(format!("{at}: unavailable action changed play").into());
+    }
+    if hole.prompt().kind != PromptKind::Play && hole.advice().is_some() {
+        return Err(format!("{at}: advice available outside play").into());
     }
     if let Some(action) = action
         && !actions.iter().any(|offered| same_option(offered, action))

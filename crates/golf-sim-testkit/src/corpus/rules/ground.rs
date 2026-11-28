@@ -44,7 +44,7 @@ pub(super) fn replay_world(
                 return Err(format!("{id}: output: cart-path outline count differs"));
             }
             for (index, (expected, actual)) in expected.iter_mut().zip(&mut actual).enumerate() {
-                paths.compare(id, index, query, expected, actual);
+                paths.compare(id, index, query, expected, actual)?;
             }
             (
                 outline_positions(expected.iter().map(Vec::as_slice)),
@@ -69,7 +69,7 @@ pub(super) fn replay_world(
                         flat(query),
                         &mut expected.outline,
                         &mut actual.outline,
-                    );
+                    )?;
                 }
             }
             let positions = |conditions: &[AbnormalCondition]| {
@@ -238,7 +238,7 @@ impl CartPaths {
         point: Vec2,
         expected: &mut [Vec2],
         actual: &mut [Vec2],
-    ) {
+    ) -> Result<(), String> {
         if expected != actual {
             let delta = signed_area(actual).abs() - signed_area(expected).abs();
             println!(
@@ -246,11 +246,9 @@ impl CartPaths {
                 index + 1
             );
         }
-        assert_eq!(
-            is_point_in_polygon(point, expected),
-            is_point_in_polygon(point, actual),
-            "{id}: point in cart-path outline"
-        );
+        if is_point_in_polygon(point, expected) != is_point_in_polygon(point, actual) {
+            return Err(format!("{id}: point in cart-path outline differs"));
+        }
         if !self
             .outlines
             .iter()
@@ -260,6 +258,7 @@ impl CartPaths {
         }
         canonicalize(expected);
         canonicalize(actual);
+        Ok(())
     }
 
     fn substitute_area(&self, area: &mut ReliefArea) -> bool {
@@ -320,6 +319,10 @@ fn spots_value(points: Vec<Vec3>) -> Variant {
 }
 
 fn point2(value: &Variant) -> Vec2 {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::Vector2(point) = value else {
         panic!("expected a Vector2")
     };
@@ -332,6 +335,10 @@ fn position(value: Variant) -> Variant {
 }
 
 fn label<'a>(dict: &'a Dict, name: &str) -> &'a str {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     field(dict, name)
         .as_str()
         .unwrap_or_else(|| panic!("{name}: expected a String"))
@@ -341,6 +348,10 @@ fn real(value: &Variant) -> Real {
     match value {
         Variant::Float(value) => value.value(),
         Variant::Int(value) => value.value() as Real,
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("expected a number"),
     }
 }

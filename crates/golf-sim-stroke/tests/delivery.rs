@@ -69,7 +69,7 @@ fn recorded_seed_replays_every_draw_in_order() {
     let (input, execution, noise) = cases
         .items
         .iter()
-        .map(|case| fixture_corpus::stroke::delivery::read_case(case.as_dict().unwrap()))
+        .map(|case| fixture_corpus::stroke::delivery::read_case(case.as_dict().unwrap()).unwrap())
         .find(|(input, execution, noise)| {
             input.attempt_seed == Seed(3) && execution.timed_out && *noise
         })

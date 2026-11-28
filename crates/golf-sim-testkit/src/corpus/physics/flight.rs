@@ -12,10 +12,18 @@ use golf_sim_physics::{
 };
 
 fn dict(value: &Variant) -> &Dict {
+    #[allow(
+        clippy::expect_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     value.as_dict().expect("expected dictionary")
 }
 
 fn field<'a>(record: &'a Dict, key: &str) -> &'a Variant {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     record.get(key).unwrap_or_else(|| panic!("missing {key}"))
 }
 
@@ -23,11 +31,19 @@ fn number(record: &Dict, key: &str) -> Real {
     match field(record, key) {
         Variant::Float(value) => value.value(),
         Variant::Int(value) => value.value() as Real,
+        #[allow(
+            clippy::panic,
+            reason = "the corpus preflight validates these required fields before replay"
+        )]
         _ => panic!("expected number at {key}"),
     }
 }
 
 fn vec3(record: &Dict, key: &str) -> Vec3 {
+    #[allow(
+        clippy::panic,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let Variant::Vector3(v) = field(record, key) else {
         panic!("expected Vector3 at {key}");
     };
@@ -70,7 +86,7 @@ fn flight_air(d: &Dict) -> FlightAir {
     }
 }
 
-fn replay_air_update(input: &Dict) -> Variant {
+fn replay_air_update(input: &Dict) -> Result<Variant, String> {
     let before = field(input, "self");
     let before_dict = dict(before);
     let previous = AirSample {
@@ -82,14 +98,14 @@ fn replay_air_update(input: &Dict) -> Variant {
     let sample = air_sample(field(input, "sample"));
     let mut atmosphere = Atmosphere::default();
     // Seed the cache from the recorded inputs when it had already been initialized.
-    if previous.temperature_c.is_finite() {
-        assert!(atmosphere.sample(&previous, 0.0, 0.0).is_some());
+    if previous.temperature_c.is_finite() && atmosphere.sample(&previous, 0.0, 0.0).is_none() {
+        return Err("input.self: invalid cached atmosphere".into());
     }
     let Some(air) = atmosphere.sample(&sample, number(input, "height"), number(input, "foliage"))
     else {
-        return record! { valid: Variant::Bool(false), air: before.clone() };
+        return Ok(record! { valid: Variant::Bool(false), air: before.clone() });
     };
-    record! {
+    Ok(record! {
         valid: Variant::Bool(true),
         air: record! {
             density: air.density_kg_m3,
@@ -101,10 +117,14 @@ fn replay_air_update(input: &Dict) -> Variant {
             pressure: sample.pressure_pa,
             humidity: sample.relative_humidity,
         },
-    }
+    })
 }
 
 pub(in crate::corpus) fn replay(case: &Dict) -> Result<Variant, String> {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus preflight validates these required fields before replay"
+    )]
     let call = field(case, "call").as_str().unwrap();
     let input = dict(field(case, "input"));
     let real = |key| number(input, key);
@@ -129,7 +149,7 @@ pub(in crate::corpus) fn replay(case: &Dict) -> Result<Variant, String> {
                 width: FloatWidth::Double,
             })
         }
-        "ball_flight.Air.update" => replay_air_update(input),
+        "ball_flight.Air.update" => replay_air_update(input)?,
         "ball_flight.acceleration" | "ball_flight.step" | "ball_flight.decay_spin" => {
             let recorded_air = dict(field(input, "air"));
             let air = flight_air(recorded_air);
@@ -180,10 +200,18 @@ fn descending_crossing(
 ) -> Option<Real> {
     let height = |point: FlightPoint| point.at.y + offset * point.height_error;
     points.windows(2).find_map(|pair| {
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "field validation bounds the recorded enum code before replay"
+        )]
         let (a, b) = (height(pair[0]), height(pair[1]));
         if a <= level || b > level {
             return None;
         }
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "field validation bounds the recorded enum code before replay"
+        )]
         let to_crossing = pair[0].at.lerp(pair[1].at, (a - level) / (a - b)) - origin;
         Some(Vec2::new(to_crossing.x, to_crossing.z).length())
     })

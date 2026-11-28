@@ -15,6 +15,10 @@ use golf_sim_physics::{
 const STEP: Real = f32::EPSILON as Real;
 
 fn scalar(fields: &Dict, key: &str) -> Real {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight validates the required playback fields and events"
+    )]
     let Some(Variant::Float(value)) = fields.get(key) else {
         panic!("expected {key}")
     };
@@ -22,6 +26,10 @@ fn scalar(fields: &Dict, key: &str) -> Real {
 }
 
 fn code(fields: &Dict, key: &str) -> i64 {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight validates the required playback fields and events"
+    )]
     let Some(Variant::Int(value)) = fields.get(key) else {
         panic!("expected {key}")
     };
@@ -29,6 +37,10 @@ fn code(fields: &Dict, key: &str) -> i64 {
 }
 
 fn vector(fields: &Dict, key: &str) -> Vec3 {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight validates the required playback fields and events"
+    )]
     let Some(Variant::Vector3(point)) = fields.get(key) else {
         panic!("expected {key}")
     };
@@ -37,9 +49,17 @@ fn vector(fields: &Dict, key: &str) -> Vec3 {
 }
 
 fn events<'a>(fields: &'a Dict, key: &str) -> impl Iterator<Item = &'a Dict> + use<'a> {
+    #[allow(
+        clippy::panic,
+        reason = "precision preflight validates the required playback fields and events"
+    )]
     let Some(Variant::Array(events)) = fields.get(key) else {
         panic!("expected {key}")
     };
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight validates the required playback fields and events"
+    )]
     events.items.iter().map(|value| value.as_dict().unwrap())
 }
 
@@ -187,7 +207,15 @@ fn preceding_bounce<'a>(shot: &'a Dict, touchdown: &Dict) -> Option<&'a Dict> {
 }
 
 pub(super) fn compare(case: &Dict, actual: &mut Dict, context: FlightContext<'_>, drift: bool) {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight validates the required playback fields and events"
+    )]
     let expected = case.get("output").and_then(Variant::as_dict).unwrap();
+    #[allow(
+        clippy::unwrap_used,
+        reason = "precision preflight validates the required playback fields and events"
+    )]
     let id = case.get("id").and_then(Variant::as_str).unwrap();
     if let Some((index, value, bound)) = correct_cup_speed(expected, actual, context.dt) {
         crate::corpus::precision::diagnostic(format_args!(
@@ -223,12 +251,28 @@ pub(super) fn compare(case: &Dict, actual: &mut Dict, context: FlightContext<'_>
 }
 
 fn replace_y(output: &mut Dict, key: &str, index: usize, y: Real) {
+    #[allow(
+        clippy::unreachable,
+        reason = "the output snapshot has the same event shape used to locate this field"
+    )]
     let Some(Variant::Array(events)) = output.get_mut(key) else {
         unreachable!()
     };
+    #[allow(
+        clippy::unreachable,
+        reason = "the output snapshot has the same event shape used to locate this field"
+    )]
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "the output snapshot has the same event shape used to locate this field"
+    )]
     let Variant::Dict(event) = &mut events.items[index] else {
         unreachable!()
     };
+    #[allow(
+        clippy::unreachable,
+        reason = "the output snapshot has the same event shape used to locate this field"
+    )]
     let Some(Variant::Vector3(velocity)) = event.get_mut("velocity") else {
         unreachable!()
     };

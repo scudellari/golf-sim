@@ -20,12 +20,16 @@ const REFERENCE_POSITION_EPSILON: Real = 4.0 * f32::EPSILON as Real;
 pub(super) fn project(runner: Runner, case: &Dict, drift: bool) -> Result<Pair> {
     super::case_fields::foundation(runner, case)?;
     let expected = field(case, "out");
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     let op = field(case, "op").as_str().unwrap();
     match runner {
         Runner::MathPrims => math(case, op, expected, drift),
         Runner::SeedStreams => seed(case, op, expected, drift),
         Runner::GeometryCases => geometry(case, op, expected, drift),
-        _ => unreachable!("earlier fixture format"),
+        _ => Err("unexpected foundation runner".into()),
     }
 }
 
@@ -124,6 +128,10 @@ fn math(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> 
 fn seed(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> {
     if op == "derive" {
         let parent = Seed(integer(field(case, "parent")));
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let label = field(case, "label").as_str().unwrap();
         return Ok((expected.clone(), parent.derive(label).0.into()));
     }
@@ -139,23 +147,27 @@ fn seed(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> 
     let mut oracle = Vec::new();
     let mut core = Vec::new();
     for (call, expected) in calls.iter().zip(expected) {
-        let call = call.as_dict().unwrap();
-        let op = field(call, "op").as_str().unwrap();
+        let call = call.as_dict().ok_or("input.calls: expected dictionary")?;
+        let args = super::case_fields::Fields::root(call);
+        let op = args.string("op")?;
         let actual: Variant = match op {
             "next_int" => stream.next_int().into(),
             "next_float" => stream.next_float().into(),
             "next_range" => stream
-                .next_range(scalar(field(call, "low")), scalar(field(call, "high")))
+                .next_range(args.number("low", false)?, args.number("high", false)?)
                 .into(),
             "next_gaussian" => stream.next_gaussian().into(),
             _ => return Err(format!("{}: unknown stream operation {op}", id(case)).into()),
         };
         let actual = if op == "next_gaussian" && !drift {
+            let Variant::Float(expected_number) = expected else {
+                return Err("out: expected Gaussian value".into());
+            };
             check_bound(
                 case,
                 expected,
                 &actual,
-                1e-12 * scalar(expected).abs().max(1.0),
+                1e-12 * expected_number.value().abs().max(1.0),
             )?;
             expected.clone()
         } else {
@@ -237,10 +249,18 @@ fn check_bound(case: &Dict, expected: &Variant, actual: &Variant, absolute: Real
 }
 
 fn field<'a>(case: &'a Dict, key: &str) -> &'a Variant {
+    #[allow(
+        clippy::panic,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     case.get(key).unwrap_or_else(|| panic!("missing {key}"))
 }
 
 fn scalar(value: &Variant) -> Real {
+    #[allow(
+        clippy::panic,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     let Variant::Float(value) = value else {
         panic!("expected a float, got {value:?}");
     };
@@ -248,6 +268,10 @@ fn scalar(value: &Variant) -> Real {
 }
 
 fn vec2(value: &Variant) -> Vec2 {
+    #[allow(
+        clippy::panic,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     let Variant::Vector2(value) = value else {
         panic!("expected Vector2, got {value:?}");
     };
@@ -256,6 +280,10 @@ fn vec2(value: &Variant) -> Vec2 {
 }
 
 fn vec3(value: &Variant) -> Vec3 {
+    #[allow(
+        clippy::panic,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     let Variant::Vector3(value) = value else {
         panic!("expected Vector3, got {value:?}");
     };
@@ -264,6 +292,10 @@ fn vec3(value: &Variant) -> Vec3 {
 }
 
 fn vec4(value: &Variant) -> Vec4 {
+    #[allow(
+        clippy::panic,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     let Variant::Vector4(value) = value else {
         panic!("expected Vector4, got {value:?}");
     };

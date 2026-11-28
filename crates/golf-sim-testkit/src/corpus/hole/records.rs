@@ -38,13 +38,13 @@ use crate::{
             shot_snapshot,
         },
         projection::{Projected, rows},
-        rules::{self, OPTIONS, PROMPTS},
+        rules::{self, PROMPTS},
     },
     reference_records::{EASY_INFO_REFUSAL, ReferenceEntry},
     tolerance::CaseOutcome,
 };
 
-use super::{Fields, exact_stroke, id, is_easy_refusal, read_record, replay_action};
+use super::{Fields, exact_stroke, id, is_easy_refusal, read_record, relief_option, replay_action};
 
 const POSITION_M: Real = 0.05;
 const RELIEF_BALL_RADIUS_M: Real = 0.02135;
@@ -59,7 +59,11 @@ pub(in crate::corpus) fn project(
 ) -> Result<Vec<Projected>> {
     let companion = fixture.companion("rules/transitions")?;
     let mut by_record = BTreeMap::<_, Vec<_>>::new();
-    for row in rows(companion.as_dict().unwrap()) {
+    for row in rows(
+        companion
+            .as_dict()
+            .ok_or("expected rules companion dictionary")?,
+    ) {
         if let Some((record, _)) = id(row).rsplit_once("/rules.") {
             by_record.entry(record).or_default().push(row);
         }
@@ -202,7 +206,12 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
                         return Err(format!("{}{difference}", fields.prefix).into());
                     }
                 }
-                let Entry::Stroke(actual) = hole.record().entries.last().unwrap() else {
+                let Entry::Stroke(actual) = hole
+                    .record()
+                    .entries
+                    .last()
+                    .ok_or_else(|| format!("{at}: missing entry"))?
+                else {
                     return Err(format!("{at}: missing stroke").into());
                 };
                 for setting in Setting::ALL {
@@ -326,7 +335,7 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
                     DecisionKind::GoForward => "rules.go_forward",
                     DecisionKind::Drop => "rules.after_drop",
                     DecisionKind::Place => "rules.place",
-                    DecisionKind::Relief => match OPTIONS[decision.option as usize] {
+                    DecisionKind::Relief => match relief_option(decision.option)? {
                         ReliefOption::Provisional => "rules.declare_provisional",
                         _ if is_penalty_choice(&hole, course) => "rules.choose_penalty",
                         ReliefOption::Embedded => "rules.embedded_relief",
@@ -372,9 +381,14 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
                     check_decision_input(row, decision, reference.dictionary(), &hole, course)?;
                 }
                 let expected = Variant::Dict(decision.ruling.clone());
-                hole.act(replay_action(ReferenceEntry::Decision(decision.clone())))
+                hole.act(replay_action(ReferenceEntry::Decision(decision.clone()))?)
                     .map_err(|error| format!("{at}: {error}"))?;
-                let Entry::Decision(actual) = hole.record().entries.last().unwrap() else {
+                let Entry::Decision(actual) = hole
+                    .record()
+                    .entries
+                    .last()
+                    .ok_or_else(|| format!("{at}: missing entry"))?
+                else {
                     return Err(format!("{at}: missing decision").into());
                 };
                 if decision_fields_differ(raw_entry(reference.dictionary(), index)?, actual)? {
@@ -456,7 +470,7 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
         );
     }
     if !drift {
-        assert_replays(course, &hole);
+        check_replay(course, &hole)?;
     }
     let snapshot = |fields: Vec<(String, Variant)>| {
         Variant::Dict(Dict::new(
@@ -599,11 +613,17 @@ fn check_record_fields(
     let setup = &replay.setup;
     let input = root.nested("input")?;
     let output = root.nested("output")?;
-    let recorded_settings = record.get("settings").and_then(Variant::as_dict).unwrap();
+    let recorded_settings = record
+        .get("settings")
+        .and_then(Variant::as_dict)
+        .ok_or("record.settings: expected dictionary")?;
     let playback_setup = setup.to_dict();
     let driver = &replay.driver;
     let mut playback_settings = setup.settings.to_dict();
-    let mode = playback_settings.get("info_mode").cloned().unwrap();
+    let mode = playback_settings
+        .get("info_mode")
+        .cloned()
+        .ok_or("replayed settings missing info_mode")?;
     if let Variant::Int(mode) = mode {
         playback_settings = Dict::new(
             playback_settings
@@ -637,7 +657,9 @@ fn check_record_fields(
                 .ok_or("input.profile.settings: expected dictionary")?;
             settings("input.profile.settings", fields)?;
             for (key, value) in fields.entries() {
-                let key = key.as_str().unwrap();
+                let key = key
+                    .as_str()
+                    .ok_or("record dictionary: expected string key")?;
                 same_at(
                     &format!("input.profile.settings.{key}"),
                     value,
@@ -673,7 +695,9 @@ fn check_record_fields(
     }
     same_at(
         "record.course_revision",
-        record.get("course_revision").unwrap(),
+        record
+            .get("course_revision")
+            .ok_or("record.course_revision: missing")?,
         Some(&course.revision().into()),
     )?;
     if let Some(value) = output.dict.get("decoded") {
@@ -799,7 +823,7 @@ fn audit_fields(
             let decision_fields = ["option", "point", "footprint", "ruling"];
             if key != "record.entries[*].kind"
                 && (entry_kind == Some("stroke"))
-                    == decision_fields.contains(&path.rsplit('.').next().unwrap())
+                    == decision_fields.contains(&path.rsplit('.').next().unwrap_or_default())
             {
                 return Err(unclassified(path));
             }
@@ -1061,6 +1085,10 @@ fn item<'a>(
     index: usize,
 ) -> Result<Fields<'a>> {
     let path = format!("{}{key}[{index}]", fields.prefix);
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "the preceding row and field checks bound the selected index"
+    )]
     let dict = items[index]
         .as_dict()
         .ok_or_else(|| format!("{path}: expected dictionary"))?;
@@ -1108,9 +1136,9 @@ fn check_transition_fields(call: &str, row: &Fields<'_>) -> Result<()> {
         row.prefix.trim_end_matches('.'),
         "transition",
         &|path, value| {
-            let path = path.strip_prefix("transition.").unwrap();
+            let path = path.strip_prefix("transition.").unwrap_or(path);
             if let Some(path) = path.strip_prefix("input.") {
-                let key = path.split('.').next().unwrap();
+                let key = path.split('.').next().unwrap_or_default();
                 return inputs.contains(&key) && transition_input_field(path, value);
             }
             if step {
@@ -1566,7 +1594,7 @@ fn check_decision_area(
     let option = if decision.kind == DecisionKind::GoForward {
         ReliefOption::StrokeAndDistance
     } else {
-        OPTIONS[decision.option as usize]
+        relief_option(decision.option)?
     };
     let setup = &hole.record().setup;
     let legal = course.legal();
@@ -1628,8 +1656,15 @@ fn check_decision_area(
 
 fn check_legal(fields: &Fields<'_>, course: &Course) -> Result<()> {
     let expected = rules::legal_value(course);
-    for (key, value) in expected.as_dict().unwrap().entries() {
-        compare_argument(fields, key.as_str().unwrap(), value)?;
+    let expected = expected
+        .as_dict()
+        .ok_or("expected computed arguments dictionary")?;
+    for (key, value) in expected.entries() {
+        compare_argument(
+            fields,
+            key.as_str().ok_or("expected computed argument name")?,
+            value,
+        )?;
     }
     Ok(())
 }
@@ -1930,18 +1965,23 @@ fn reference_difference(expected: &Variant, actual: &Variant) -> Option<String> 
     })
 }
 
-pub fn assert_replays(course: &std::sync::Arc<Course>, hole: &Hole) {
-    let bytes = hole.record().to_bytes().unwrap();
-    let replay = Hole::resume(course.clone(), &bytes).unwrap();
-    assert_eq!(replay.record().to_bytes().unwrap(), bytes);
-    assert_eq!(hole.rules(), replay.rules());
-    assert_eq!(hole.ball_lie(), replay.ball_lie());
-    assert_eq!(hole.clock_s().to_bits(), replay.clock_s().to_bits());
+pub fn check_replay(course: &Arc<Course>, hole: &Hole) -> Result<()> {
+    let bytes = hole.record().to_bytes()?;
+    let replay = Hole::resume(course.clone(), &bytes)?;
+    if replay.record().to_bytes()? != bytes
+        || hole.rules() != replay.rules()
+        || hole.ball_lie() != replay.ball_lie()
+        || hole.clock_s().to_bits() != replay.clock_s().to_bits()
+    {
+        return Err("completed replay differs from its saved hole".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::corpus::rules::OPTIONS;
     use golf_sim_base::digest::object;
 
     fn get<'a>(dict: &'a Dict, key: &str) -> &'a Variant {
@@ -2134,7 +2174,7 @@ mod tests {
             Variant::Bool(value) => one(Variant::Bool(!value)),
             Variant::Int(value) => {
                 let n = value.value();
-                let field = path.rsplit('.').next().unwrap();
+                let field = path.rsplit('.').next().unwrap_or_default();
                 let mutated = match field {
                     "kind" => {
                         if path.ends_with("prompt.kind") {
@@ -2182,7 +2222,7 @@ mod tests {
                 one(changed.into())
             }
             Variant::Nil => {
-                let value = match path.rsplit('.').next().unwrap() {
+                let value = match path.rsplit('.').next().unwrap_or_default() {
                     "provisional" => object([
                         ("tee", rules::point_value(Vec3::ZERO)),
                         ("rulings", rules::array([])),

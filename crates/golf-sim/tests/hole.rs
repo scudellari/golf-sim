@@ -14,7 +14,7 @@ use golf_sim_stroke::{
     stroke,
 };
 use golf_sim_swing::{hands::Profile, session::SwingSession};
-use golf_sim_testkit::corpus::{FixtureRun, hole::assert_replays};
+use golf_sim_testkit::corpus::{FixtureRun, hole::check_replay};
 
 fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
@@ -76,7 +76,7 @@ fn skill_records_and_traces() {
                 hole.record().to_bytes().unwrap(),
                 traced.record().to_bytes().unwrap()
             );
-            assert_replays(&course, &traced);
+            check_replay(&course, &traced).unwrap();
             let bytes = traced.record().to_bytes().unwrap();
             let mut replay = Hole::resume(course.clone(), &bytes).unwrap();
             replay.act(choice(0.25)).unwrap();

@@ -103,6 +103,10 @@ impl ShotAt<'_> {
             false,
         )?;
         let mut checks = DerivedChecks {
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the corpus decoder requires a string case ID"
+            )]
             id: field(case, "id").as_str().unwrap(),
             drift: false,
             failure: None,
@@ -222,7 +226,11 @@ impl PreviewChecks<'_> {
         let values = [number(self.reference, key), number(actual, key)];
         let result = formula(values, rebuilt, rounding);
         if result.is_ok() {
-            *actual.get_mut(key).unwrap() = field(self.reference, key).clone();
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the computed preview snapshot contains the compared field"
+            )]
+            let () = *actual.get_mut(key).unwrap() = field(self.reference, key).clone();
         }
         self.check(key, result);
     }
@@ -334,6 +342,10 @@ impl PreviewChecks<'_> {
     }
 
     fn departed_operand(&self, name: &str, threshold: &str) {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the corpus decoder requires a string case ID"
+        )]
         let id = field(self.case, "id").as_str().unwrap();
         crate::corpus::precision::diagnostic(format_args!(
             "case {id}: preview operand {name} departs at {threshold}"
@@ -412,10 +424,12 @@ impl PreviewChecks<'_> {
                         .iter()
                         .enumerate()
                         .all(|(index, (key, row, derive))| {
-                            in_row(key, row, derive(replay))
+                            #[allow(clippy::indexing_slicing, reason = "the index comes from a loop over the parallel fixed-size metric arrays")]
+let value = in_row(key, row, derive(replay))
                                 && (passed[index]
                                     || response_time
-                                        <= recorded_times[index].min(actual_times[index]))
+                                        <= recorded_times[index].min(actual_times[index]));
+value
                         })
                 },
             )
@@ -427,16 +441,29 @@ impl PreviewChecks<'_> {
         }
         let operands = metrics.map(|(key, _, derive)| [number(expected, key), derive(&flight)]);
         let passed = std::array::from_fn(|index| {
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
+            )]
             let (key, _, _) = metrics[index];
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
+            )]
             let [a, b] = operands[index];
-            self.check(
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
+            )]
+            let value = self.check(
                 &format!("operands.{name}.{key}"),
                 if passed[index] || threshold.is_some() {
                     Ok(())
                 } else {
                     Err(format!("recorded {a:.6e}, computed {b:.6e}"))
                 },
-            ) && launch_ok
+            ) && launch_ok;
+            value
         });
         let mut snapshot = vec![("launch", actual_launch)];
         snapshot.extend(
@@ -566,8 +593,17 @@ impl PreviewChecks<'_> {
         );
         let distance = [number(self.reference, "target_distance_m"), distance];
         let plays_like = std::array::from_fn(|i| {
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
+            )]
             if to_target[i] > 0.0 && carry_standard[i].is_finite() {
-                distance[i] * carry_standard[i] / to_target[i]
+                #[allow(
+                    clippy::indexing_slicing,
+                    reason = "the index comes from a loop over the parallel fixed-size metric arrays"
+                )]
+                let value = distance[i] * carry_standard[i] / to_target[i];
+                value
             } else {
                 Real::NAN
             }
@@ -605,9 +641,21 @@ impl PreviewChecks<'_> {
         let mine = self.nominal("mine", input, mine, standard, &level);
         let theirs = self.nominal("theirs", &stock, theirs, standard, &level);
         for (index, key) in fields.into_iter().enumerate() {
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
+            )]
             let [a, b] = mine.operands[index];
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
+            )]
             let [c, d] = theirs.operands[index];
             let rounding = STEP * a.abs().max(c.abs()).max((a - c).abs()).max(1.0);
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
+            )]
             self.formula(
                 key,
                 [a - c, b - d],

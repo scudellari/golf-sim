@@ -18,9 +18,21 @@ const RAY_TOLERANCE_M: Real = 0.002;
 const NO_RAY_HIT: Vec3 = Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY);
 
 pub(super) fn grids(course: &Course, case: &Dict) -> Result<Variant, String> {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     let call = case.get("call").and_then(Variant::as_str).unwrap();
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     let input = case.get("input").and_then(Variant::as_dict).unwrap();
     let position = || {
+        #[allow(
+            clippy::panic,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let Some(Variant::Vector3(position)) = input.get("position") else {
             panic!("{call}: expected a Vector3 position");
         };
@@ -28,6 +40,10 @@ pub(super) fn grids(course: &Course, case: &Dict) -> Result<Variant, String> {
         Vec3::new(x, y, z)
     };
     let plan = || {
+        #[allow(
+            clippy::panic,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let Some(Variant::Vector2(plan)) = input.get("p") else {
             panic!("{call}: expected a Vector2 plan point");
         };
@@ -86,7 +102,15 @@ pub(super) fn queries(
     drift: bool,
 ) -> Result<Variant, String> {
     let mut actual = queries.run(case)?;
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     let expected = case.get("output").unwrap();
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the corpus decoder requires a string case ID"
+    )]
     let id = case.get("id").unwrap().as_str().unwrap();
     let call = case.get("call").and_then(Variant::as_str);
     let raw = (drift && matches!(call, Some("obstacle_hit" | "ray_hit"))).then(|| actual.clone());
@@ -94,9 +118,25 @@ pub(super) fn queries(
     if call == Some("obstacle_hit")
         && golf_sim_base::corpus::first_difference(expected, &actual).is_some()
     {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let input = case.get("input").unwrap().as_dict().unwrap();
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let from = point3(input.get("from").unwrap());
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let to = point3(input.get("to").unwrap());
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let radius = scalar(input.get("radius").unwrap());
         let first = exact_solid_entry(queries.course.data(), from, to, radius);
         if !matches_solid_entry(first, from, to, &actual) {
@@ -109,7 +149,15 @@ pub(super) fn queries(
                 return Err("expected numeric zone codes".into());
             };
             if recorded.value() != computed.value() {
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the runner validates the required fields and their types before replay"
+                )]
                 let input = case.get("input").unwrap().as_dict().unwrap();
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the runner validates the required fields and their types before replay"
+                )]
                 let point = point3(input.get("position").unwrap());
                 if let Some(gap) = zone_rounding_gap(
                     &queries.zone_polygons(),
@@ -129,6 +177,10 @@ pub(super) fn queries(
         Some("legal.area_at" | "legal.penalty_at" | "zone_map.crossings")
             if golf_sim_base::corpus::first_difference(expected, &actual).is_some() =>
         {
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the runner validates the required fields and their types before replay"
+            )]
             let input = case.get("input").unwrap().as_dict().unwrap();
             let reason = if call == Some("zone_map.crossings") {
                 queries
@@ -146,7 +198,12 @@ pub(super) fn queries(
                 }
             }
         }
-        Some("obstacle_hit") if matches!(actual, Variant::Nil) && expected.as_dict().is_some() => {
+        Some("obstacle_hit") if matches!(actual, Variant::Nil) && expected.as_dict().is_some() =>
+        {
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the runner validates the required fields and their types before replay"
+            )]
             if queries.rounded_trunk(case, expected.as_dict().unwrap()) {
                 println!("case {id}: reference rounded a grazing trunk discriminant into a hit");
                 if !drift {
@@ -156,7 +213,15 @@ pub(super) fn queries(
         }
         Some("obstacle_hit") => {
             if let (Variant::Dict(expected), Variant::Dict(actual)) = (expected, &mut actual) {
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the runner validates the required fields and their types before replay"
+                )]
                 let input = case.get("input").unwrap().as_dict().unwrap();
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the runner validates the required fields and their types before replay"
+                )]
                 let endpoints = ["from", "to"].map(|key| point3(input.get(key).unwrap()));
                 let scale = endpoints
                     .into_iter()
@@ -164,6 +229,10 @@ pub(super) fn queries(
                     .map(Real::abs)
                     .fold(1.0, Real::max);
                 let step = scale * Real::from(f32::EPSILON);
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the runner validates the required fields and their types before replay"
+                )]
                 let bounds = trunk_bounds(
                     queries,
                     expected,
@@ -174,6 +243,10 @@ pub(super) fn queries(
                 );
                 let [point_limit, normal_limit] = bounds.unwrap_or([COURSE_STEPS; 2]);
                 for (field, limit) in [("point", point_limit), ("normal", normal_limit)] {
+                    #[allow(
+                        clippy::unwrap_used,
+                        reason = "the replay snapshot constructs these result fields"
+                    )]
                     checks.obstacle.vector(
                         id,
                         field,
@@ -183,6 +256,10 @@ pub(super) fn queries(
                         limit,
                     );
                 }
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the replay snapshot constructs these result fields"
+                )]
                 if let (Variant::Float(expected), Variant::Float(actual)) = (
                     expected.get("fraction").unwrap(),
                     actual.get_mut("fraction").unwrap(),
@@ -198,6 +275,10 @@ pub(super) fn queries(
             }
         }
         Some("ray_hit") => {
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the runner validates the required fields and their types before replay"
+            )]
             let input = case.get("input").unwrap().as_dict().unwrap();
             let (expected_point, actual_point) = (point3(expected), point3(&actual));
             checks
@@ -375,8 +456,20 @@ impl RayErrors {
         expected: Vec3,
         actual: Vec3,
     ) {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let origin = point3(input.get("origin").unwrap());
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let direction = point3(input.get("direction").unwrap()).normalized();
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let max = scalar(input.get("max_m").unwrap());
         let expected_along = (expected - origin).dot(direction);
         let actual_along = (actual - origin).dot(direction);
@@ -692,7 +785,11 @@ fn matches_crossings(
     let mut expected = Vec::new();
     let mut zone = from_zone;
     while let Some((&t, rest)) = remaining.split_first() {
-        remaining = &rest[rest.partition_point(|u| (u - t) * length < 1e-6)..];
+        #[allow(
+            clippy::indexing_slicing,
+            reason = "partition_point returns an index through the slice length"
+        )]
+        let () = remaining = &rest[rest.partition_point(|u| (u - t) * length < 1e-6)..];
         let stop = remaining.first().copied().unwrap_or(1.0);
         let after = if (stop - t) * length < 1e-6 {
             t + 1e-6 / length
@@ -784,6 +881,10 @@ impl<'a> Queries<'a> {
     }
 
     fn rounded_penalty(&self, input: &Dict, expected: &Variant, actual: &Variant) -> bool {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let point = point3(input.get("point").unwrap());
         let plan = Vec2::new(point.x, point.z);
         let expected_area = if let Some(radius) = input.get("radius_m") {
@@ -796,6 +897,10 @@ impl<'a> Queries<'a> {
             if *expected != area(Area::Penalty) || *actual != area(Area::General) {
                 return false;
             }
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the runner validates the required fields and their types before replay"
+            )]
             let contains = |key| exact_polygon_contains(plan, &polygon(input.get(key).unwrap()));
             let bunker = self
                 .course
@@ -820,9 +925,11 @@ impl<'a> Queries<'a> {
         }
         penalties().any(|region| {
             if expected_area.is_some_and(|area| {
-                polygon(area.get("outline").unwrap()) != region.polygon
+                #[allow(clippy::unwrap_used, reason = "the runner validates the required fields and their types before replay")]
+let value = polygon(area.get("outline").unwrap()) != region.polygon
                     || !matches!(area.get("red"), Some(Variant::Bool(red))
-                                if *red == (region.penalty_color == PenaltyColor::Red))
+                                if *red == (region.penalty_color == PenaltyColor::Red));
+value
             }) {
                 return false;
             }
@@ -835,7 +942,15 @@ impl<'a> Queries<'a> {
     }
 
     fn rounded_crossing(&self, input: &Dict, expected: &Variant, actual: &Variant) -> bool {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let recorded = expected.as_dict().unwrap();
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let computed = actual.as_dict().unwrap();
         let (Some(Variant::PackedFloat64Array(fractions)), Some(Variant::PackedInt32Array(zones))) =
             (recorded.get("fractions"), recorded.get("zones"))
@@ -849,7 +964,15 @@ impl<'a> Queries<'a> {
         {
             return false;
         }
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let from = point3(input.get("from").unwrap());
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let to = point3(input.get("to").unwrap());
         let polygons = self.zone_polygons();
         let plan = |v: Vec3| Vec2::new(v.x, v.z);
@@ -881,14 +1004,42 @@ impl<'a> Queries<'a> {
         {
             return false;
         }
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let input = case.get("input").unwrap().as_dict().unwrap();
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let from = point3(input.get("from").unwrap());
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let to = point3(input.get("to").unwrap());
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let radius = scalar(input.get("radius").unwrap());
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let fraction = scalar(hit.get("fraction").unwrap());
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let point = point3(hit.get("point").unwrap());
         let plan = |p: Vec3| Vec2::new(p.x, p.z);
         let delta = plan(to) - plan(from);
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let normal = point3(hit.get("normal").unwrap());
         let precision = COURSE_STEPS * Real::from(f32::EPSILON);
         self.course.data().trees.instances.iter().any(|tree| {
@@ -1038,8 +1189,20 @@ impl<'a> Queries<'a> {
     }
 
     fn run(&self, case: &Dict) -> Result<Variant, String> {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let call = case.get("call").unwrap().as_str().unwrap();
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let input = case.get("input").unwrap().as_dict().unwrap();
+        #[allow(
+            clippy::unwrap_used,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
         let field = |key| input.get(key).unwrap();
         let plan = |key| point2(field(key));
         let point = |key| point3(field(key));
@@ -1062,7 +1225,7 @@ impl<'a> Queries<'a> {
             "canopy_density" => self.obstacles.canopy_density(point("position")).into(),
             "zone_map.crossings" => {
                 let Variant::Int(zone) = field("from_zone") else {
-                    panic!("expected from_zone integer");
+                    return Err("input.from_zone: expected integer".into());
                 };
                 let zone = match zone.value() {
                     0 => Zone::InPlay,
@@ -1253,6 +1416,10 @@ fn exact_solid_entry(
     }
     for wall in &data.walls {
         for pair in wall.base.windows(2) {
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the two-element windows provide both entries"
+            )]
             offer(
                 ObstacleKind::Wall,
                 wall_entry(
@@ -1278,6 +1445,10 @@ fn exact_solid_entry(
     }
     for face in &data.bunker_faces {
         for (base, top) in face.base.windows(2).zip(face.top.windows(2)) {
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "each wall endpoint array has two elements"
+            )]
             for triangle in [[base[0], base[1], top[1]], [base[0], top[1], top[0]]] {
                 offer(
                     ObstacleKind::BunkerFace,
@@ -1301,9 +1472,16 @@ fn matches_solid_entry(
     let Some(actual) = actual.as_dict() else {
         return false;
     };
-    matches!(actual.get("kind"), Some(Variant::Int(code)) if code.value() == kind as i64)
-        && (scalar(actual.get("fraction").unwrap()) - first).abs() <= 1e-9
-        && (point3(actual.get("point").unwrap()) - from.lerp(to, first)).length() <= 1e-8
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the replay snapshot constructs these result fields"
+    )]
+    let fail = || {
+        matches!(actual.get("kind"), Some(Variant::Int(code)) if code.value() == kind as i64)
+            && (scalar(actual.get("fraction").unwrap()) - first).abs() <= 1e-9
+            && (point3(actual.get("point").unwrap()) - from.lerp(to, first)).length() <= 1e-8
+    };
+    fail()
 }
 
 #[derive(Clone, Copy)]
@@ -1491,13 +1669,22 @@ fn round_plan(point: Vec2) -> Vec2 {
 }
 
 fn scalar(value: &Variant) -> Real {
-    let Variant::Float(value) = value else {
-        panic!("expected Float, got {value:?}");
-    };
-    value.value()
+    match value {
+        Variant::Float(value) => value.value(),
+        Variant::Int(value) => value.value() as Real,
+        #[allow(
+            clippy::panic,
+            reason = "the runner validates the required fields and their types before replay"
+        )]
+        _ => panic!("expected a number, got {value:?}"),
+    }
 }
 
 fn point2(value: &Variant) -> Vec2 {
+    #[allow(
+        clippy::panic,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     let Variant::Vector2(vector) = value else {
         panic!("expected Vector2, got {value:?}");
     };
@@ -1506,6 +1693,10 @@ fn point2(value: &Variant) -> Vec2 {
 }
 
 fn point3(value: &Variant) -> Vec3 {
+    #[allow(
+        clippy::panic,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     let Variant::Vector3(vector) = value else {
         panic!("expected Vector3, got {value:?}");
     };
@@ -1514,6 +1705,10 @@ fn point3(value: &Variant) -> Vec3 {
 }
 
 fn polygon(value: &Variant) -> Vec<Vec2> {
+    #[allow(
+        clippy::panic,
+        reason = "the runner validates the required fields and their types before replay"
+    )]
     let Variant::PackedVector2Array(points) = value else {
         panic!("expected polygon, got {value:?}");
     };

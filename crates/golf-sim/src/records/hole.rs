@@ -1,5 +1,17 @@
 //! The format 5 hole record and its replay compatibility checks.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 use std::fmt;
 
 use golf_sim_base::{

@@ -32,14 +32,26 @@ pub(in crate::corpus) fn base_read_only(header: &Dict) -> bool {
 pub const EIGHT_SINGLE_PRECISION_STEPS: Real = 8.0 / (1 << 23) as Real;
 
 fn dict(value: &Variant) -> &Dict {
+    #[allow(
+        clippy::expect_used,
+        reason = "impact preflight checks the required fields before replay"
+    )]
     value.as_dict().expect("expected dictionary")
 }
 
 fn field<'a>(record: &'a Dict, key: &str) -> &'a Variant {
+    #[allow(
+        clippy::panic,
+        reason = "impact preflight checks the required fields before replay"
+    )]
     record.get(key).unwrap_or_else(|| panic!("missing {key}"))
 }
 
 fn array(value: &Variant) -> &[Variant] {
+    #[allow(
+        clippy::panic,
+        reason = "impact preflight checks the required fields before replay"
+    )]
     let Variant::Array(value) = value else {
         panic!("expected array");
     };
@@ -47,9 +59,17 @@ fn array(value: &Variant) -> &[Variant] {
 }
 
 fn integer(record: &Dict, key: &str) -> usize {
+    #[allow(
+        clippy::panic,
+        reason = "impact preflight checks the required fields before replay"
+    )]
     let Variant::Int(value) = field(record, key) else {
         panic!("expected integer at {key}");
     };
+    #[allow(
+        clippy::unwrap_used,
+        reason = "impact preflight checks the required fields before replay"
+    )]
     value.value().try_into().unwrap()
 }
 
@@ -57,11 +77,19 @@ fn number(record: &Dict, key: &str) -> Real {
     match field(record, key) {
         Variant::Float(value) => value.value(),
         Variant::Int(value) => value.value() as Real,
+        #[allow(
+            clippy::panic,
+            reason = "impact preflight checks the required fields before replay"
+        )]
         _ => panic!("expected number at {key}"),
     }
 }
 
 fn vec2(record: &Dict, key: &str) -> Vec2 {
+    #[allow(
+        clippy::panic,
+        reason = "impact preflight checks the required fields before replay"
+    )]
     let Variant::Vector2(v) = field(record, key) else {
         panic!("expected Vector2 at {key}");
     };
@@ -70,6 +98,10 @@ fn vec2(record: &Dict, key: &str) -> Vec2 {
 }
 
 fn vec3(record: &Dict, key: &str) -> Vec3 {
+    #[allow(
+        clippy::panic,
+        reason = "impact preflight checks the required fields before replay"
+    )]
     let Variant::Vector3(v) = field(record, key) else {
         panic!("expected Vector3 at {key}");
     };
@@ -104,6 +136,10 @@ macro_rules! read_fields {
 }
 
 fn club(input: &Dict) -> ClubSpec {
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "impact preflight bounds the enum code before replay"
+    )]
     let category = [
         ClubCategory::Driver,
         ClubCategory::Wood,
@@ -112,38 +148,45 @@ fn club(input: &Dict) -> ClubSpec {
         ClubCategory::Wedge,
         ClubCategory::Putter,
     ][integer(input, "category")];
-    read_fields!(
-        input,
-        ClubSpec {
-            id: field(input, "id").as_str().unwrap().to_owned(),
-            category: category
-        },
-        loft_rad,
-        length_m,
-        head_mass_kg,
-        cor,
-        cor_speed_slope_delta,
-        cor_falloff_toe,
-        cor_falloff_up,
-        cg_depth_m,
-        cg_up_m,
-        cg_toe_m,
-        moi_vertical,
-        moi_heel_toe,
-        moi_forward,
-        bulge_radius_m,
-        roll_radius_m,
-        face_center_height_m,
-        face_height_m,
-        face_half_width_m,
-        face_friction,
-        tangential_restitution_up,
-        tangential_restitution_toe,
-        tangential_restitution_speed_slope,
-        arc_radius_m,
-        sole_width_m,
-        sole_bounce_rad,
-    )
+    #[allow(
+        clippy::unwrap_used,
+        reason = "impact preflight checks the required fields before replay"
+    )]
+    let fail = || {
+        read_fields!(
+            input,
+            ClubSpec {
+                id: field(input, "id").as_str().unwrap().to_owned(),
+                category: category
+            },
+            loft_rad,
+            length_m,
+            head_mass_kg,
+            cor,
+            cor_speed_slope_delta,
+            cor_falloff_toe,
+            cor_falloff_up,
+            cg_depth_m,
+            cg_up_m,
+            cg_toe_m,
+            moi_vertical,
+            moi_heel_toe,
+            moi_forward,
+            bulge_radius_m,
+            roll_radius_m,
+            face_center_height_m,
+            face_height_m,
+            face_half_width_m,
+            face_friction,
+            tangential_restitution_up,
+            tangential_restitution_toe,
+            tangential_restitution_speed_slope,
+            arc_radius_m,
+            sole_width_m,
+            sole_bounce_rad,
+        )
+    };
+    fail()
 }
 
 fn delivery(input: &Dict) -> Delivery {
@@ -166,16 +209,23 @@ fn ball(input: &Dict) -> BallSpec {
 }
 
 fn lie(input: &Dict) -> Lie {
-    read_fields!(
-        input,
-        Lie {
-            surface: Surface::ALL[integer(input, "surface")]
-        },
-        ball_height_m,
-        grass_height_m,
-        grass_density,
-        sand_firmness,
-    )
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "impact preflight bounds the enum code before replay"
+    )]
+    let fail = || {
+        read_fields!(
+            input,
+            Lie {
+                surface: Surface::ALL[integer(input, "surface")]
+            },
+            ball_height_m,
+            grass_height_m,
+            grass_density,
+            sand_firmness,
+        )
+    };
+    fail()
 }
 
 fn as_number(value: &Variant) -> Option<Real> {
@@ -208,6 +258,10 @@ fn read_ground_sample(input: &Dict) -> Option<GroundSample> {
 }
 
 fn ground_sample(input: &Dict) -> GroundSample {
+    #[allow(
+        clippy::expect_used,
+        reason = "impact preflight checks the required fields before replay"
+    )]
     read_ground_sample(input).expect("expected ground sample")
 }
 
@@ -336,6 +390,10 @@ fn with_ground<T>(
     run: impl FnOnce(&dyn GroundSampler) -> T,
 ) -> Result<T, String> {
     let ground = dict(field(input, "ground"));
+    #[allow(
+        clippy::unwrap_used,
+        reason = "impact preflight checks the required fields before replay"
+    )]
     Ok(match field(ground, "kind").as_str().unwrap() {
         "plane" => {
             let mut plane = PlaneGround::new(
@@ -689,13 +747,23 @@ impl CollisionFrame<'_> {
         let sand_spin_components = [sand_spin.x, sand_spin.y, sand_spin.z];
         let direct_spin_components = [direct.spin.x, direct.spin.y, direct.spin.z];
         let spin = std::array::from_fn(|i| {
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the component index is bounded by the three-axis traversal"
+            )]
             let clean = supported.error.spin[i];
-            mix_error(
-                direct.error.spin[i],
-                clean,
-                clean * keep_spin.abs(),
-                transfer * pre.sand_spin_transfer,
-            ) + 8.0 * step * (direct_spin_components[i].abs() + sand_spin_components[i].abs())
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the component index is bounded by the three-axis traversal"
+            )]
+            let value =
+                mix_error(
+                    direct.error.spin[i],
+                    clean,
+                    clean * keep_spin.abs(),
+                    transfer * pre.sand_spin_transfer,
+                ) + 8.0 * step * (direct_spin_components[i].abs() + sand_spin_components[i].abs());
+            value
         });
         Some(StrikeBounds {
             velocity,
@@ -980,6 +1048,10 @@ fn collision(
             normal: dn,
             face_up: dup,
             velocity: dv,
+            #[allow(
+                clippy::indexing_slicing,
+                reason = "the component index is bounded by the three-axis traversal"
+            )]
             spin: [spin[0], spin[1], spin[2]],
         },
         velocity: computed_velocity,
@@ -1076,6 +1148,10 @@ pub(in crate::corpus) fn compare_launch_rounding(
     drift: bool,
 ) -> Result<(), String> {
     check_strike_fields(expected, actual)?;
+    #[allow(
+        clippy::unwrap_used,
+        reason = "impact preflight checks the required fields before replay"
+    )]
     let id = field(case, "id").as_str().unwrap();
     let needs_bound = actual.entries().iter().any(|(key, value)| {
         let Some(reference) = key.as_str().and_then(|key| expected.get(key)) else {
@@ -1168,9 +1244,25 @@ pub(in crate::corpus) fn compare_launch_rounding(
                     .map(Real::abs)
                     .fold(1.0, Real::max);
                 for i in 0..3 {
-                    let bound = if key == "spin" { bounds.spin[i] } else { bound };
+                    let bound = if key == "spin" {
+                        #[allow(
+                            clippy::indexing_slicing,
+                            reason = "the component index is bounded by the three-axis traversal"
+                        )]
+                        bounds.spin[i]
+                    } else {
+                        bound
+                    };
+                    #[allow(
+                        clippy::indexing_slicing,
+                        reason = "the component index is bounded by the three-axis traversal"
+                    )]
                     if accept(reference.values[i], computed.values[i], scale, bound) {
-                        computed.values[i] = reference.values[i];
+                        #[allow(
+                            clippy::indexing_slicing,
+                            reason = "the component index is bounded by the three-axis traversal"
+                        )]
+                        let () = computed.values[i] = reference.values[i];
                     }
                 }
             }
@@ -1226,7 +1318,11 @@ pub(in crate::corpus) fn compare_shot_launch(
             && expected_launch.get(key) == expected_event.get(key)
             && let Some(value) = corrected.get(key)
         {
-            *event.get_mut(key).unwrap() = value.clone();
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the computed launch or event snapshot contains this field"
+            )]
+            let () = *event.get_mut(key).unwrap() = value.clone();
         }
     }
     Ok(())
@@ -1238,6 +1334,10 @@ fn replay(
     base_read_only: bool,
     drift: bool,
 ) -> Result<Variant, String> {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "impact preflight checks the required fields before replay"
+    )]
     let call = field(case, "call").as_str().unwrap();
     let input = dict(field(case, "input"));
     let sub = |key| dict(field(input, key));
@@ -1313,6 +1413,10 @@ fn replay(
             with_ground(input, course, GroundTrace::Optional, |ground| {
                 let mut output =
                     launch_output(impact::strike(&request, &air, ground, &mut NoProbe));
+                #[allow(
+                    clippy::unreachable,
+                    reason = "the computed launch or event snapshot contains this field"
+                )]
                 let Variant::Dict(actual) = &mut output else {
                     unreachable!()
                 };
@@ -1407,12 +1511,20 @@ pub(in crate::corpus) fn compare(
         let normal = 1e-6_f64.max(1e-5 * recorded.abs().max(angle.abs()));
         let bound = spin_loft_rounding_bound(angle);
         if (normal..=bound).contains(&drift) {
+            #[allow(
+                clippy::unwrap_used,
+                reason = "impact preflight checks the required fields before replay"
+            )]
             let id = field(case, "id").as_str().unwrap();
             crate::corpus::precision::diagnostic(format_args!(
                 "case {id} {key}: {drift:.3e} rad from acos of the rounded direction dot product (bound {bound:.3e} rad)"
             ));
             if !drift_report {
-                *actual_fields.get_mut(key).unwrap() = field(expected, key).clone();
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the computed launch or event snapshot contains this field"
+                )]
+                let () = *actual_fields.get_mut(key).unwrap() = field(expected, key).clone();
             }
         }
     }
