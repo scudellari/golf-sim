@@ -1265,7 +1265,7 @@ mod precision_tests {
         )
         .unwrap();
         let mut rejected = reference.clone();
-        rejected.rest_position.x = 100.0;
+        rejected.rest_position.x += 100.0;
         let base = ground.sample_ground(0.0, 0.0);
         let input = record! {
             launch: launch_snapshot(launch),
@@ -1313,17 +1313,20 @@ mod precision_tests {
         fs::create_dir(&dir).unwrap();
         let dir = PrecisionTestDir(dir);
         let path = dir.0.join("strokes.bin");
-        let payload = variant::encode(&fixture).unwrap();
-        fs::write(
-            &path,
-            [
-                b"GSCORP01".as_slice(),
-                &(payload.len() as u32).to_le_bytes(),
-                &payload,
-            ]
-            .concat(),
-        )
-        .unwrap();
+        let write_fixture = |path: &std::path::Path, fixture| {
+            let payload = variant::encode(&fixture).unwrap();
+            fs::write(
+                path,
+                [
+                    b"GSCORP01".as_slice(),
+                    &(payload.len() as u32).to_le_bytes(),
+                    &payload,
+                ]
+                .concat(),
+            )
+            .unwrap();
+        };
+        write_fixture(&path, fixture.clone());
         let ledger = dir.0.join("departures.toml");
         let other = r#"
 # Keep this formatting exactly
@@ -1434,17 +1437,7 @@ ids_sha256 = [ 'other-key' ]
                     .map(|n| case(&format!("valid-{n:03}"), &computed))
                     .chain([Variant::Dict(corrupt)]),
             );
-            let payload = variant::encode(&Variant::Dict(fixture.clone())).unwrap();
-            fs::write(
-                &verified,
-                [
-                    &b"GSCORP01"[..],
-                    &(payload.len() as u32).to_le_bytes(),
-                    &payload,
-                ]
-                .concat(),
-            )
-            .unwrap();
+            write_fixture(&verified, Variant::Dict(fixture.clone()));
             let error =
                 crate::corpus::FixtureRun::read(&verified, None, std::slice::from_ref(&course_dir))
                     .unwrap()
@@ -1473,6 +1466,39 @@ ids_sha256 = [ 'other-key' ]
             error.contains("listed precision departure could not be verified"),
             "{error}"
         );
+
+        let matching = "matching-across-recordings";
+        let duplicate = testdata.join("second.bin");
+        let test_ledger = testdata.join("departures.toml");
+        fs::write(&test_ledger, &first).unwrap();
+        *fixture.get_mut("cases").unwrap() =
+            array([case("proved", &reference), case(matching, &reference)]);
+        write_fixture(&path, Variant::Dict(fixture.clone()));
+        *fixture.get_mut("cases").unwrap() =
+            array([case("proved", &rejected), case(matching, &reference)]);
+        write_fixture(&duplicate, Variant::Dict(fixture));
+
+        let one_proof = sha256_hex(b"proved");
+        let both_proved = sha256_hex(matching.as_bytes());
+        for files in [[path.clone(), duplicate.clone()], [duplicate.clone(), path]] {
+            let summary =
+                crate::corpus::rebuild_precision(&files, None, &[], Some(&test_ledger)).unwrap();
+            let saved = fs::read_to_string(&test_ledger).unwrap();
+            assert!(!saved.contains(&one_proof), "one good copy admitted the id");
+            assert!(saved.contains(&both_proved));
+            assert!(summary.contains(&format!("withheld SHA-256 {one_proof}")));
+            assert!(summary.contains("only 1 of 2 copies proved a precision departure"));
+        }
+        let error = crate::corpus::FixtureRun::read(&duplicate, None, &[])
+            .unwrap()
+            .check()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("cases[0].output.") && error.contains("case \"proved\""),
+            "{error}"
+        );
+        assert!(!error.contains("replay from recorded launch"), "{error}");
     }
 
     struct PrecisionTestDir(std::path::PathBuf);

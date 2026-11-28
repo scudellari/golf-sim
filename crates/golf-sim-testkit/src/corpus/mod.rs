@@ -559,7 +559,7 @@ impl FixtureRun {
             _ => false,
         };
         if outside && let Ok(Some(proof)) = self.prove_precision(case, course, call, false) {
-            scan.insert(&self.key, call.name, proof.threshold, projection::id(case));
+            scan.insert(call.name, proof.threshold, projection::id(case));
             return Ok(proof.outcome());
         }
         outcome

@@ -1,21 +1,22 @@
 use std::{
     cell::Cell,
-    collections::{BTreeMap, BTreeSet},
-    fmt, fs,
+    collections::BTreeMap,
+    fmt::{self, Write as _},
+    fs,
     io::Write,
     path::{Path, PathBuf},
 };
 
 use golf_sim_base::{
     corpus,
-    digest::sha256_hex,
     variant::{Dict, Variant},
 };
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::tolerance::{CaseOutcome, CheckReport, Departures, PrecisionDepartureRule};
 
-use super::{FixtureRun, Result};
+use super::{FixtureRun, Result, projection};
 
 thread_local! {
     static SCANNING: Cell<bool> = const { Cell::new(false) };
@@ -64,72 +65,85 @@ impl Proof {
     }
 }
 
-type Thresholds = BTreeMap<(&'static str, &'static str), BTreeSet<String>>;
+type CaseHash = [u8; 32];
+type Rule = (&'static str, &'static str);
+
+fn case_hash(id: &str) -> CaseHash {
+    Sha256::digest(id.as_bytes()).into()
+}
 
 #[derive(Default)]
 pub(super) struct Precision {
-    rules: BTreeMap<String, Thresholds>,
+    proofs: BTreeMap<CaseHash, BTreeMap<Rule, usize>>,
 }
 
 impl Precision {
-    pub fn insert(&mut self, key: &str, call: &'static str, threshold: &'static str, id: &str) {
-        self.rules
-            .entry(key.into())
+    pub fn insert(&mut self, call: &'static str, threshold: &'static str, id: &str) {
+        *self
+            .proofs
+            .entry(case_hash(id))
             .or_default()
             .entry((call, threshold))
-            .or_default()
-            .insert(sha256_hex(id.as_bytes()));
+            .or_default() += 1;
+    }
+
+    fn count(&self) -> usize {
+        self.proofs.values().flat_map(BTreeMap::values).sum()
     }
 
     fn merge(&mut self, scan: Self) {
-        for (key, rules) in scan.rules {
-            let merged = self.rules.entry(key).or_default();
-            for (rule, ids) in rules {
-                merged.entry(rule).or_default().extend(ids);
+        for (id, proofs) in scan.proofs {
+            let merged = self.proofs.entry(id).or_default();
+            for (rule, count) in proofs {
+                *merged.entry(rule).or_default() += count;
             }
         }
     }
+}
 
-    fn finish(self, mut summary: String, write: Option<&Path>) -> Result<String> {
-        use fmt::Write as _;
+#[derive(Default)]
+struct Recordings {
+    copies: Vec<CaseHash>,
+    admitted: Precision,
+}
 
-        for (key, rules) in &self.rules {
-            verify_unique(
-                key,
-                rules.iter().flat_map(|(&(call, threshold), ids)| {
-                    ids.iter().map(move |id| (id.as_str(), call, threshold))
-                }),
-            )?;
-            for ((call, threshold), ids) in rules {
-                writeln!(summary, "# {key} {call}, {threshold}: {} ids", ids.len())?;
+impl Recordings {
+    fn blocks(&mut self, key: &str, summary: &mut String) -> Result<Vec<String>> {
+        self.copies.sort_unstable();
+        let mut rules = BTreeMap::<Rule, Vec<String>>::new();
+        for (hash, proofs) in &self.admitted.proofs {
+            let copies = self.copies.partition_point(|id| id <= hash)
+                - self.copies.partition_point(|id| id < hash);
+            let mut id = String::with_capacity(64);
+            for byte in hash {
+                write!(id, "{byte:02x}")?;
+            }
+            let (&rule, &proved) = proofs.first_key_value().unwrap();
+            if proofs.len() > 1 {
+                let conflicts = proofs
+                    .keys()
+                    .map(|(call, threshold)| format!("{call} ({threshold})"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                writeln!(
+                    summary,
+                    "# {key} withheld SHA-256 {id}: copies proved conflicting rules: {conflicts}"
+                )?;
+            } else if proved != copies {
+                writeln!(
+                    summary,
+                    "# {key} withheld SHA-256 {id}: only {proved} of {copies} copies proved a precision departure"
+                )?;
+            } else {
+                rules.entry(rule).or_default().push(id);
             }
         }
-        let blocks = self.blocks();
-        if let Some(path) = write {
-            let original = fs::read_to_string(path)?;
-            let rewritten = replace_rules(&original, blocks)?;
-            if rewritten != original {
-                write_replacement(path, &rewritten)?;
-            }
-        } else {
-            for rules in blocks.into_values() {
-                for rule in rules {
-                    writeln!(summary, "\n{rule}")?;
-                }
-            }
-        }
-        Ok(summary)
-    }
-
-    fn blocks(&self) -> BTreeMap<&str, Vec<String>> {
-        self.rules.iter().map(|(key, rules)| {
-            let blocks = rules.iter().map(|(&(call, threshold), ids)| {
-                let lines = ids.iter().map(|id| format!("    \"{id}\",\n")).collect::<String>();
-                format!(
-                    "[[precision_departure]]\nfixture = {key:?}\ncall = {call:?}\nthreshold = {threshold:?}\nids_sha256 = [\n{lines}]"
-                )
-            }).collect();
-            (key.as_str(), blocks)
+        rules.into_iter().map(|((call, threshold), ids)| {
+            writeln!(summary, "# {key} {call}, {threshold}: {} ids", ids.len())?;
+            let lines = ids.iter().map(|id| format!("    \"{id}\",\n")).collect::<String>();
+            Ok(format!(
+                "[[precision_departure]]\nfixture = {key:?}\ncall = {call:?}\nthreshold = {threshold:?}\nids_sha256 = [\n{lines}]"
+            ))
         }).collect()
     }
 }
@@ -141,12 +155,10 @@ pub fn rebuild_precision(
     course_dirs: &[PathBuf],
     write: Option<&Path>,
 ) -> Result<String> {
-    use fmt::Write as _;
-
     if files.is_empty() {
         return Err("precision requires at least one fixture".into());
     }
-    let mut combined = Precision::default();
+    let mut combined = BTreeMap::<String, Recordings>::new();
     let mut layer = layer.map(str::to_owned);
     let mut summary = String::new();
     for path in files {
@@ -157,15 +169,20 @@ pub fn rebuild_precision(
             return Err(format!("no precision proofs for fixture key {:?}", run.key).into());
         }
         layer.get_or_insert_with(|| run.layer.clone());
-        let count = run.cases().len();
+        let recordings = combined.entry(run.key.clone()).or_default();
+        let cases = run.cases();
+        let count = cases.len();
+        // Count even copies skipped by the ordinary departure ledger.
+        recordings
+            .copies
+            .extend(cases.map(|case| case_hash(projection::id(case))));
         run.precision_scan = Some(Precision::default());
         let previous = SCANNING.replace(true);
         let report = run.check_with(|_| {});
         SCANNING.set(previous);
         let report = CheckReport::from_result(report)?;
-        let mut scan = run.precision_scan.take().unwrap();
-        let rules = scan.rules.entry(run.key.clone()).or_default();
-        let admitted = rules.values().map(BTreeSet::len).sum::<usize>();
+        let scan = run.precision_scan.take().unwrap();
+        let admitted = scan.count();
         writeln!(
             summary,
             "# {}: {count} cases, {admitted} proved, {} refused, {} failed without a departure",
@@ -173,9 +190,24 @@ pub fn rebuild_precision(
             report.refused.len(),
             report.failure_count(),
         )?;
-        combined.merge(scan);
+        recordings.admitted.merge(scan);
     }
-    combined.finish(summary, write)
+    let blocks = combined
+        .iter_mut()
+        .map(|(key, recordings)| Ok((key.as_str(), recordings.blocks(key, &mut summary)?)))
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    if let Some(path) = write {
+        let original = fs::read_to_string(path)?;
+        let rewritten = replace_rules(&original, blocks)?;
+        if rewritten != original {
+            write_replacement(path, &rewritten)?;
+        }
+    } else {
+        for rule in blocks.into_values().flatten() {
+            writeln!(summary, "\n{rule}")?;
+        }
+    }
+    Ok(summary)
 }
 
 pub(super) fn verify_ledger(key: &str, rules: &[PrecisionDepartureRule]) -> Result<()> {
@@ -288,36 +320,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn two_recordings_with_conflicting_proofs_leave_the_ledger_unchanged() {
+    fn two_recordings_with_conflicting_proofs_withhold_the_id() {
         let key = "physics/strokes";
         let call = "shot_integrator.run";
         let id = "one-stable-id";
-        let dir =
-            std::env::temp_dir().join(format!("golf-precision-conflict-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
-        let ledger = dir.join("departures.toml");
-        let original = "# original ledger\n";
-        fs::write(&ledger, original).unwrap();
-        let mut first_recording = Precision::default();
-        first_recording.insert(key, call, "contact", id);
+        let mut recordings = Recordings {
+            copies: vec![case_hash(id); 2],
+            admitted: Precision::default(),
+        };
+        recordings.admitted.insert(call, "contact", id);
         let mut second_recording = Precision::default();
-        second_recording.insert(key, call, "obstacle contact", id);
+        second_recording.insert(call, "obstacle contact", id);
+        recordings.admitted.merge(second_recording);
 
-        first_recording.merge(second_recording);
-        let result = first_recording.finish(String::new(), Some(&ledger));
-        let saved = fs::read_to_string(&ledger).unwrap();
-        fs::remove_dir_all(dir).unwrap();
-        let error = result.unwrap_err().to_string();
+        let mut summary = String::new();
+        let blocks = recordings.blocks(key, &mut summary).unwrap();
+        assert!(blocks.is_empty());
+        let hash = golf_sim_base::digest::sha256_hex(id.as_bytes());
         assert!(
-            error.contains("conflicting precision rules for physics/strokes"),
-            "{error}"
+            summary.contains(&format!("{key} withheld SHA-256 {hash}"))
+                && summary.contains("conflicting rules")
+                && summary.contains("(contact)")
+                && summary.contains("(obstacle contact)"),
+            "{summary}"
         );
-        assert!(error.contains(&sha256_hex(id.as_bytes())), "{error}");
-        assert!(!error.contains(id), "{error}");
-        assert!(
-            error.contains("(contact)") && error.contains("(obstacle contact)"),
-            "{error}"
-        );
-        assert_eq!(saved, original);
+        assert!(!summary.contains(id), "{summary}");
     }
 }
