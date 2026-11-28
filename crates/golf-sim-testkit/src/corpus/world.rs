@@ -18,99 +18,31 @@ use golf_sim_physics::{
     values::Zone,
 };
 
+use super::{
+    read::{self, FieldError, Read},
+    rules::choice,
+};
+
 macro_rules! record {
     ($($key:ident: $value:expr),+ $(,)?) => {
         object([$( (stringify!($key), ($value).into()) ),+])
     };
 }
 
-fn field<'a>(input: &'a Dict, name: &str) -> &'a Variant {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    input.get(name).unwrap_or_else(|| panic!("missing {name}"))
-}
-
-fn dict(value: &Variant) -> &Dict {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    value.as_dict().unwrap()
-}
-
-fn items(value: &Variant) -> &[Variant] {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Array(array) = value else {
-        panic!("expected an array");
-    };
-    &array.items
-}
-
-fn integer(value: &Variant) -> i64 {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Int(number) = value else {
-        panic!("expected an integer");
-    };
-    number.value()
-}
-
-fn code(value: &Variant) -> usize {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    usize::try_from(integer(value)).unwrap()
-}
-
-fn number(input: &Dict, name: &str) -> Real {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Float(number) = field(input, name) else {
-        panic!("expected a float at {name}");
-    };
-    number.value()
-}
-
-fn boolean(value: &Variant) -> bool {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Bool(value) = value else {
-        panic!("expected a boolean");
-    };
-    *value
-}
-
-fn vector2(input: &Dict, name: &str, path: &str) -> Result<Vec2, String> {
-    if let Some(Variant::Vector2(Components { values: [x, y], .. })) = input.get(name)
-        && x.is_finite()
-        && y.is_finite()
-    {
-        return Ok(Vec2::new(*x, *y));
-    }
-    Err(format!("{path}.{name}: expected a finite Vector2"))
-}
-
-fn vector3(input: &Dict, name: &str, path: &str) -> Result<Vec3, String> {
-    if let Some(Variant::Vector3(vector)) = input.get(name) {
-        let [x, y, z] = vector.values;
-        let point = Vec3::new(x, y, z);
-        if point.is_finite() {
-            return Ok(point);
+fn finite2(value: &Variant) -> Read<Vec2> {
+    match value {
+        Variant::Vector2(Components { values: [x, y], .. }) if x.is_finite() && y.is_finite() => {
+            Ok(Vec2::new(*x, *y))
         }
+        _ => Err(FieldError::new("", "expected a finite Vector2")),
     }
-    Err(format!("{path}.{name}: expected a finite Vector3"))
+}
+
+fn finite3(value: &Variant) -> Read<Vec3> {
+    match read::vec3(value) {
+        Ok(point) if point.is_finite() => Ok(point),
+        _ => Err(FieldError::new("", "expected a finite Vector3")),
+    }
 }
 
 fn vector(point: Vec3) -> Variant {
@@ -124,119 +56,137 @@ fn array(values: impl IntoIterator<Item = Variant>) -> Variant {
     Variant::Array(Array::new(values.into_iter().collect()))
 }
 
-fn ground_sample(input: &Dict, path: &str) -> Result<GroundSample, String> {
+fn surface(input: &Dict, name: &str) -> Read<Surface> {
+    read::at(input, name, |code| choice(Surface::ALL, code))
+}
+
+fn ground_sample(value: &Variant) -> Read<GroundSample> {
+    let input = read::dict(value)?;
+    let number = |name| read::real_at(input, name);
     Ok(GroundSample {
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "field validation bounds the recorded enum code before replay"
-        )]
-        surface: Surface::ALL[code(field(input, "surface"))],
-        height_m: number(input, "height_m"),
-        normal: vector3(input, "normal", path)?,
-        firmness: number(input, "firmness"),
-        moisture: number(input, "moisture"),
-        green_speed_m: number(input, "green_speed_m"),
-        grass_height_m: number(input, "grass_height_m"),
-        grass_density: number(input, "grass_density"),
+        surface: surface(input, "surface")?,
+        height_m: number("height_m")?,
+        normal: read::at(input, "normal", finite3)?,
+        firmness: number("firmness")?,
+        moisture: number("moisture")?,
+        green_speed_m: number("green_speed_m")?,
+        grass_height_m: number("grass_height_m")?,
+        grass_density: number("grass_density")?,
     })
 }
 
-fn plane(input: &Dict, path: &str) -> Result<PlaneGround, String> {
+fn plane(value: &Variant) -> Read<PlaneGround> {
+    let input = read::dict(value)?;
     let mut ground = PlaneGround::new(
-        ground_sample(dict(field(input, "base")), &format!("{path}.base"))?,
-        vector3(input, "origin", path)?,
+        read::at(input, "base", ground_sample)?,
+        read::at(input, "origin", finite3)?,
     );
-    for (index, patch) in items(field(input, "patches")).iter().map(dict).enumerate() {
-        let path = format!("{path}.patches[{index}]");
-        ground.add_patch(
-            vector2(patch, "min", &path)?,
-            vector2(patch, "max", &path)?,
-            ground_sample(dict(field(patch, "sample")), &format!("{path}.sample"))?,
-        );
+    let patches = read::list_at(input, "patches", |patch| {
+        let patch = read::dict(patch)?;
+        Ok((
+            read::at(patch, "min", finite2)?,
+            read::at(patch, "max", finite2)?,
+            read::at(patch, "sample", ground_sample)?,
+        ))
+    })?;
+    for (min, max, sample) in patches {
+        ground.add_patch(min, max, sample);
     }
-    for (index, trunk) in items(field(input, "trunks")).iter().map(dict).enumerate() {
-        ground.add_trunk(
-            vector2(trunk, "c", &format!("{path}.trunks[{index}]"))?,
-            number(trunk, "r"),
-            number(trunk, "h"),
-        );
+    let trunks = read::list_at(input, "trunks", |trunk| {
+        let trunk = read::dict(trunk)?;
+        Ok((
+            read::at(trunk, "c", finite2)?,
+            read::real_at(trunk, "r")?,
+            read::real_at(trunk, "h")?,
+        ))
+    })?;
+    for (centre, radius, height) in trunks {
+        ground.add_trunk(centre, radius, height);
     }
-    for (index, canopy) in items(field(input, "canopies")).iter().map(dict).enumerate() {
-        ground.add_canopy(
-            vector3(canopy, "c", &format!("{path}.canopies[{index}]"))?,
-            number(canopy, "r"),
-            number(canopy, "d"),
-        );
+    let canopies = read::list_at(input, "canopies", |canopy| {
+        let canopy = read::dict(canopy)?;
+        Ok((
+            read::at(canopy, "c", finite3)?,
+            read::real_at(canopy, "r")?,
+            read::real_at(canopy, "d")?,
+        ))
+    })?;
+    for (centre, radius, density) in canopies {
+        ground.add_canopy(centre, radius, density);
     }
-    if let Some(zones) = field(input, "zones").as_dict() {
-        let kinds = [Zone::InPlay, Zone::PenaltyArea, Zone::OutOfBounds];
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "field validation bounds the recorded enum code before replay"
-        )]
-        ground.set_outside_zone(kinds[code(field(zones, "outside"))]);
-        let Variant::PackedInt32Array(codes) = field(zones, "kinds") else {
-            return Err(format!("{path}.zones.kinds: expected packed integers"));
-        };
-        let polygons = items(field(zones, "polygons"));
-        for (index, (&kind, polygon)) in codes.iter().zip(polygons).enumerate() {
-            let Variant::PackedVector2Array(polygon) = polygon else {
-                return Err(format!(
-                    "{path}.zones.polygons[{index}]: expected a packed polygon"
-                ));
-            };
-            if !polygon
-                .values
-                .iter()
-                .flatten()
-                .all(|value| value.is_finite())
-            {
-                return Err(format!(
-                    "{path}.zones.polygons[{index}]: expected finite coordinates"
-                ));
-            }
-            let &[[x0, z0], lower_right, [x1, z1], upper_left] = polygon.values.as_slice() else {
-                return Err(format!(
-                    "{path}.zones.polygons[{index}]: expected a rectangular zone"
-                ));
-            };
-            if lower_right != [x1, z0] || upper_left != [x0, z1] {
-                return Err(format!(
-                    "{path}.zones.polygons[{index}]: expected a rectangular zone"
-                ));
-            }
-            #[allow(
-                clippy::indexing_slicing,
-                clippy::unwrap_used,
-                reason = "field validation bounds the recorded enum code before replay"
-            )]
-            ground.add_zone(
-                Vec2::new(x0, z0),
-                Vec2::new(x1, z1),
-                kinds[usize::try_from(kind).unwrap()],
-            );
-        }
+    if let Some(zones) = read::field(input, "zones")?.as_dict() {
+        add_zones(&mut ground, zones).map_err(|error| error.within("zones"))?;
     }
     Ok(ground)
 }
 
-fn air(input: &Dict) -> Result<ConstantAir, String> {
-    let sample = dict(field(input, "air"));
-    let mut air = ConstantAir::new(AirSample {
-        temperature_c: number(sample, "temperature_c"),
-        pressure_pa: number(sample, "pressure_pa"),
-        relative_humidity: number(sample, "relative_humidity"),
-        mean_wind_mps: vector3(sample, "mean_wind_mps", "input.world.air.air")?,
-        gust_mps: vector3(sample, "gust_mps", "input.world.air.air")?,
-        wind_reference_height_m: number(sample, "wind_reference_height_m"),
-        roughness_length_m: number(sample, "roughness_length_m"),
-    });
-    for (index, gust) in items(field(input, "gusts")).iter().map(dict).enumerate() {
-        air.add_gust(
-            number(gust, "start"),
-            number(gust, "end"),
-            vector3(gust, "gust", &format!("input.world.air.gusts[{index}]"))?,
-        );
+fn add_zones(ground: &mut PlaneGround, zones: &Dict) -> Read<()> {
+    let kinds = [Zone::InPlay, Zone::PenaltyArea, Zone::OutOfBounds];
+    ground.set_outside_zone(read::at(zones, "outside", |code| choice(&kinds, code))?);
+    let Variant::PackedInt32Array(codes) = read::field(zones, "kinds")? else {
+        return Err(FieldError::new("kinds", "expected packed integers"));
+    };
+    let polygons = read::items_at(zones, "polygons")?;
+    for (index, (&kind, polygon)) in codes.iter().zip(polygons).enumerate() {
+        let polygon_error = |message| FieldError::new(format!("polygons[{index}]"), message);
+        let Variant::PackedVector2Array(polygon) = polygon else {
+            return Err(polygon_error("expected a packed polygon"));
+        };
+        if !polygon
+            .values
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+        {
+            return Err(polygon_error("expected finite coordinates"));
+        }
+        let &[[x0, z0], lower_right, [x1, z1], upper_left] = polygon.values.as_slice() else {
+            return Err(polygon_error("expected a rectangular zone"));
+        };
+        if lower_right != [x1, z0] || upper_left != [x0, z1] {
+            return Err(polygon_error("expected a rectangular zone"));
+        }
+        let zone = usize::try_from(kind)
+            .ok()
+            .and_then(|code| kinds.get(code))
+            .ok_or_else(|| {
+                FieldError::new(
+                    format!("kinds[{index}]"),
+                    format!("unknown enum value {kind}"),
+                )
+            })?;
+        ground.add_zone(Vec2::new(x0, z0), Vec2::new(x1, z1), *zone);
+    }
+    Ok(())
+}
+
+fn air_sample(value: &Variant) -> Read<AirSample> {
+    let sample = read::dict(value)?;
+    let number = |name| read::real_at(sample, name);
+    Ok(AirSample {
+        temperature_c: number("temperature_c")?,
+        pressure_pa: number("pressure_pa")?,
+        relative_humidity: number("relative_humidity")?,
+        mean_wind_mps: read::at(sample, "mean_wind_mps", finite3)?,
+        gust_mps: read::at(sample, "gust_mps", finite3)?,
+        wind_reference_height_m: number("wind_reference_height_m")?,
+        roughness_length_m: number("roughness_length_m")?,
+    })
+}
+
+fn air(value: &Variant) -> Read<ConstantAir> {
+    let input = read::dict(value)?;
+    let mut air = ConstantAir::new(read::at(input, "air", air_sample)?);
+    let gusts = read::list_at(input, "gusts", |gust| {
+        let gust = read::dict(gust)?;
+        Ok((
+            read::real_at(gust, "start")?,
+            read::real_at(gust, "end")?,
+            read::at(gust, "gust", finite3)?,
+        ))
+    })?;
+    for (start, end, gust) in gusts {
+        air.add_gust(start, end, gust);
     }
     Ok(air)
 }
@@ -245,29 +195,38 @@ pub(super) fn world<'a>(input: &Dict, course: Option<&'a Course>) -> Result<Worl
     world_with_ground(input, course, None)
 }
 
+/// Builds the world recorded at `input.world`, the path every caller records it at.
 fn world_with_ground<'a>(
     input: &Dict,
     course: Option<&'a Course>,
     shared_ground: Option<&CourseGround<'a>>,
 ) -> Result<World<'a>, String> {
     super::precision::validate_world(input)?;
-    let ground = dict(field(input, "ground"));
-    let air = air(dict(field(input, "air")))?;
+    Ok(read_world(input, course, shared_ground)
+        .map_err(|error| error.within("world").within("input"))?)
+}
+
+fn read_world<'a>(
+    input: &Dict,
+    course: Option<&'a Course>,
+    shared_ground: Option<&CourseGround<'a>>,
+) -> Read<World<'a>> {
+    let ground = read::dict_at(input, "ground")?;
+    let air = read::at(input, "air", air)?;
     let cup = match input.get("cup") {
         Some(Variant::Vector3(cup)) if cup.values == [Real::INFINITY; 3] => None,
-        _ => Some(vector3(input, "cup", "input.world")?),
+        _ => Some(read::at(input, "cup", finite3)?),
     };
-    let clock = number(input, "clock_s");
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    Ok(match field(ground, "kind").as_str().unwrap() {
+    let clock = read::real_at(input, "clock_s")?;
+    let in_ground = |error: FieldError| error.within("ground");
+    Ok(match read::text_at(ground, "kind").map_err(in_ground)? {
         "course_ground" => {
-            let course = course.ok_or("input.world.ground.course: missing course identity")?;
-            let firmness = number(ground, "firmness");
-            let moisture = number(ground, "moisture");
-            let green_speed = number(ground, "green_speed_m");
+            let course = course
+                .ok_or_else(|| FieldError::new("ground.course", "missing course identity"))?;
+            let number = |name| read::real_at(ground, name).map_err(in_ground);
+            let firmness = number("firmness")?;
+            let moisture = number("moisture")?;
+            let green_speed = number("green_speed_m")?;
             let ground = shared_ground.map_or_else(
                 || CourseGround::new(course, firmness, moisture, green_speed),
                 |ground| ground.with_turf(firmness, moisture, green_speed),
@@ -275,75 +234,77 @@ fn world_with_ground<'a>(
             World::on_course(ground, air, cup, clock)
         }
         "practice_ground" => {
-            let path = "input.world.ground";
-            let mut practice = PracticeGround::new(plane(
-                dict(field(ground, "plane")),
-                "input.world.ground.plane",
-            )?);
-            let gradient = vector2(ground, "pad_gradient", path)?;
-            practice.tilt_pad(
-                vector3(ground, "pad_centre", path)?,
-                Vec3::new(gradient.x, 0.0, gradient.y),
-                gradient.length(),
-                number(ground, "flat_radius_m"),
-                number(ground, "blend_radius_m"),
-            );
-            World::practice(practice, air, practice_lie(input)?, cup, clock)
+            let practice = || -> Read<PracticeGround> {
+                let mut practice = PracticeGround::new(read::at(ground, "plane", plane)?);
+                let gradient = read::at(ground, "pad_gradient", finite2)?;
+                practice.tilt_pad(
+                    read::at(ground, "pad_centre", finite3)?,
+                    Vec3::new(gradient.x, 0.0, gradient.y),
+                    gradient.length(),
+                    read::real_at(ground, "flat_radius_m")?,
+                    read::real_at(ground, "blend_radius_m")?,
+                );
+                Ok(practice)
+            };
+            World::practice(
+                practice().map_err(in_ground)?,
+                air,
+                practice_lie(input)?,
+                cup,
+                clock,
+            )
         }
         "plane" => World::practice(
-            plane(ground, "input.world.ground")?,
+            plane(read::field(input, "ground")?).map_err(in_ground)?,
             air,
             practice_lie(input)?,
             cup,
             clock,
         ),
-        kind => return Err(format!("input.world.ground: unknown ground {kind}")),
+        kind => return Err(FieldError::new("ground", format!("unknown ground {kind}"))),
     })
 }
 
-fn practice_lie(input: &Dict) -> Result<Option<BallLie>, String> {
+fn practice_lie(input: &Dict) -> Read<Option<BallLie>> {
     match input.get("lie") {
         Some(Variant::Nil) => Ok(None),
-        lie => ball_lie(lie, "input.world.lie").map(Some),
+        lie => ball_lie(lie).map(Some).map_err(|error| error.within("lie")),
     }
 }
 
-fn ball_lie(value: Option<&Variant>, path: &str) -> Result<BallLie, String> {
+fn ball_lie(value: Option<&Variant>) -> Read<BallLie> {
     let input = value
         .and_then(Variant::as_dict)
-        .ok_or_else(|| format!("{path}: expected a lie dictionary"))?;
-    let invalid = |name| format!("{path}.{name}: invalid or missing value");
-    let code = |name| match input.get(name) {
-        Some(Variant::Int(n)) => usize::try_from(n.value()).ok(),
-        _ => None,
-    };
-    let real = |name| match input.get(name) {
-        Some(Variant::Float(n)) if n.value().is_finite() => Ok(n.value()),
-        _ => Err(invalid(name)),
+        .ok_or_else(|| FieldError::new("", "expected a lie dictionary"))?;
+    let real = |name| {
+        let value = read::real_at(input, name)?;
+        if value.is_finite() {
+            Ok(value)
+        } else {
+            Err(FieldError::new(name, "expected a finite number"))
+        }
     };
     Ok(BallLie {
-        spot: vector3(input, "spot", path)?,
-        surface: *code("surface")
-            .and_then(|code| Surface::ALL.get(code))
-            .ok_or_else(|| invalid("surface"))?,
-        sit: *code("sit")
-            .and_then(|code| [Sit::Up, Sit::Normal, Sit::Down].get(code))
-            .ok_or_else(|| invalid("sit"))?,
+        spot: read::at(input, "spot", finite3)?,
+        surface: surface(input, "surface")?,
+        sit: read::at(input, "sit", |code| {
+            choice(&[Sit::Up, Sit::Normal, Sit::Down], code)
+        })?,
         ball_height_m: real("ball_height_m")?,
         grass_height_m: real("grass_height_m")?,
         grass_density: real("grass_density")?,
         sand_firmness: real("sand_firmness")?,
-        divot: *code("divot")
-            .and_then(|code| {
-                [
+        divot: read::at(input, "divot", |code| {
+            choice(
+                &[
                     DivotLie::None,
                     DivotLie::Fresh,
                     DivotLie::Old,
                     DivotLie::SandFilled,
-                ]
-                .get(code)
-            })
-            .ok_or_else(|| invalid("divot"))?,
+                ],
+                code,
+            )
+        })?,
     })
 }
 
@@ -360,48 +321,55 @@ fn ball_snapshot(ball: BallLie) -> Variant {
     }
 }
 
-fn wear(input: &Dict) -> Result<Wear, String> {
+fn divot(value: &Variant) -> Read<Divot> {
+    let divot = read::dict(value)?;
+    let number = |name| read::real_at(divot, name);
+    Ok(Divot {
+        hole: read::integer_at(divot, "hole")?,
+        position: read::at(divot, "position", finite3)?,
+        bearing_rad: number("bearing_rad")?,
+        length_m: number("length_m")?,
+        width_m: number("width_m")?,
+        depth_m: number("depth_m")?,
+        state: read::at(divot, "state", |code| {
+            choice(
+                &[DivotState::Fresh, DivotState::Old, DivotState::SandFilled],
+                code,
+            )
+        })?,
+        own: read::boolean_at(divot, "own")?,
+    })
+}
+
+fn ball_mark(value: &Variant) -> Read<BallMark> {
+    let mark = read::dict(value)?;
+    Ok(BallMark {
+        hole: read::integer_at(mark, "hole")?,
+        position: read::at(mark, "position", finite3)?,
+        depth_m: read::real_at(mark, "depth_m")?,
+        own: read::boolean_at(mark, "own")?,
+    })
+}
+
+fn wear(value: &Variant) -> Read<Wear> {
+    let input = read::dict(value)?;
     Ok(Wear::new(
-        items(field(input, "divots"))
-            .iter()
-            .map(dict)
-            .enumerate()
-            .map(|(index, divot)| {
-                Ok(Divot {
-                    hole: integer(field(divot, "hole")),
-                    position: vector3(divot, "position", &format!("input.wear.divots[{index}]"))?,
-                    bearing_rad: number(divot, "bearing_rad"),
-                    length_m: number(divot, "length_m"),
-                    width_m: number(divot, "width_m"),
-                    depth_m: number(divot, "depth_m"),
-                    #[allow(
-                        clippy::indexing_slicing,
-                        reason = "field validation bounds the recorded enum code before replay"
-                    )]
-                    state: [DivotState::Fresh, DivotState::Old, DivotState::SandFilled]
-                        [code(field(divot, "state"))],
-                    own: boolean(field(divot, "own")),
-                })
-            })
-            .collect::<Result<_, String>>()?,
-        items(field(input, "ball_marks"))
-            .iter()
-            .map(dict)
-            .enumerate()
-            .map(|(index, mark)| {
-                Ok(BallMark {
-                    hole: integer(field(mark, "hole")),
-                    position: vector3(
-                        mark,
-                        "position",
-                        &format!("input.wear.ball_marks[{index}]"),
-                    )?,
-                    depth_m: number(mark, "depth_m"),
-                    own: boolean(field(mark, "own")),
-                })
-            })
-            .collect::<Result<_, String>>()?,
+        read::list_at(input, "divots", divot)?,
+        read::list_at(input, "ball_marks", ball_mark)?,
     ))
+}
+
+fn wear_mark(value: &Variant) -> Read<WearMark> {
+    let mark = read::dict(value)?;
+    Ok(WearMark {
+        kind: read::at(mark, "kind", |code| {
+            choice(&[WearMarkKind::Divot, WearMarkKind::PitchMark], code)
+        })?,
+        start: read::at(mark, "start", finite3)?,
+        end: read::at(mark, "end", finite3)?,
+        depth_m: read::real_at(mark, "depth_m")?,
+        surface: surface(mark, "surface")?,
+    })
 }
 
 fn divot_snapshot(divot: &Divot) -> Variant {
@@ -488,7 +456,7 @@ fn compare_stance(
     output: &mut Variant,
     drift_report: bool,
 ) -> Result<(), String> {
-    let expected = dict(field(case, "output"));
+    let expected = read::dict_at(case, "output")?;
     let Variant::Dict(actual) = output else {
         return Err("expected computed address lie dictionary".into());
     };
@@ -507,8 +475,8 @@ fn compare_stance(
             -centre.y,
         ),
     ] {
-        let recorded = number(expected, key);
-        let computed = number(actual, key);
+        let recorded = read::real_at(expected, key).map_err(|error| error.within("output"))?;
+        let computed = read::real_at(actual, key)?;
         let exact = exact_stance_slope(ball, aim, [a, b], span, |point| {
             course.ground_split_at(point).height()
         });
@@ -524,20 +492,15 @@ fn compare_stance(
         let heights =
             stance_height_error(course, ball, aim, a) + stance_height_error(course, ball, aim, b);
         let bound = slope_rounding_bound(heights, span, exact);
-        #[allow(
-            clippy::unwrap_used,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        let id = field(case, "id").as_str().unwrap();
+        let id = read::text_at(case, "id")?;
         println!(
             "case {id}: {key} drift {error:.3e} rad, stance placement and height rounding bound {bound:.3e} rad"
         );
         if !drift_report && error <= bound {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "the replay snapshot always constructs this field"
-            )]
-            let () = *actual.get_mut(key).unwrap() = field(expected, key).clone();
+            let recorded = read::field(expected, key)?.clone();
+            *actual
+                .get_mut(key)
+                .ok_or_else(|| format!("{key}: missing from the computed address lie"))? = recorded;
         }
     }
     Ok(())
@@ -569,15 +532,13 @@ pub(super) fn replay(
     shared_ground: Option<&CourseGround<'_>>,
     drift_report: bool,
 ) -> Result<Variant, String> {
-    let input = dict(field(case, "input"));
-    let world_input = dict(field(input, "world"));
+    let in_input = |error: FieldError| error.within("input");
+    let input = read::dict_at(case, "input")?;
+    let world_input = read::dict_at(input, "world").map_err(in_input)?;
     let world = world_with_ground(world_input, course, shared_ground)?;
-    let spot = |name| vector3(input, name, "input");
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    Ok(match field(case, "call").as_str().unwrap() {
+    let spot = |name| read::at(input, name, finite3).map_err(in_input);
+    let number = |name| read::real_at(input, name).map_err(in_input);
+    Ok(match read::text_at(case, "call")? {
         "course_ground.sample_ground" | "practice_ground.sample_ground" => {
             let position = spot("position")?;
             let sample = world.ground().sample_ground(position.x, position.z);
@@ -593,7 +554,7 @@ pub(super) fn replay(
             }
         }
         "world.settle" => {
-            let seed = Seed(integer(field(input, "seed_value")));
+            let seed = Seed(read::integer_at(input, "seed_value").map_err(in_input)?);
             let spot = spot("spot")?;
             let without_trace = ball_snapshot(world.settle(spot, seed, &mut NoProbe));
             let traced = ball_snapshot(world.settle(spot, seed, &mut Trace::default()));
@@ -603,19 +564,26 @@ pub(super) fn replay(
             without_trace
         }
         "world.address_lie" => {
-            let footprint = dict(field(input, "footprint"));
-            let offset = |name| vector2(footprint, name, "input.footprint");
-            let footprint = StanceFootprint {
-                lead_foot_m: offset("lead_foot_m")?,
-                trail_foot_m: offset("trail_foot_m")?,
-                club_entry_m: offset("club_entry_m")?,
-            };
-            let ball = ball_lie(input.get("ball_lie"), "input.ball_lie")?;
+            let footprint = read::at(input, "footprint", |footprint| {
+                let footprint = read::dict(footprint)?;
+                let offset = |name| read::at(footprint, name, finite2);
+                Ok(StanceFootprint {
+                    lead_foot_m: offset("lead_foot_m")?,
+                    trail_foot_m: offset("trail_foot_m")?,
+                    club_entry_m: offset("club_entry_m")?,
+                })
+            })
+            .map_err(in_input)?;
+            let ball = ball_lie(input.get("ball_lie"))
+                .map_err(|error| in_input(error.within("ball_lie")))?;
             let aim = spot("aim")?;
             let address = world.address_lie(ball, &footprint, aim);
-            let course = course.filter(|_| {
-                field(dict(field(world_input, "ground")), "kind").as_str() == Some("course_ground")
-            });
+            let on_course = read::at(world_input, "ground", |ground| {
+                read::text_at(read::dict(ground)?, "kind")
+            })
+            .map_err(|error| in_input(error.within("world")))?
+                == "course_ground";
+            let course = course.filter(|_| on_course);
             let mut fields = vec![
                 ("ball", ball_snapshot(address.ball)),
                 ("slope_along_rad", address.slope_along_rad.into()),
@@ -657,50 +625,31 @@ pub(super) fn replay(
             output
         }
         "world.wind_readout" => {
-            let wind = world.wind_readout(spot("spot")?, number(input, "gust_time_s"));
-            let records_treetop = dict(field(case, "output")).get("treetop_mps").is_some();
+            let wind = world.wind_readout(spot("spot")?, number("gust_time_s")?);
+            let records_treetop = read::dict_at(case, "output")?.get("treetop_mps").is_some();
             wind_readout_snapshot(wind, records_treetop)
         }
         "world.wind_at_heights" => {
-            let Variant::PackedFloat32Array(heights) = field(input, "heights_m") else {
+            let Variant::PackedFloat32Array(heights) =
+                read::field(input, "heights_m").map_err(in_input)?
+            else {
                 return Err("input.heights_m: expected packed heights".into());
             };
-            let wind = world.wind_at_heights(spot("spot")?, number(input, "gust_time_s"), heights);
+            let wind = world.wind_at_heights(spot("spot")?, number("gust_time_s")?, heights);
             Variant::PackedVector3Array(Components {
                 values: wind.iter().map(|v| [v.x, v.y, v.z]).collect(),
                 width: FloatWidth::Double,
             })
         }
-        "wear.divot_at" => wear(dict(field(input, "wear")))?
+        "wear.divot_at" => read::at(input, "wear", wear)
+            .map_err(in_input)?
             .divot_at(spot("spot")?)
             .map_or(Variant::Nil, divot_snapshot),
         "wear.with_marks" => {
-            let marks: Vec<_> = items(field(input, "marks"))
-                .iter()
-                .map(dict)
-                .enumerate()
-                .map(|(index, mark)| {
-                    let path = format!("input.marks[{index}]");
-                    Ok(WearMark {
-                        #[allow(
-                            clippy::indexing_slicing,
-                            reason = "field validation bounds the recorded enum code before replay"
-                        )]
-                        kind: [WearMarkKind::Divot, WearMarkKind::PitchMark]
-                            [code(field(mark, "kind"))],
-                        start: vector3(mark, "start", &path)?,
-                        end: vector3(mark, "end", &path)?,
-                        depth_m: number(mark, "depth_m"),
-                        #[allow(
-                            clippy::indexing_slicing,
-                            reason = "field validation bounds the recorded enum code before replay"
-                        )]
-                        surface: Surface::ALL[code(field(mark, "surface"))],
-                    })
-                })
-                .collect::<Result<_, String>>()?;
-            let next =
-                wear(dict(field(input, "wear")))?.with_marks(&marks, integer(field(input, "hole")));
+            let marks = read::list_at(input, "marks", wear_mark).map_err(in_input)?;
+            let next = read::at(input, "wear", wear)
+                .map_err(in_input)?
+                .with_marks(&marks, read::integer_at(input, "hole").map_err(in_input)?);
             record! {
                 divots: array(next.divots().iter().map(divot_snapshot)),
                 ball_marks: array(next.ball_marks().iter().map(|mark| record! {
@@ -718,6 +667,14 @@ pub(super) fn replay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dict(value: &Variant) -> &Dict {
+        read::dict(value).unwrap()
+    }
+
+    fn field<'a>(dict: &'a Dict, key: &str) -> &'a Variant {
+        read::field(dict, key).unwrap()
+    }
 
     #[test]
     fn a_nil_world_lie_rolls_a_sit_from_the_sampled_surface() {
@@ -751,7 +708,11 @@ mod tests {
         );
         for invalid in [object([]), object([("lie", Variant::Bool(false))])] {
             assert_eq!(
-                practice_lie(dict(&invalid)).unwrap_err(),
+                practice_lie(dict(&invalid))
+                    .unwrap_err()
+                    .within("world")
+                    .within("input")
+                    .to_string(),
                 "input.world.lie: expected a lie dictionary"
             );
         }
@@ -897,7 +858,7 @@ mod tests {
                 if field(ground, "kind").as_str() != Some("course_ground") {
                     return None;
                 }
-                let ball = ball_lie(input.get("ball_lie"), "input.ball_lie").unwrap();
+                let ball = ball_lie(input.get("ball_lie")).unwrap();
                 let index = legacy.material_index_at(Vec2::new(ball.spot.x, ball.spot.z))?;
                 Some((case.clone(), usize::from(index.0)))
             })
