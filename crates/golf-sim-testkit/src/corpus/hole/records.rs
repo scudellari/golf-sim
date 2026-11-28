@@ -1408,7 +1408,7 @@ fn check_stroke_context(input: &Fields<'_>, hole: &Hole, course: &Course) -> Res
             return Err(format!("{}{diff}", input.prefix).into());
         }
     }
-    check_course_copy(input, "legal", course)
+    check_legal(&input.nested("legal")?, course)
 }
 
 fn check_course_copy(input: &Fields<'_>, parent: &str, course: &Course) -> Result<()> {
@@ -1496,7 +1496,7 @@ fn check_decision_input(
             | "rules.embedded_relief"
             | "rules.after_drop"
     ) {
-        check_decision_legal(&input.nested("legal")?, course)?;
+        check_legal(&input.nested("legal")?, course)?;
     }
     if input.dict.get("world").is_some() {
         check_decision_world(&input.nested("world")?, hole, course)?;
@@ -1514,10 +1514,7 @@ fn compare_argument(fields: &Fields<'_>, key: &str, expected: &Variant) -> Resul
         } else {
             format!(".{path}")
         };
-        return Err(format!(
-            "{field}{suffix}: differs from the packed decision and its replay context"
-        )
-        .into());
+        return Err(format!("{field}{suffix}: differs from replay context").into());
     }
     Ok(())
 }
@@ -1592,7 +1589,7 @@ fn check_decision_area(
     Ok(())
 }
 
-fn check_decision_legal(fields: &Fields<'_>, course: &Course) -> Result<()> {
+fn check_legal(fields: &Fields<'_>, course: &Course) -> Result<()> {
     let expected = rules::legal_value(course);
     for (key, value) in expected.as_dict().unwrap().entries() {
         compare_argument(fields, key.as_str().unwrap(), value)?;
@@ -2992,6 +2989,7 @@ mod tests {
                     object([
                         ("attempt", 0.into()),
                         ("rules", start_rules.clone()),
+                        ("legal", rules::legal_value(&course)),
                         ("hole", rules::point_value(cup)),
                         ("doubtful", Variant::Bool(false)),
                         (
@@ -3219,6 +3217,15 @@ mod tests {
                 rules::point_value(first.outcome.rest + Vec3::new(100.0, 0.0, 0.0)),
             ),
             ("input.outcome.future", 100.0.into()),
+            (
+                "input.legal.lost_ball",
+                rules::legal_value(&course)
+                    .as_dict()
+                    .unwrap()
+                    .get("in_bounds")
+                    .unwrap()
+                    .clone(),
+            ),
             ("output.prompt.ruling.penalty_strokes", 100.into()),
         ] {
             let bad = mutate(ordinary_transition, path, Some(value));
