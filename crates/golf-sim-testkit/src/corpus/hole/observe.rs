@@ -1,5 +1,5 @@
 use golf_sim::{
-    observe::{Distance, DistanceDisplay, Observation, ShotReport},
+    observe::{Distance, Observation, ShotReport},
     stroke::results::StrokeResult,
 };
 use golf_sim_base::{
@@ -82,34 +82,20 @@ impl Comparison<'_> {
         Ok(())
     }
 
-    fn distance(&mut self, name: &str, reference: Real, actual: Distance) {
+    fn distance(&mut self, name: &str, reference: Real, actual: Distance, putting: bool) {
         self.field(name, reference.into(), actual.exact_m.into());
-        let step = match actual.display {
-            DistanceDisplay::Yards(_) => YARD,
-            DistanceDisplay::TenthsOfFeet(_) => FOOT / 10.0,
+        // The GDScript HUD rounds putts strictly under 30 m to whole feet.
+        let step = if putting && reference < 30.0 {
+            FOOT
+        } else {
+            YARD
         };
-        let actual_tick = match actual.display {
-            DistanceDisplay::Yards(tick) | DistanceDisplay::TenthsOfFeet(tick) => tick,
-        };
-        self.rounding(name, reference, actual.exact_m, step, actual_tick, 0.05);
+        self.rounding(name, reference, actual.exact_m, step, 0.05);
     }
 
-    fn rounding(
-        &mut self,
-        name: &str,
-        reference: Real,
-        actual: Real,
-        step: Real,
-        actual_tick: i64,
-        bound: Real,
-    ) {
+    fn rounding(&mut self, name: &str, reference: Real, actual: Real, step: Real, bound: Real) {
         let expected_tick = (reference / step).round() as i64;
-        assert_eq!(
-            actual_tick,
-            (actual / step).round() as i64,
-            "{}: {name}",
-            self.id
-        );
+        let actual_tick = (actual / step).round() as i64;
         if expected_tick != actual_tick {
             let boundary = (expected_tick.min(actual_tick) as Real + 0.5) * step;
             if expected_tick.abs_diff(actual_tick) != 1
@@ -176,19 +162,17 @@ fn compare<'a>(case: &AddressCase<'a>, reading: &Observation) -> Result<Comparis
     let to_flag = reading
         .to_flag
         .ok_or("the core supplied no flag distance at address")?;
-    cmp.distance("target_distance_m", aim_range, to_flag);
-    assert_eq!(
-        matches!(to_flag.display, DistanceDisplay::TenthsOfFeet(_)),
-        to_flag.exact_m < 12.0,
-        "{}",
-        cmp.id,
-    );
+    let putting = hud.read("putting", "boolean", |value| match value {
+        Variant::Bool(putting) => Some(*putting),
+        _ => None,
+    })?;
+    cmp.distance("target_distance_m", aim_range, to_flag, putting);
     let range = hud.number("range_distance_m")?;
     if range.is_finite() {
         let to_cup = reading
             .to_cup
             .ok_or("output.hud.range_distance_m: the core supplied no range distance")?;
-        cmp.distance("range_distance_m", range, to_cup);
+        cmp.distance("range_distance_m", range, to_cup, false);
         cmp.fields(&hud, [("range_rise_m", optional(reading.flag_rise_m))])?;
     }
     cmp.fields(
@@ -346,12 +330,14 @@ fn compare_preview(
             ],
         )?;
         if let Some(yd) = preview.displayed_plays_like_yd {
+            let exact = preview.plays_like_m.unwrap();
+            let step = 5.0 * YARD;
+            assert_eq!(yd / 5, (exact / step).round() as i64, "{}", cmp.id);
             cmp.rounding(
                 "displayed_plays_like_m",
                 source.number("plays_like_m")?,
-                preview.plays_like_m.unwrap(),
-                5.0 * YARD,
-                yd / 5,
+                exact,
+                step,
                 0.1,
             );
         }
@@ -460,4 +446,78 @@ pub(super) fn run(
         Variant::Dict(Dict::new(comparison.reference)),
         Variant::Dict(Dict::new(comparison.actual)),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use golf_sim::observe::DistanceDisplay;
+
+    #[test]
+    fn distance_checks_the_reference_hud_rounding() {
+        for (name, reference, actual, display, putting, expected_failure) in [
+            (
+                "short putt",
+                1.02,
+                1.06,
+                DistanceDisplay::TenthsOfFeet(35),
+                true,
+                false,
+            ),
+            (
+                "short non-putt",
+                1.02,
+                1.06,
+                DistanceDisplay::TenthsOfFeet(35),
+                false,
+                false,
+            ),
+            (
+                "long putt",
+                20.23,
+                20.33,
+                DistanceDisplay::Yards(22),
+                true,
+                true,
+            ),
+            (
+                "at putt feet cutoff",
+                30.0,
+                30.14,
+                DistanceDisplay::Yards(33),
+                true,
+                false,
+            ),
+            (
+                "range label",
+                20.23,
+                20.33,
+                DistanceDisplay::Yards(22),
+                false,
+                false,
+            ),
+        ] {
+            let mut comparison = Comparison {
+                id: "distance",
+                failure: None,
+                reference: Vec::new(),
+                actual: Vec::new(),
+            };
+            comparison.distance(
+                name,
+                reference,
+                Distance {
+                    exact_m: actual,
+                    display,
+                },
+                putting,
+            );
+            assert_eq!(
+                comparison.failure.is_some(),
+                expected_failure,
+                "{name}: {:?}",
+                comparison.failure
+            );
+        }
+    }
 }
