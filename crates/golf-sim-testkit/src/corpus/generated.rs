@@ -6,7 +6,11 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use super::{Result, Runner, child, unwrapped_ground};
+use super::{
+    Result, Runner, child,
+    projection::{id, rows},
+    unwrapped_ground,
+};
 
 pub(super) struct WithDepartures(PathBuf);
 
@@ -15,39 +19,22 @@ impl WithDepartures {
         if !matches!(runner, Runner::PhysicsFacade | Runner::PhysicsStrokes) {
             return Ok(None);
         }
-        #[allow(
-            clippy::unreachable,
-            reason = "the envelope decoder validates the header, rows, and case IDs"
-        )]
-        let Some(Variant::Array(cases)) = header.get("cases") else {
-            unreachable!("validated fixture cases");
-        };
-        let ids: Vec<_> = cases
-            .items
-            .iter()
-            .filter_map(|case| {
-                let case = case.as_dict()?;
-                let input = child(case, "input")?;
-                ["conditions", "ground"]
-                    .into_iter()
-                    .filter_map(|name| child(input, name))
-                    .map(unwrapped_ground)
-                    .any(|sampler| {
-                        matches!(
-                            sampler.get("kind").and_then(Variant::as_str),
-                            Some("generated_air" | "generated_ground")
-                        )
-                    })
-                    .then(|| {
-                        #[allow(
-                            clippy::expect_used,
-                            reason = "the envelope decoder validates the header, rows, and case IDs"
-                        )]
-                        case.get("id")
-                            .and_then(Variant::as_str)
-                            .expect("validated case id")
-                    })
+        let ids: Vec<_> = rows(header)
+            .filter(|case| {
+                child(case, "input").is_some_and(|input| {
+                    ["conditions", "ground"]
+                        .into_iter()
+                        .filter_map(|name| child(input, name))
+                        .map(unwrapped_ground)
+                        .any(|sampler| {
+                            matches!(
+                                sampler.get("kind").and_then(Variant::as_str),
+                                Some("generated_air" | "generated_ground")
+                            )
+                        })
+                })
             })
+            .map(id)
             .collect();
         if ids.is_empty() {
             return Ok(None);

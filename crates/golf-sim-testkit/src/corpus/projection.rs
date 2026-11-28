@@ -4,7 +4,10 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        LazyLock,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use golf_sim_base::variant::{Array, Dict, Variant};
@@ -21,44 +24,33 @@ pub(super) fn compared((expected, actual): Pair) -> (Variant, CaseOutcome) {
     (expected, actual.into())
 }
 
+/// The envelope decoder refuses a malformed case array. A header that skipped it reads as no
+/// cases, and a row that is not a dictionary as an empty row that fails its own case.
 pub(super) fn rows(header: &Dict) -> impl ExactSizeIterator<Item = &Dict> {
-    #[allow(
-        clippy::unreachable,
-        reason = "the envelope decoder validates the header, rows, and case IDs"
-    )]
-    let Some(Variant::Array(cases)) = header.get("cases") else {
-        unreachable!("validated fixture cases");
+    static EMPTY_ROW: LazyLock<Dict> = LazyLock::new(Dict::default);
+    let cases = match header.get("cases") {
+        Some(Variant::Array(cases)) => cases.items.as_slice(),
+        _ => &[],
     };
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the envelope decoder validates the header, rows, and case IDs"
-    )]
-    cases.items.iter().map(|case| case.as_dict().unwrap())
+    cases
+        .iter()
+        .map(|case| case.as_dict().unwrap_or(&EMPTY_ROW))
 }
 
 pub(super) fn id(case: &Dict) -> &str {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the envelope decoder validates the header, rows, and case IDs"
-    )]
-    case.get("id").and_then(Variant::as_str).unwrap()
+    case.get("id").and_then(Variant::as_str).unwrap_or_default()
 }
 
 pub(super) fn replay_header(header: &Dict, excluded: &BTreeMap<usize, Outcome>) -> Dict {
     let mut replay = header.clone();
-    #[allow(
-        clippy::unreachable,
-        reason = "the envelope decoder validates the header, rows, and case IDs"
-    )]
-    let Some(Variant::Array(cases)) = replay.get_mut("cases") else {
-        unreachable!("validated fixture cases");
-    };
-    let mut index = 0;
-    cases.items.retain(|_| {
-        let keep = !excluded.contains_key(&index);
-        index += 1;
-        keep
-    });
+    if let Some(Variant::Array(cases)) = replay.get_mut("cases") {
+        let mut index = 0;
+        cases.items.retain(|_| {
+            let keep = !excluded.contains_key(&index);
+            index += 1;
+            keep
+        });
+    }
     replay
 }
 
