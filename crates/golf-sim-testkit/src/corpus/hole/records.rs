@@ -11,6 +11,7 @@ use golf_sim_base::{
     variant::{Dict, Variant},
 };
 use golf_sim_course::course::Course;
+use golf_sim_stroke::address::Setting;
 
 use crate::{
     corpus::{
@@ -77,7 +78,14 @@ fn replay(
                     get(row, "call").as_str() == Some("rules.after_stroke")
                         && integer(get(dict(row, "input"), "attempt")) == attempt
                 });
-                let expected = row.map(|row| dict(dict(row, "input"), "outcome"));
+                let input = row.map(|row| dict(row, "input"));
+                let expected = input.map(|input| dict(input, "outcome"));
+                if let Some(input) = input
+                    && let Some(path) =
+                        reference_difference(get(input, "rules"), &rules::rules_value(hole.rules()))
+                {
+                    return Err(format!("{at}.input.rules.{path}").into());
+                }
                 let mut probe = ModelProbe::default();
                 let stroke = hole
                     .act_with_probe(exact_stroke(&facts), &mut probe)
@@ -94,26 +102,55 @@ fn replay(
                 let Entry::Stroke(actual) = hole.record().entries.last().unwrap() else {
                     return Err(format!("{at}: missing stroke").into());
                 };
-                let mut difference = first_stroke_difference(
+                for setting in Setting::ALL {
+                    if (facts.address.value(setting) - actual.facts.address.value(setting)).abs()
+                        > 1e-6
+                    {
+                        return Err(format!("{at}.address.{} differs", setting.key()).into());
+                    }
+                }
+                if facts.attempt != actual.facts.attempt {
+                    return Err(format!("{at}.attempt differs").into());
+                }
+                if (facts.aim - actual.facts.aim).length() > 1e-6 {
+                    return Err(format!("{at}.aim differs").into());
+                }
+                if (facts.clock_s - actual.facts.clock_s).abs() > 1e-6 {
+                    return Err(format!("{at}.clock_s differs").into());
+                }
+                if facts.lie.surface != actual.facts.lie.surface {
+                    return Err(format!(
+                        "{at}.lie.surface {:?} -> {:?}",
+                        facts.lie.surface, actual.facts.lie.surface
+                    )
+                    .into());
+                }
+                if let Some(difference) =
+                    position_difference("lie_spot", facts.lie.spot, facts.rest).or_else(|| {
+                        position_difference("lie_spot", facts.lie.spot, actual.facts.lie.spot)
+                            .filter(|_| {
+                                position_difference("rest", facts.rest, outcome.rest).is_none()
+                            })
+                    })
+                {
+                    return Err(format!("{at}.{difference}").into());
+                }
+                let difference = first_outcome_difference(
                     expected,
-                    facts.lie.surface as i64,
-                    actual.facts.lie.surface as i64,
                     outcome.end as i64,
                     outcome.rest_surface as i64,
-                );
-                for (field, expected, actual) in [
-                    ("rest", facts.rest, outcome.rest),
-                    ("lie_spot", facts.lie.spot, actual.facts.lie.spot),
-                ] {
-                    if drift {
+                )
+                .or_else(|| position_difference("rest", facts.rest, outcome.rest));
+                if drift {
+                    for (field, expected, actual) in [
+                        ("rest", facts.rest, outcome.rest),
+                        ("lie_spot", facts.lie.spot, actual.facts.lie.spot),
+                    ] {
                         add(
                             format!("stroke_{attempt}_{field}"),
                             rules::point_value(expected),
                             rules::point_value(actual),
                         );
-                    }
-                    if difference.is_none() {
-                        difference = position_difference(field, expected, actual);
                     }
                 }
                 change = models.record_change(probe);
@@ -288,10 +325,8 @@ fn replay(
     ))
 }
 
-fn first_stroke_difference(
+fn first_outcome_difference(
     expected: Option<&Dict>,
-    expected_lie: i64,
-    actual_lie: i64,
     end: i64,
     rest_surface: i64,
 ) -> Option<String> {
@@ -307,7 +342,6 @@ fn first_stroke_difference(
                 ),
             ]
         })
-        .chain([("lie.surface", expected_lie, actual_lie)])
         .find_map(|(field, expected, actual)| {
             (actual != expected).then(|| format!("{field} {expected} -> {actual}"))
         })
@@ -378,6 +412,121 @@ mod tests {
         digest::object,
         trace::{Phase, Probe, Source},
     };
+
+    #[test]
+    fn record_replay_keeps_lie_surface_strict_on_a_flagstick_stroke() {
+        use golf_sim::{
+            action::{Action, StrokeChoice, Swing},
+            records::hole::decode_envelope,
+            setup::HoleSetup,
+        };
+        use golf_sim_base::{ClubId, Seed, Surface, container::Manifest, variant};
+        use std::path::Path;
+
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/courses/test-course");
+        let payload = Manifest::read(&dir).unwrap().read_payload(&dir).unwrap();
+        let original = Course::parse(&payload).unwrap();
+        let setup = HoleSetup::standard(&original, 1, Seed(42));
+        let cup = setup.cup(&original).unwrap().position;
+        let mut payload = variant::decode(&payload).unwrap();
+        let Variant::Dict(root) = &mut payload else {
+            unreachable!()
+        };
+        let Variant::Array(holes) = root.get_mut("holes").unwrap() else {
+            unreachable!()
+        };
+        let Variant::Dict(first) = &mut holes.items[0] else {
+            unreachable!()
+        };
+        let Variant::Array(tees) = first.get_mut("tees").unwrap() else {
+            unreachable!()
+        };
+        let tee = tees
+            .items
+            .iter_mut()
+            .find_map(|tee| match tee {
+                Variant::Dict(tee) if get(tee, "id").as_str() == Some(&setup.tee_id) => Some(tee),
+                _ => None,
+            })
+            .unwrap();
+        *tee.get_mut("position").unwrap() = rules::point_value(cup + Vec3::new(0.0, 0.0, 0.15));
+        let course = Course::parse(&variant::encode(&payload).unwrap()).unwrap();
+        let setup = HoleSetup {
+            wind_mps: Vec3::ZERO,
+            ..HoleSetup::standard(&course, 1, Seed(42))
+        };
+        let mut hole = Hole::start(course.clone(), setup).unwrap();
+        let models = Versions::for_fixture(
+            object([(
+                "oracle",
+                object([("versions", object([("tunables.VERSION", "0.9.1".into())]))]),
+            )])
+            .as_dict()
+            .unwrap(),
+        );
+        let direction = Vec3::new(0.0, 0.0, -1.0);
+        let mut choice = StrokeChoice::stock(ClubId::Putter, direction)
+            .with_aim_direction(direction)
+            .with_swing(Swing::Exact {
+                power: 0.5,
+                timing_fault: 0.0,
+                strike_m: None,
+            });
+        choice.flagstick_in = Some(true);
+        let mut probe = ModelProbe::default();
+        hole.act_with_probe(Action::Stroke(choice), &mut probe)
+            .unwrap();
+        assert!(models.record_change(probe).unwrap().contains("flagstick"));
+
+        let bytes = hole.record().to_bytes().unwrap();
+        let mut record = decode_envelope(&bytes).unwrap();
+        *record.get_mut("versions").unwrap() = object([
+            ("record", "4".into()),
+            ("sim", "0.9.1".into()),
+            ("stroke", "0.1.8".into()),
+            ("rules", "0.3.1".into()),
+        ]);
+        let case = |record: &Dict| {
+            let body = variant::encode(&Variant::Dict(record.clone())).unwrap();
+            let mut bytes = bytes[..8].to_vec();
+            bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(&body);
+            object([
+                ("id", "record".into()),
+                (
+                    "output",
+                    object([
+                        ("bytes", Variant::PackedByteArray(bytes)),
+                        ("strokes", (hole.rules().strokes() as i64).into()),
+                        ("penalties", (hole.rules().penalties() as i64).into()),
+                    ]),
+                ),
+            ])
+        };
+        let replay_record =
+            |record: &Dict| replay(case(record).as_dict().unwrap(), &course, &[], models, false);
+        assert!(
+            matches!(replay_record(&record).unwrap().1, CaseOutcome::Compared { departures, .. } if departures.is_empty())
+        );
+        let Variant::Array(entries) = record.get_mut("entries").unwrap() else {
+            unreachable!()
+        };
+        let Variant::Dict(stroke) = &mut entries.items[0] else {
+            unreachable!()
+        };
+        let Variant::Dict(lie) = stroke.get_mut("lie").unwrap() else {
+            unreachable!()
+        };
+        assert_ne!(integer(get(lie, "surface")), Surface::Bunker as i64);
+        *lie.get_mut("surface").unwrap() = (Surface::Bunker as i64).into();
+        assert!(
+            replay_record(&record)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains(".lie.surface")
+        );
+    }
 
     #[test]
     fn a_record_mismatch_requires_evidence_of_an_applicable_response_change() {
