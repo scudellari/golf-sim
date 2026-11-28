@@ -13,7 +13,7 @@ use golf_sim_base::{
 };
 use golf_sim_conditions::lies::BallLie;
 use golf_sim_course::course::Course;
-use golf_sim_physics::values::{Cup, EndReason, EventKind};
+use golf_sim_physics::values::{Cup, EndReason};
 use golf_sim_stroke::{
     address::Setting,
     results::{End, StrokeOutcome},
@@ -22,7 +22,13 @@ use golf_sim_stroke::{
 use crate::{
     corpus::{
         FixtureRun, Result,
-        physics::models::{ModelProbe, Versions},
+        physics::{
+            models::{
+                ModelProbe, Versions, compare_playback, unclassified, validate_recorded_playback,
+                visit_fields,
+            },
+            shot_snapshot,
+        },
         projection::{Projected, rows},
         rules::{self, OPTIONS, PROMPTS},
     },
@@ -78,11 +84,18 @@ fn replay(
 ) -> Projected {
     let id = id(case);
     let root = Fields::root(case);
+    let call = root.read("call", "string", Variant::as_str)?;
+    if call != "hole_record.to_bytes" {
+        return Err(format!("call: unknown call {call:?}").into());
+    }
     let output = root.nested("output")?;
     let expected_strokes = output.integer("strokes")?;
     let expected_penalties = output.integer("penalties")?;
     let reference = read_record(case, course)?;
-    let playbacks = recorded_playbacks(&root.nested("input")?)?;
+    let input = root.nested("input")?;
+    let mut hole = Hole::start(Arc::clone(course), reference.setup.clone())?;
+    check_record_fields(&root, reference.dictionary(), course, hole.record())?;
+    let playbacks = recorded_playbacks(&input, reference.dictionary())?;
     let transitions = transitions
         .iter()
         .map(|row| {
@@ -93,7 +106,6 @@ fn replay(
             Ok((fields.read("call", "string", Variant::as_str)?, fields))
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut hole = Hole::start(Arc::clone(course), reference.setup)?;
     let mut expected_fields = Vec::new();
     let mut actual_fields = Vec::new();
     let mut add = |name: String, expected: Variant, actual: Variant| {
@@ -105,7 +117,7 @@ fn replay(
     let mut stopped = false;
     let mut followed_recording = false;
     let mut previous_lie: Option<BallLie> = None;
-    for (index, entry) in reference.entries.into_iter().enumerate() {
+    for (index, entry) in reference.entries.iter().enumerate() {
         let at = format!("{id}/entries[{index}]");
         let row = match entry {
             ReferenceEntry::Stroke(facts) => {
@@ -140,7 +152,7 @@ fn replay(
                 let before = (followed_recording || playback.is_some()).then(|| hole.clone());
                 let mut probe = ModelProbe::default();
                 let stroke = hole
-                    .act_with_probe(exact_stroke(&facts), &mut probe)
+                    .act_with_probe(exact_stroke(facts), &mut probe)
                     .map_err(|error| format!("{at}: {error}"))?
                     .stroke
                     .ok_or_else(|| format!("{at}: missing stroke result"))?;
@@ -170,6 +182,50 @@ fn replay(
                 if (facts.clock_s - actual.facts.clock_s).abs() > 1e-6 {
                     return Err(format!("{at}.clock_s differs").into());
                 }
+                if facts.club_id != actual.facts.club_id
+                    || facts.flagstick_in != actual.facts.flagstick_in
+                {
+                    return Err(format!("{at}.club_id or flagstick_in differs").into());
+                }
+                if facts.execution.strike_m.is_none() {
+                    let entry = raw_entry(reference.dictionary(), index)?;
+                    let strike = entry
+                        .get("execution")
+                        .and_then(Variant::as_dict)
+                        .and_then(|execution| execution.get("strike_m"));
+                    if !matches!(strike, Some(Variant::Vector2(point)) if point.values == [0.0; 2])
+                    {
+                        return Err(format!(
+                            "{at}.execution.strike_m: expected zero without a strike input"
+                        )
+                        .into());
+                    }
+                }
+                if facts.execution.power != actual.facts.execution.power
+                    || facts.execution.timing_fault != actual.facts.execution.timing_fault
+                    || facts.execution.strike_m != actual.facts.execution.strike_m
+                {
+                    return Err(format!("{at}.execution differs").into());
+                }
+                let playback_difference = if let Some(playback) = playback {
+                    if let Some(error) =
+                        position_difference("rest_position", playback.rest, facts.rest)
+                    {
+                        return Err(format!(
+                            "{}{error} from recorded stroke rest",
+                            playback.fields.prefix
+                        )
+                        .into());
+                    }
+                    compare_playback(
+                        &Variant::Dict(playback.fields.dict.clone()),
+                        &shot_snapshot(&stroke.playback),
+                    )
+                    .err()
+                    .map(|error| format!("{}{error}", playback.fields.prefix))
+                } else {
+                    None
+                };
                 let lie = actual.facts.lie;
                 let rest_spot = Vec3::new(facts.rest.x, facts.lie.spot.y, facts.rest.z);
                 if let Some(difference) = position_difference("lie_spot", facts.lie.spot, rest_spot)
@@ -182,7 +238,8 @@ fn replay(
                     .or(row
                         .map(|row| rules_difference(row, &hole))
                         .transpose()?
-                        .flatten());
+                        .flatten())
+                    .or(playback_difference);
                 if drift {
                     for (field, expected, actual) in [
                         ("rest", facts.rest, outcome.rest),
@@ -200,7 +257,6 @@ fn replay(
                         |(playback, reference)| {
                             let cup = hole.record().setup.cup(course)?;
                             if position_difference("rest", reference.rest, facts.rest).is_some()
-                                || position_difference("rest", playback.rest, facts.rest).is_some()
                                 || playback.surface != reference.rest_surface
                                 || playback.end != reference.end
                             {
@@ -214,7 +270,6 @@ fn replay(
                                     flagstick_in: facts.flagstick_in,
                                 },
                                 outcome.ball_radius_m,
-                                POSITION_M,
                             )
                         },
                     );
@@ -317,11 +372,14 @@ fn replay(
                 }
                 let row = matching.or(first);
                 let expected = Variant::Dict(decision.ruling.clone());
-                hole.act(replay_action(ReferenceEntry::Decision(decision)))
+                hole.act(replay_action(ReferenceEntry::Decision(decision.clone())))
                     .map_err(|error| format!("{at}: {error}"))?;
                 let Entry::Decision(actual) = hole.record().entries.last().unwrap() else {
                     return Err(format!("{at}: missing decision").into());
                 };
+                if decision_fields_differ(raw_entry(reference.dictionary(), index)?, actual)? {
+                    return Err(format!("{at}: decision fields differ from replay").into());
+                }
                 let actual = Variant::Dict(actual.ruling.clone());
                 if !drift && let Some(path) = reference_difference(&expected, &actual) {
                     return Err(format!("{at}.ruling.{path}").into());
@@ -388,6 +446,357 @@ fn replay(
     ))
 }
 
+const RESOLVED_COMMAND: &str = "Exact replay uses the resolved stroke or decision.";
+const SESSION_CLOCK: &str = "Exact replay skips the session command clock.";
+const PROFILE_ENVELOPE: &str = "The profile envelope is outside exact-stroke replay.";
+const RESOLVED_ADDRESS: &str = "The recording already carries the resolved address.";
+const OTHER_MODEL: &str = "The reference implementation versions this model independently.";
+
+const IGNORED_RECORD_FIELDS: &[(&str, &str)] = &[
+    ("id", "The fixture author assigns the case label."),
+    (
+        "output.phase",
+        "The session UI phase includes presentation states absent from core replay.",
+    ),
+    ("input.profile.format", PROFILE_ENVELOPE),
+    ("input.profile.version", PROFILE_ENVELOPE),
+    (
+        "input.profile.starter_choice_made",
+        "Onboarding is outside hole replay.",
+    ),
+    ("input.profile.presets", RESOLVED_ADDRESS),
+    (
+        "input.profile.range",
+        "The empty range settings are outside hole replay.",
+    ),
+    ("input.profile.shots", RESOLVED_ADDRESS),
+    ("input.profile.stock", RESOLVED_ADDRESS),
+    ("input.timeline[*].advance_usec", SESSION_CLOCK),
+    ("input.timeline[*].command.amount", RESOLVED_COMMAND),
+    ("input.timeline[*].command.big", RESOLVED_COMMAND),
+    ("input.timeline[*].command.index", RESOLVED_COMMAND),
+    ("input.timeline[*].command.kind", RESOLVED_COMMAND),
+    ("input.timeline[*].command.steps", RESOLVED_COMMAND),
+    ("input.timeline[*].command.text", RESOLVED_COMMAND),
+    ("input.timeline[*].command.time_usec", SESSION_CLOCK),
+    ("input.timeline[*].command.vector", RESOLVED_COMMAND),
+    (
+        "input.strokes[*].press_usec",
+        "Exact replay uses execution instead of meter presses.",
+    ),
+    ("record.versions.sim", OTHER_MODEL),
+    ("record.versions.stroke", OTHER_MODEL),
+    ("record.versions.rules", OTHER_MODEL),
+    ("record.settings.assist_lie", RESOLVED_ADDRESS),
+    ("record.settings.assist_slope", RESOLVED_ADDRESS),
+    ("record.entries[*].slot", RESOLVED_ADDRESS),
+    (
+        "record.entries[*].shape",
+        "Exact replay uses the resolved address and aim.",
+    ),
+    ("record.entries[*].height", RESOLVED_ADDRESS),
+    ("record.entries[*].gust_time_s", SESSION_CLOCK),
+    (
+        "record.entries[*].execution.timing_error_s",
+        "Exact replay uses the resolved timing fault.",
+    ),
+    (
+        "record.entries[*].execution.timed_out",
+        "Exact replay bypasses meter timeout.",
+    ),
+    ("record.entries[*].execution.impact_usec", SESSION_CLOCK),
+    (
+        "record.entries[*].execution.backswing_s",
+        "Exact replay bypasses meter backswing.",
+    ),
+    (
+        "record.entries[*].execution.ring_s",
+        "Exact replay bypasses the meter ring.",
+    ),
+];
+
+fn ignored_record_field(path: &str) -> bool {
+    IGNORED_RECORD_FIELDS.iter().any(|&(name, _)| name == path)
+}
+
+fn same_at(path: &str, recorded: &Variant, other: Option<&Variant>) -> Result<()> {
+    let other = other.ok_or_else(|| format!("{path}: missing matching recorded field"))?;
+    if let Some(difference) = corpus::first_difference(recorded, other) {
+        return Err(format!("{path}: {difference} differs from matching recorded field").into());
+    }
+    Ok(())
+}
+
+fn raw_entry(record: &Dict, index: usize) -> Result<&Dict> {
+    let fields = Fields {
+        dict: record,
+        prefix: "record.".into(),
+    };
+    Ok(item(&fields, "entries", array(&fields, "entries")?, index)?.dict)
+}
+
+fn decision_fields_differ(
+    recorded: &Dict,
+    actual: &golf_sim::records::hole::DecisionEntry,
+) -> Result<bool> {
+    let fields = Fields {
+        dict: recorded,
+        prefix: "decision.".into(),
+    };
+    let Variant::PackedVector2Array(footprint) = fields.get("footprint")? else {
+        return Err("decision.footprint: expected PackedVector2Array".into());
+    };
+    let actual_footprint = actual.footprint.iter().map(|p| [p.x, p.y]);
+    Ok(
+        DecisionKind::from_name(fields.read("kind", "string", Variant::as_str)?)
+            != Some(actual.kind)
+            || fields.integer("option")? != actual.option
+            || corpus::first_difference(fields.get("point")?, &rules::point_value(actual.point))
+                .is_some()
+            || !footprint.values.iter().copied().eq(actual_footprint),
+    )
+}
+
+fn check_record_fields(
+    root: &Fields<'_>,
+    record: &Dict,
+    course: &Course,
+    replay: &golf_sim::records::hole::HoleRecord,
+) -> Result<()> {
+    let setup = &replay.setup;
+    let input = root.nested("input")?;
+    let output = root.nested("output")?;
+    let recorded_settings = record.get("settings").and_then(Variant::as_dict).unwrap();
+    let playback_setup = setup.to_dict();
+    let driver = &replay.driver;
+    let mut playback_settings = setup.settings.to_dict();
+    let mode = playback_settings.get("info_mode").cloned().unwrap();
+    if let Variant::Int(mode) = mode {
+        playback_settings = Dict::new(
+            playback_settings
+                .entries()
+                .iter()
+                .cloned()
+                .chain([("info_level".into(), (mode.value() + 1).into())])
+                .collect(),
+        );
+    }
+    let settings = |path: &str, fields: &Dict| -> Result<()> {
+        visit_fields(fields, path, |key, path, value| {
+            (ignored_record_field(&format!("record.settings.{key}"))
+                && matches!(value, Variant::Bool(_))
+                || playback_settings
+                    .get(key)
+                    .is_some_and(|actual| corpus::first_difference(value, actual).is_none()))
+            .then_some(())
+            .ok_or_else(|| unclassified(path))
+        })?;
+        Ok(())
+    };
+    settings("record.settings", recorded_settings)?;
+    if let Some(profile) = input.dict.get("profile") {
+        let profile = profile
+            .as_dict()
+            .ok_or("input.profile: expected dictionary")?;
+        if let Some(value) = profile.get("settings") {
+            let fields = value
+                .as_dict()
+                .ok_or("input.profile.settings: expected dictionary")?;
+            settings("input.profile.settings", fields)?;
+            for (key, value) in fields.entries() {
+                let key = key.as_str().unwrap();
+                same_at(
+                    &format!("input.profile.settings.{key}"),
+                    value,
+                    recorded_settings.get(key),
+                )?;
+            }
+        }
+    }
+    if let Some(value) = input.dict.get("setup") {
+        same_at("input.setup", value, record.get("setup"))?;
+    }
+    for key in ["info_mode", "info_level"] {
+        if let Some(value) = input.dict.get(key) {
+            same_at(&format!("input.{key}"), value, recorded_settings.get(key))?;
+        }
+    }
+    if let Some(value) = input.dict.get("course") {
+        let course_fields = value.as_dict().ok_or("input.course: expected dictionary")?;
+        same_at(
+            "input.course.id",
+            course_fields
+                .get("id")
+                .ok_or("input.course.id: missing field")?,
+            Some(&course.data().id.as_str().into()),
+        )?;
+        same_at(
+            "input.course.revision",
+            course_fields
+                .get("revision")
+                .ok_or("input.course.revision: missing field")?,
+            Some(&course.revision().into()),
+        )?;
+    }
+    same_at(
+        "record.course_revision",
+        record.get("course_revision").unwrap(),
+        Some(&course.revision().into()),
+    )?;
+    if let Some(value) = output.dict.get("decoded") {
+        same_at(
+            "output.decoded",
+            value,
+            Some(&Variant::Dict(record.clone())),
+        )?;
+    }
+
+    // Paths covered by the replay comparisons above or by the stroke and ruling checks.
+    let classified = |path: &str, value: &Variant| {
+        if ignored_record_field(path) {
+            return true;
+        }
+        if let Some(key) = path.strip_prefix("record.setup.") {
+            return playback_setup
+                .get(key)
+                .is_some_and(|actual| corpus::first_difference(value, actual).is_none());
+        }
+        if let Some(key) = path.strip_prefix("record.driver.") {
+            return driver
+                .get(key)
+                .is_some_and(|actual| corpus::first_difference(value, actual).is_none());
+        }
+        if let Some(key) = path.strip_prefix("record.entries[*].address.") {
+            return Setting::ALL.iter().any(|setting| setting.key() == key);
+        }
+        if let Some(key) = path
+            .strip_prefix("record.entries[*].lie.")
+            .or_else(|| path.strip_prefix("record.entries[*].ruling.lie."))
+        {
+            return matches!(
+                key,
+                "spot"
+                    | "surface"
+                    | "sit"
+                    | "ball_height_m"
+                    | "grass_height_m"
+                    | "grass_density"
+                    | "sand_firmness"
+                    | "divot"
+            );
+        }
+        if let Some(key) = path.strip_prefix("record.entries[*].ruling.") {
+            return matches!(
+                key,
+                "first"
+                    | "lie"
+                    | "next"
+                    | "penalty"
+                    | "place_at"
+                    | "reference"
+                    | "rest"
+                    | "spot"
+                    | "status"
+                    | "strokes"
+            );
+        }
+        matches!(
+            path,
+            "call"
+                | "input.course.id"
+                | "input.course.revision"
+                | "input.info_level"
+                | "input.info_mode"
+                | "input.strokes[*].attempt"
+                | "output.strokes"
+                | "output.penalties"
+                | "output.bytes"
+                | "record.format"
+                | "record.versions.record"
+                | "record.course_revision"
+                | "record.entries[*].kind"
+                | "record.entries[*].attempt"
+                | "record.entries[*].club_id"
+                | "record.entries[*].aim"
+                | "record.entries[*].flagstick_in"
+                | "record.entries[*].clock_s"
+                | "record.entries[*].rest"
+                | "record.entries[*].execution.power"
+                | "record.entries[*].execution.timing_fault"
+                | "record.entries[*].execution.has_strike"
+                | "record.entries[*].execution.strike_m"
+                | "record.entries[*].option"
+                | "record.entries[*].point"
+                | "record.entries[*].footprint"
+        )
+    };
+    audit_fields(root.dict, "", "", &classified)?;
+    audit_fields(record, "record", "record", &classified)?;
+    Ok(())
+}
+
+fn audit_fields(
+    dict: &Dict,
+    parent: &str,
+    pattern: &str,
+    classified: &impl Fn(&str, &Variant) -> bool,
+) -> std::result::Result<(), String> {
+    // These subtrees are checked separately. A matching redundant copy is only
+    // accepted if the primary copy is itself audited.
+    const CHECKED_TREES: &[&str] = &[
+        "input.setup",
+        "input.profile.settings",
+        "input.strokes[*].execution",
+        "input.strokes[*].playback",
+        "output.decoded",
+        "record.settings",
+    ];
+    visit_fields(dict, parent, |key, path, value| {
+        let key = if pattern.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{pattern}.{key}")
+        };
+        if CHECKED_TREES.contains(&key.as_str()) {
+            return Ok(());
+        }
+        let entry_kind = dict.get("kind").and_then(Variant::as_str);
+        if pattern == "record.entries[*]" {
+            let decision_fields = ["option", "point", "footprint", "ruling"];
+            if key != "record.entries[*].kind"
+                && (entry_kind == Some("stroke"))
+                    == decision_fields.contains(&path.rsplit('.').next().unwrap())
+            {
+                return Err(unclassified(path));
+            }
+        }
+        match value {
+            Variant::Dict(fields) if !fields.entries().is_empty() => {
+                audit_fields(fields, path, &key, classified)
+            }
+            Variant::Array(array)
+                if matches!(
+                    key.as_str(),
+                    "input.timeline" | "input.strokes" | "record.entries"
+                ) =>
+            {
+                for (index, value) in array.items.iter().enumerate() {
+                    let path = format!("{path}[{index}]");
+                    let fields = value
+                        .as_dict()
+                        .ok_or_else(|| format!("{path}: expected dictionary"))?;
+                    audit_fields(fields, &path, &format!("{key}[*]"), classified)?;
+                }
+                Ok(())
+            }
+            Variant::Array(array) if !array.items.is_empty() => Err(unclassified(path)),
+            _ => classified(&key, value)
+                .then_some(())
+                .ok_or_else(|| unclassified(path)),
+        }
+    })
+}
+
 struct RecordedPlayback<'a> {
     fields: Fields<'a>,
     rest: Vec3,
@@ -395,75 +804,45 @@ struct RecordedPlayback<'a> {
     end: End,
 }
 
-fn recorded_playbacks<'a>(input: &Fields<'a>) -> Result<BTreeMap<i64, RecordedPlayback<'a>>> {
+fn recorded_playbacks<'a>(
+    input: &Fields<'a>,
+    record: &Dict,
+) -> Result<BTreeMap<i64, RecordedPlayback<'a>>> {
     let strokes = array(input, "strokes")?;
+    let record = Fields {
+        dict: record,
+        prefix: "record.".into(),
+    };
+    let entries = array(&record, "entries")?;
+    let mut recorded_strokes = entries
+        .iter()
+        .filter_map(Variant::as_dict)
+        .filter(|entry| entry.get("kind").and_then(Variant::as_str) == Some("stroke"));
     let mut playbacks = BTreeMap::new();
     for index in 0..strokes.len() {
         let stroke = item(input, "strokes", strokes, index)?;
         let attempt = stroke.integer("attempt")?;
+        let entry = recorded_strokes
+            .next()
+            .ok_or_else(|| format!("{}attempt: no recorded stroke", stroke.prefix))?;
+        same_at(
+            &format!("{}attempt", stroke.prefix),
+            stroke.get("attempt")?,
+            entry.get("attempt"),
+        )?;
+        if let Some(execution) = stroke.dict.get("execution") {
+            same_at(
+                &format!("{}execution", stroke.prefix),
+                execution,
+                entry.get("execution"),
+            )?;
+        }
         if stroke.dict.get("playback").is_none() {
             continue;
         }
         let fields = stroke.nested("playback")?;
-        let times = fields.read(
-            "times",
-            "strictly increasing finite PackedFloat64Array",
-            |value| match value {
-                Variant::PackedFloat64Array(values)
-                    if values.iter().all(|v| v.is_finite())
-                        && values.windows(2).all(|pair| pair[0] < pair[1]) =>
-                {
-                    Some(values)
-                }
-                _ => None,
-            },
-        )?;
-        let positions = fields.read(
-            "positions",
-            "PackedVector3Array with finite coordinates",
-            |value| match value {
-                Variant::PackedVector3Array(values)
-                    if values.values.iter().flatten().all(|v| v.is_finite()) =>
-                {
-                    Some(&values.values)
-                }
-                _ => None,
-            },
-        )?;
-        if times.len() != positions.len() {
-            return Err(format!(
-                "{}positions: expected {} playback samples, found {}",
-                fields.prefix,
-                times.len(),
-                positions.len()
-            )
-            .into());
-        }
-        let point = |index: usize| {
-            let [x, y, z] = positions[index];
-            Vec3::new(x, y, z)
-        };
-        let events = array(&fields, "events")?;
-        for index in 0..events.len() {
-            let event = item(&fields, "events", events, index)?;
-            let kind = event.integer("kind")?;
-            let time = event.number("time_s")?;
-            event.integer("surface")?;
-            let position = event.point("position")?;
-            let index = times.partition_point(|&sample| sample < time);
-            let sample = if times.get(index) == Some(&time) {
-                point(index)
-            } else if kind == EventKind::Apex as i64 && index > 0 && index < times.len() {
-                // The reference estimates the apex between steps without emitting a sample.
-                let (before, after) = (times[index - 1], times[index]);
-                point(index - 1).lerp(point(index), (time - before) / (after - before))
-            } else {
-                return Err(format!("{}time_s: no matching playback sample", event.prefix).into());
-            };
-            if let Some(error) = position_difference("position", position, sample) {
-                return Err(format!("{}{error} from playback sample", event.prefix).into());
-            }
-        }
+        validate_recorded_playback(fields.dict)
+            .map_err(|error| format!("{}{error}", fields.prefix))?;
         let end = match fields.integer("end_reason")? {
             0 => End::AtRest,
             1 => End::Holed,
@@ -717,6 +1096,7 @@ pub fn assert_replays(course: &std::sync::Arc<Course>, hole: &Hole) {
 mod tests {
     use super::*;
     use golf_sim_base::digest::object;
+    use golf_sim_physics::values::EventKind;
 
     fn get<'a>(dict: &'a Dict, key: &str) -> &'a Variant {
         dict.get(key).unwrap_or_else(|| panic!("missing {key}"))
@@ -738,24 +1118,292 @@ mod tests {
     }
 
     fn mutate(fields: &Dict, path: &str, replacement: Option<Variant>) -> Dict {
-        let (name, child) = path.split_once('.').unwrap_or((path, ""));
-        Dict::new(
-            fields
+        let mut fields = fields.entries().to_vec();
+        if let Some((key, tail)) = path.split_once('.') {
+            let (_, value) = fields
+                .iter_mut()
+                .find(|(name, _)| name.as_str() == Some(key))
+                .unwrap();
+            *value = Variant::Dict(mutate(value.as_dict().unwrap(), tail, replacement));
+        } else {
+            let key = fields
+                .iter()
+                .position(|(key, _)| key.as_str() == Some(path));
+            match (key, replacement) {
+                (Some(index), Some(value)) => fields[index].1 = value,
+                (Some(index), None) => {
+                    fields.remove(index);
+                }
+                (None, Some(value)) => fields.push((path.into(), value)),
+                (None, None) => {}
+            }
+        }
+        Dict::new(fields)
+    }
+
+    fn mutations(path: &str, value: &Variant) -> Vec<(String, Variant)> {
+        use golf_sim_base::variant::{self, Array, Components};
+
+        let at = |suffix: &str| {
+            if path.is_empty() {
+                suffix.to_owned()
+            } else {
+                format!("{path}.{suffix}")
+            }
+        };
+        let number = |value: Real| {
+            if value.is_finite() {
+                value + 100.0
+            } else {
+                100.0
+            }
+        };
+        let components = |values: &[Real], indexed: &str| {
+            values
+                .iter()
+                .enumerate()
+                .map(move |(axis, &value)| {
+                    (
+                        format!("{path}{indexed}.{}", ["x", "y", "z"][axis]),
+                        axis,
+                        number(value),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let one = |value| vec![(path.to_owned(), value)];
+        match value {
+            Variant::Dict(fields) => fields
                 .entries()
                 .iter()
-                .filter_map(|(key, value)| {
-                    if key.as_str() != Some(name) {
-                        return Some((key.clone(), value.clone()));
-                    }
-                    let value = if child.is_empty() {
-                        replacement.clone()?
-                    } else {
-                        Variant::Dict(mutate(value.as_dict().unwrap(), child, replacement.clone()))
-                    };
-                    Some((key.clone(), value))
+                .enumerate()
+                .flat_map(|(index, (key, value))| {
+                    mutations(&at(key.as_str().unwrap()), value)
+                        .into_iter()
+                        .map(move |(name, mutated)| {
+                            let mut fields = fields.entries().to_vec();
+                            fields[index].1 = mutated;
+                            (name, Variant::Dict(Dict::new(fields)))
+                        })
                 })
                 .collect(),
+            Variant::Array(array) => array
+                .items
+                .iter()
+                .enumerate()
+                .flat_map(|(index, value)| {
+                    mutations(&format!("{path}[{index}]"), value)
+                        .into_iter()
+                        .map(move |(name, mutated)| {
+                            let mut items = array.items.clone();
+                            items[index] = mutated;
+                            (
+                                name,
+                                Variant::Array(Array::typed(array.element_type.clone(), items)),
+                            )
+                        })
+                })
+                .collect(),
+            Variant::PackedByteArray(bytes) if path == "output.bytes" => {
+                let decoded =
+                    Variant::Dict(golf_sim::records::hole::decode_envelope(bytes).unwrap());
+                mutations("record", &decoded)
+                    .into_iter()
+                    .map(|(name, value)| {
+                        let body = variant::encode(&value).unwrap();
+                        let mut output = bytes[..8].to_vec();
+                        output.extend_from_slice(&(body.len() as u32).to_le_bytes());
+                        output.extend_from_slice(&body);
+                        (name, Variant::PackedByteArray(output))
+                    })
+                    .collect()
+            }
+            Variant::PackedFloat64Array(values) => values
+                .iter()
+                .enumerate()
+                .map(|(index, &value)| {
+                    let mut values = values.clone();
+                    values[index] = number(value);
+                    (
+                        format!("{path}[{index}]"),
+                        Variant::PackedFloat64Array(values),
+                    )
+                })
+                .collect(),
+            Variant::PackedInt64Array(values) => values
+                .iter()
+                .enumerate()
+                .map(|(index, &value)| {
+                    let mut values = values.clone();
+                    values[index] = value + 100;
+                    (
+                        format!("{path}[{index}]"),
+                        Variant::PackedInt64Array(values),
+                    )
+                })
+                .collect(),
+            Variant::Vector2(point) => components(&point.values, "")
+                .into_iter()
+                .map(|(path, axis, value)| {
+                    let mut point = point.clone();
+                    point.values[axis] = value;
+                    (path, Variant::Vector2(point))
+                })
+                .collect(),
+            Variant::Vector3(point) => components(&point.values, "")
+                .into_iter()
+                .map(|(path, axis, value)| {
+                    let mut point = point.clone();
+                    point.values[axis] = value;
+                    (path, Variant::Vector3(point))
+                })
+                .collect(),
+            Variant::PackedVector2Array(points) => points
+                .values
+                .iter()
+                .enumerate()
+                .flat_map(|(index, point)| {
+                    components(point, &format!("[{index}]")).into_iter().map(
+                        move |(path, axis, value)| {
+                            let mut values = points.values.clone();
+                            values[index][axis] = value;
+                            (
+                                path,
+                                Variant::PackedVector2Array(Components {
+                                    values,
+                                    width: points.width,
+                                }),
+                            )
+                        },
+                    )
+                })
+                .collect(),
+            Variant::PackedVector3Array(points) => points
+                .values
+                .iter()
+                .enumerate()
+                .flat_map(|(index, point)| {
+                    components(point, &format!("[{index}]")).into_iter().map(
+                        move |(path, axis, value)| {
+                            let mut values = points.values.clone();
+                            values[index][axis] = value;
+                            (
+                                path,
+                                Variant::PackedVector3Array(Components {
+                                    values,
+                                    width: points.width,
+                                }),
+                            )
+                        },
+                    )
+                })
+                .collect(),
+            Variant::Bool(value) => one(Variant::Bool(!value)),
+            Variant::Int(value) => {
+                let n = value.value();
+                let field = path.rsplit('.').next().unwrap();
+                let mutated = match field {
+                    "kind" => (n + 1) % 15,
+                    "end_reason" => (n + 1) % 6,
+                    "surface" | "rest_surface" => (n + 1) % Surface::ALL.len() as i64,
+                    "zone" | "sit" => (n + 1) % 3,
+                    "divot" => (n + 1) % 4,
+                    "strike_variant" | "info_mode" => 1 - n,
+                    "info_level" => {
+                        if n == 2 {
+                            1
+                        } else {
+                            2
+                        }
+                    }
+                    _ => n + 100,
+                };
+                one(mutated.into())
+            }
+            Variant::Float(value) => one(number(value.value()).into()),
+            Variant::String(value) => {
+                let changed = match value.as_str() {
+                    "putter" => "7iron",
+                    "stroke" => "go_forward",
+                    "hole_record.to_bytes" => "rules.after_stroke",
+                    "4" => "5",
+                    _ => "other",
+                };
+                one(changed.into())
+            }
+            Variant::Nil => one(Variant::Bool(false)),
+            _ => panic!("{path}: add a mutation for {value:?}"),
+        }
+    }
+
+    fn pattern(path: &str) -> String {
+        let mut pattern = String::new();
+        let mut remainder = path;
+        while let Some((prefix, indexed)) = remainder.split_once('[') {
+            let (_, rest) = indexed.split_once(']').unwrap();
+            pattern.push_str(prefix);
+            pattern.push_str("[*]");
+            remainder = rest;
+        }
+        pattern.push_str(remainder);
+        pattern
+    }
+
+    fn is_ignored_mutation(path: &str) -> bool {
+        let pattern = pattern(path);
+        IGNORED_RECORD_FIELDS.iter().any(|(field, _)| {
+            pattern == *field
+                || pattern
+                    .strip_prefix(field)
+                    .is_some_and(|suffix| matches!(suffix, ".x" | ".y" | ".z" | "[*]"))
+        })
+    }
+
+    fn after_response(
+        path: &str,
+        playback: &golf_sim_physics::values::ShotResult,
+        response: Real,
+    ) -> bool {
+        let Some(path) = path.strip_prefix("input.strokes[0].playback.") else {
+            return false;
+        };
+        if let Some((field, indexed)) = path.split_once('[') {
+            let (index, _) = indexed.split_once(']').unwrap();
+            let index: usize = index.parse().unwrap();
+            return match field {
+                "times" | "positions" => playback.times[index] > response,
+                "events" => {
+                    let event = &playback.events[index];
+                    event.time_s > response
+                        || (event.time_s == response
+                            && event.kind == EventKind::Obstacle
+                            && (path.contains("].velocity.") || path.contains("].spin.")))
+                }
+                "touchdowns" => playback.touchdowns[index].time_s > response,
+                _ => false,
+            };
+        }
+        matches!(
+            path.split('.').next().unwrap(),
+            "rest_position" | "rest_surface" | "end_reason" | "embedded"
         )
+    }
+
+    fn require_mutations_to_fail(
+        case: &Variant,
+        run: impl Fn(&Dict) -> Projected,
+        skip: impl Fn(&str) -> bool,
+    ) {
+        let mut passed = Vec::new();
+        for (path, mutated) in mutations("", case) {
+            if !is_ignored_mutation(&path)
+                && !skip(&path)
+                && run(mutated.as_dict().unwrap()).is_ok()
+            {
+                passed.push(path);
+            }
+        }
+        assert!(passed.is_empty(), "unchecked leaves: {}", passed.join(", "));
     }
 
     #[test]
@@ -766,7 +1414,6 @@ mod tests {
             setup::HoleSetup,
         };
         use golf_sim_base::{ClubId, Seed, Surface, container::Manifest, variant};
-        use golf_sim_physics::values::EventKind;
         use std::path::Path;
 
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/courses/test-course");
@@ -829,7 +1476,20 @@ mod tests {
         assert!(models.first_change(probe).is_some());
 
         let bytes = hole.record().to_bytes().unwrap();
-        let mut record = decode_envelope(&bytes).unwrap();
+        let as_reference = |mut record: Dict| {
+            record = mutate(&record, "driver", None);
+            record = mutate(&record, "setup.course_id", None);
+            let Variant::Array(entries) = record.get_mut("entries").unwrap() else {
+                unreachable!()
+            };
+            for entry in &mut entries.items {
+                let fields = entry.as_dict().unwrap();
+                *entry =
+                    Variant::Dict(mutate(&mutate(fields, "swing", None), "address_usec", None));
+            }
+            record
+        };
+        let mut record = as_reference(decode_envelope(&bytes).unwrap());
         *record.get_mut("versions").unwrap() = object([
             ("record", "4".into()),
             ("sim", "0.9.1".into()),
@@ -843,6 +1503,7 @@ mod tests {
             bytes.extend_from_slice(&body);
             object([
                 ("id", "record".into()),
+                ("call", "hole_record.to_bytes".into()),
                 ("input", object([("strokes", rules::array(shots))])),
                 (
                     "output",
@@ -884,12 +1545,6 @@ mod tests {
         assert!(
             matches!(replay_with_playback(&first.playback).unwrap().1, CaseOutcome::Compared { departures, .. } if departures.is_empty())
         );
-        let mut displaced = first.playback.clone();
-        displaced.events[0].position.x += 100.0;
-        assert!(
-            replay_with_playback(&displaced).is_err(),
-            "displaced event passed ordinary record replay"
-        );
         for (path, bad) in [
             (
                 "aim",
@@ -927,22 +1582,6 @@ mod tests {
         let Variant::Dict(stroke) = &mut entries.items[0] else {
             unreachable!()
         };
-        let Variant::Dict(lie) = stroke.get_mut("lie").unwrap() else {
-            unreachable!()
-        };
-        let original_sit = integer(get(lie, "sit"));
-        *lie.get_mut("sit").unwrap() = ((original_sit + 1) % 3).into();
-        let changed_sit = replay_record(&record).err().map(|error| error.to_string());
-        let Variant::Array(entries) = record.get_mut("entries").unwrap() else {
-            unreachable!()
-        };
-        let Variant::Dict(stroke) = &mut entries.items[0] else {
-            unreachable!()
-        };
-        let Variant::Dict(lie) = stroke.get_mut("lie").unwrap() else {
-            unreachable!()
-        };
-        *lie.get_mut("sit").unwrap() = original_sit.into();
 
         let original_rest = get(stroke, "rest").clone();
         let rest = vector(stroke, "rest") + Vec3::new(1.0, 0.0, 0.0);
@@ -1045,10 +1684,12 @@ mod tests {
             ),
         ]);
         settled.act(Action::Stroke(choice)).unwrap();
-        let mut finished = decode_envelope(&settled.record().to_bytes().unwrap()).unwrap();
+        let mut finished =
+            as_reference(decode_envelope(&settled.record().to_bytes().unwrap()).unwrap());
         *finished.get_mut("versions").unwrap() = get(&record, "versions").clone();
 
-        let mut playback = first.playback;
+        let first_playback = first.playback;
+        let mut playback = first_playback.clone();
         let contact_time = playback.first_event(EventKind::Obstacle).unwrap().time_s;
         let contact = playback.times.partition_point(|&time| time <= contact_time);
         playback.times.truncate(contact);
@@ -1063,22 +1704,6 @@ mod tests {
         playback.rest_position = lie.spot;
         playback.end_reason = EndReason::Rest;
         playback.events.retain(|event| event.time_s <= contact_time);
-        let apex_time = (playback.times[0] + playback.times[1]) * 0.5;
-        let apex = playback
-            .events
-            .partition_point(|event| event.time_s < apex_time);
-        playback.events.insert(
-            apex,
-            golf_sim_physics::values::ShotEvent {
-                kind: EventKind::Apex,
-                time_s: apex_time,
-                position: playback.position_at(apex_time),
-                velocity: Vec3::ZERO,
-                spin: Vec3::ZERO,
-                surface: lie.surface,
-                zone: golf_sim_physics::values::Zone::InPlay,
-            },
-        );
         playback.events.push(golf_sim_physics::values::ShotEvent {
             kind: EventKind::PureRoll,
             time_s: playback.times[contact],
@@ -1190,27 +1815,26 @@ mod tests {
         no_finish_event.events.pop();
 
         let mut wrong_sit = finished.clone();
-        let Variant::Array(entries) = wrong_sit.get_mut("entries").unwrap() else {
+        let Some(Variant::Array(entries)) = wrong_sit.get_mut("entries") else {
             unreachable!()
         };
-        let Variant::Dict(entry) = &mut entries.items[0] else {
-            unreachable!()
-        };
-        let Variant::Dict(settled_lie) = entry.get_mut("lie").unwrap() else {
-            unreachable!()
-        };
-        *settled_lie.get_mut("sit").unwrap() = ((lie.sit as i64 + 1) % 3).into();
+        let entry = entries.items[0].as_dict().unwrap();
+        entries.items[0] = Variant::Dict(mutate(
+            entry,
+            "lie.sit",
+            Some(((lie.sit as i64 + 1) % 3).into()),
+        ));
 
         let mutations = [
             (
                 "missing terminal sample",
                 check(&finished, &truncated),
-                "playback.events",
+                "playback.rest_position",
             ),
             (
                 "last sample away from rest",
                 check(&finished, &unsupported_rest),
-                "playback.events",
+                "playback.rest_position",
             ),
             (
                 "missing terminal event",
@@ -1218,41 +1842,193 @@ mod tests {
                 "rest_surface",
             ),
             (
-                "changed sit with evidence",
+                "changed settled sit",
                 check(&wrong_sit, &playback),
                 "lie.sit",
             ),
         ];
-        let mut failures = mutations
-            .into_iter()
-            .filter_map(|(mutation, result, expected)| match result {
-                Ok(_) => Some(format!("{mutation} passed")),
-                Err(error) if !error.to_string().contains(expected) => {
-                    Some(format!("{mutation}: {error}"))
-                }
-                Err(_) => None,
-            })
-            .collect::<Vec<_>>();
-        if !changed_sit.is_some_and(|error| error.contains("lie.sit")) {
-            failures.push("sit-only mutation passed normal replay".into());
+        for (mutation, result, expected) in mutations {
+            let error = result.err().unwrap_or_else(|| panic!("{mutation} passed"));
+            assert!(error.to_string().contains(expected), "{mutation}: {error}");
         }
-        assert!(
-            playback
-                .events
-                .iter()
-                .any(|event| event.time_s < contact_time)
+
+        let full_case = |record: &Dict, playback, strokes, penalties| {
+            let entry = raw_entry(record, 0).unwrap();
+            let shot = shot(playback);
+            let shot = object([
+                ("attempt", get(shot.as_dict().unwrap(), "attempt").clone()),
+                ("playback", get(shot.as_dict().unwrap(), "playback").clone()),
+                ("execution", get(entry, "execution").clone()),
+                ("press_usec", Variant::PackedInt64Array(vec![1, 2, 3])),
+            ]);
+            let mut row = case(record, vec![shot], strokes, penalties);
+            let Variant::Dict(fields) = &mut row else {
+                unreachable!()
+            };
+            let strokes = get(fields.get("input").unwrap().as_dict().unwrap(), "strokes").clone();
+            *fields.get_mut("input").unwrap() = object([
+                (
+                    "course",
+                    object([
+                        ("id", course.data().id.as_str().into()),
+                        ("revision", course.revision().into()),
+                    ]),
+                ),
+                ("setup", get(record, "setup").clone()),
+                (
+                    "profile",
+                    object([("settings", get(record, "settings").clone())]),
+                ),
+                ("strokes", strokes),
+            ]);
+            Variant::Dict(mutate(
+                fields,
+                "output.decoded",
+                Some(Variant::Dict(record.clone())),
+            ))
+        };
+        let ordinary_record = as_reference(decode_envelope(&bytes).unwrap());
+        let ordinary_record = mutate(
+            &ordinary_record,
+            "versions",
+            Some(get(&finished, "versions").clone()),
         );
-        for (index, event) in playback.events.iter().enumerate() {
-            let mut displaced = playback.clone();
-            displaced.events[index].position += Vec3::new(100.0, 0.0, 0.0);
-            let prefix = format!("playback.events[{index}].position");
-            match check(&finished, &displaced) {
-                Err(error) if error.to_string().contains(&prefix) => {}
-                Err(error) => failures.push(format!("displaced {:?} event: {error}", event.kind)),
-                Ok(_) => failures.push(format!("displaced {:?} event passed", event.kind)),
+        let ordinary_playback = &first_playback;
+        let ordinary_case = full_case(
+            &ordinary_record,
+            ordinary_playback,
+            hole.rules().strokes() as i64,
+            hole.rules().penalties() as i64,
+        );
+        let ordinary_run = |row: &Dict| replay(row, &course, &[], models, false);
+        assert!(
+            matches!(ordinary_run(ordinary_case.as_dict().unwrap()).unwrap().1,
+            CaseOutcome::Compared { departures, .. } if departures.is_empty())
+        );
+        require_mutations_to_fail(&ordinary_case, ordinary_run, |_| false);
+
+        let departing_case = full_case(
+            &finished,
+            &playback,
+            settled.rules().strokes() as i64,
+            settled.rules().penalties() as i64,
+        );
+        let departing_run = |row: &Dict| replay(row, &course, &[transition], models, false);
+        assert!(
+            matches!(departing_run(departing_case.as_dict().unwrap()).unwrap().1,
+            CaseOutcome::Compared { departures, .. } if departures.len() == 1)
+        );
+        require_mutations_to_fail(&departing_case, departing_run, |path| {
+            after_response(path, &playback, contact_time)
+        });
+
+        for (case, run) in [
+            (&ordinary_case, &ordinary_run as &dyn Fn(&Dict) -> Projected),
+            (
+                &departing_case,
+                &departing_run as &dyn Fn(&Dict) -> Projected,
+            ),
+        ] {
+            let fields = case.as_dict().unwrap();
+            for path in ["input.future", "output.future"] {
+                let added = mutate(fields, path, Some(100.0.into()));
+                let error = run(&added).err().expect("unclassified record field passed");
+                assert!(error.to_string().contains(path), "{error}");
             }
         }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+        let future = mutate(&finished, "setup.future", Some(100.0.into()));
+        let future_case = full_case(
+            &future,
+            &playback,
+            settled.rules().strokes() as i64,
+            settled.rules().penalties() as i64,
+        );
+        let error = departing_run(future_case.as_dict().unwrap())
+            .err()
+            .expect("matching unknown leaves passed");
+        assert!(error.to_string().contains("record.setup.future"), "{error}");
+
+        let mut future_playback = shot(&playback);
+        let Variant::Dict(row) = &mut future_playback else {
+            unreachable!()
+        };
+        let Some(Variant::Dict(playback_fields)) = row.get_mut("playback") else {
+            unreachable!()
+        };
+        let Some(Variant::Array(events)) = playback_fields.get_mut("events") else {
+            unreachable!()
+        };
+        let index = events.items.len() - 1;
+        let event = &mut events.items[index];
+        *event = Variant::Dict(mutate(
+            event.as_dict().unwrap(),
+            "future",
+            Some(100.0.into()),
+        ));
+        let error = replay_with(&finished, row.clone(), transition)
+            .err()
+            .expect("unknown suffix leaf passed");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("events[{index}].future")),
+            "{error}"
+        );
+
+        let mut between_samples = playback.clone();
+        let apex_time = contact_time + 0.5;
+        between_samples.events.insert(
+            between_samples.events.len() - 1,
+            golf_sim_physics::values::ShotEvent {
+                kind: EventKind::Apex,
+                time_s: apex_time,
+                position: playback.position_at(apex_time),
+                velocity: Vec3::ZERO,
+                spin: Vec3::ZERO,
+                surface: lie.surface,
+                zone: golf_sim_physics::values::Zone::InPlay,
+            },
+        );
+        assert!(check(&finished, &between_samples).is_ok());
+        for (index, event) in playback.events.iter().enumerate() {
+            if event.time_s <= contact_time {
+                continue;
+            }
+            let mut altered = playback.clone();
+            altered.events[index].position.x += 100.0;
+            let error = check(&finished, &altered)
+                .err()
+                .expect("displaced suffix event passed");
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("events[{index}].position")),
+                "{error}"
+            );
+        }
+        let apex = between_samples.events.len() - 2;
+        between_samples.events[apex].position.x += 100.0;
+        let error = check(&finished, &between_samples)
+            .err()
+            .expect("displaced apex passed");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("events[{apex}].position")),
+            "{error}"
+        );
+
+        let mut changed_suffix = playback.clone();
+        changed_suffix
+            .events
+            .iter_mut()
+            .find(|event| event.time_s == contact_time + 0.001)
+            .unwrap()
+            .velocity
+            .x += 100.0;
+        assert!(matches!(check(&finished, &changed_suffix).unwrap().1,
+            CaseOutcome::Compared { departures, .. } if departures.len() == 1));
 
         let mut too_late = playback.clone();
         too_late.times[contact - 1] += 0.05;

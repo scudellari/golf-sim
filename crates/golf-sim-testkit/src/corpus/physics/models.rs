@@ -1,17 +1,24 @@
 use golf_sim_base::{
     Real, Surface, Vec3,
+    corpus::{self, Tolerance},
     digest::object,
     trace::{Phase, Probe, Source},
     variant::{Array, Dict, Variant},
 };
 use golf_sim_physics::{
     cup, tunables,
-    values::{Cup, EndReason, EventKind, ShotResult},
+    values::{Cup, EndReason, EventKind, ShotResult, Zone},
 };
 
 use crate::tolerance::CaseOutcome;
 
-use super::values::{Version, recorded_tunables, version};
+use super::{
+    shot_snapshot,
+    values::{Version, recorded_tunables, version},
+};
+
+const POSITION_M: Real = 0.05;
+const EVENT_TIME_S: Real = 1e-3;
 
 #[derive(Clone, Copy)]
 pub(in crate::corpus) struct Versions {
@@ -106,75 +113,37 @@ impl AffectedEvent {
         actual: &ShotResult,
         cup_at: Cup,
         radius: Real,
-        position_tolerance: Real,
     ) -> Option<&'static str> {
-        const TIME_S: Real = 1e-3;
-        let (Variant::PackedFloat64Array(times), Variant::PackedVector3Array(positions)) =
-            (reference.get("times")?, reference.get("positions")?)
-        else {
-            return None;
-        };
+        let samples = PlaybackSamples::read(reference).ok()?;
+        let times = samples.times;
         let finish = *times.last()?;
-        let positions = &positions.values;
-        if times.len() != positions.len()
-            || !times.iter().all(|time| time.is_finite())
-            || times.windows(2).any(|pair| pair[0] >= pair[1])
-            || !positions.iter().flatten().all(|value| value.is_finite())
-            || times[0] >= self.time
-            || finish <= self.time + TIME_S
-        {
+        if times[0] >= self.time || finish <= self.time + EVENT_TIME_S {
             return None;
         }
-        let point = |index: usize| {
-            let [x, y, z] = positions[index];
-            Vec3::new(x, y, z)
-        };
-        let Variant::Vector3(rest) = reference.get("rest_position")? else {
-            return None;
-        };
-        let [x, y, z] = rest.values;
-        let rest = Vec3::new(x, y, z);
-        let last_sample = point(positions.len() - 1);
-        if !rest.is_finite() || (last_sample - rest).length() > position_tolerance {
-            return None;
-        }
-        let Variant::Array(events) = reference.get("events")? else {
-            return None;
-        };
-        let events = || events.items.iter().filter_map(Variant::as_dict);
+        let events = || samples.events.items.iter().filter_map(Variant::as_dict);
         let terminal = match int(reference, "end_reason")? {
             n if n == EndReason::Rest as i64 => Some(EventKind::Rest),
             n if n == EndReason::Holed as i64 => Some(EventKind::Holed),
             n if n == EndReason::Water as i64 => Some(EventKind::SurfaceEntered),
-            n if n == EndReason::Timeout as i64 && finish >= tunables::MAX_SHOT_TIME_S - TIME_S => {
+            n if n == EndReason::Timeout as i64
+                && finish >= tunables::MAX_SHOT_TIME_S - EVENT_TIME_S =>
+            {
                 None
             }
             _ => return None,
         };
         if terminal.is_some_and(|kind| {
             !events().any(|event| {
-                let Some(Variant::Vector3(position)) = event.get("position") else {
-                    return false;
-                };
-                let [x, y, z] = position.values;
-                let position = Vec3::new(x, y, z);
                 int(event, "kind") == Some(kind as i64)
                     && number(event, "time_s") == Some(finish)
                     && (kind != EventKind::SurfaceEntered
                         || int(event, "surface") == Some(Surface::Water as i64))
-                    && position.is_finite()
-                    && (position - rest).length() <= position_tolerance
             })
         }) {
             return None;
         }
-        let prefix = times.partition_point(|&time| time < self.time - TIME_S);
-        if prefix == 0
-            || actual.times.is_empty()
-            || (0..prefix).any(|index| {
-                (point(index) - actual.position_at(times[index])).length() > position_tolerance
-            })
-        {
+        let prefix = times.partition_point(|&time| time < self.time);
+        if prefix == 0 || self.compare_record_prefix(reference, actual).is_err() {
             return None;
         }
         let matches = match self.response {
@@ -184,13 +153,15 @@ impl AffectedEvent {
                     .enumerate()
                     .skip(prefix - 1)
                     .any(|(i, pair)| {
-                        let from = pair[0].max(self.time - TIME_S);
-                        let to = pair[1].min(self.time + TIME_S);
+                        let from = pair[0].max(self.time - EVENT_TIME_S);
+                        let to = pair[1].min(self.time + EVENT_TIME_S);
                         if to < from {
                             return false;
                         }
                         let at = |time| {
-                            point(i).lerp(point(i + 1), (time - pair[0]) / (pair[1] - pair[0]))
+                            samples
+                                .point(i)
+                                .lerp(samples.point(i + 1), (time - pair[0]) / (pair[1] - pair[0]))
                         };
                         cup::flagstick_hit(
                             at(from),
@@ -203,7 +174,8 @@ impl AffectedEvent {
             }
             response => events().any(|event| {
                 int(event, "kind").is_some_and(|kind| response.matches(kind))
-                    && number(event, "time_s").is_some_and(|t| (t - self.time).abs() <= TIME_S)
+                    && number(event, "time_s")
+                        .is_some_and(|t| (t - self.time).abs() <= EVENT_TIME_S)
                     && match response {
                         Response::GreenBounce => {
                             int(event, "surface") == Some(Surface::Green as i64)
@@ -214,6 +186,77 @@ impl AffectedEvent {
             }),
         };
         matches.then(|| self.response.change())
+    }
+
+    fn compare_record_prefix(&self, reference: &Dict, actual: &ShotResult) -> Result<(), String> {
+        let prefix = |shot: &Dict| -> Option<Variant> {
+            let samples = PlaybackSamples::read(shot).ok()?;
+            let count = samples.times.partition_point(|&t| t < self.time);
+            let Variant::Array(touchdowns) = shot.get("touchdowns")? else {
+                return None;
+            };
+            let mut positions = samples.positions.clone();
+            positions.values.truncate(count);
+            Some(transform(
+                shot,
+                &["end_reason", "rest_position", "rest_surface", "embedded"],
+                |key, value| match key {
+                    "times" => Variant::PackedFloat64Array(samples.times[..count].to_vec()),
+                    "positions" => Variant::PackedVector3Array(positions.clone()),
+                    "events" => prefix_rows(samples.events, |event, time| {
+                        time < self.time
+                            || (time == self.time
+                                && !int(event, "kind")
+                                    .is_some_and(|kind| self.response.matches(kind)))
+                    }),
+                    "touchdowns" => prefix_rows(touchdowns, |_, time| time <= self.time),
+                    _ => value.clone(),
+                },
+            ))
+        };
+        let actual_snapshot = shot_snapshot(actual);
+        let (Some(reference_prefix), Some(actual_prefix)) = (
+            prefix(reference),
+            actual_snapshot.as_dict().and_then(prefix),
+        ) else {
+            return Err("playback: missing response evidence".into());
+        };
+        compare_playback(&reference_prefix, &actual_prefix)?;
+
+        let samples = PlaybackSamples::read(reference)?;
+        if let Ok(index) = samples
+            .times
+            .binary_search_by(|time| time.total_cmp(&self.time))
+            && (samples.point(index) - actual.position_at(self.time)).length() > POSITION_M
+        {
+            return Err(format!("positions[{index}]: differs at the response point"));
+        }
+        for (index, event) in samples.events.items.iter().enumerate() {
+            let event = event.as_dict().ok_or("events: expected dictionaries")?;
+            let kind = int(event, "kind").ok_or("events.kind: expected integer")?;
+            if number(event, "time_s") != Some(self.time) || !self.response.matches(kind) {
+                continue;
+            }
+            let Some(expected) = actual.events.iter().find(|actual| {
+                self.response.matches(actual.kind as i64)
+                    && (actual.time_s - self.time).abs() <= EVENT_TIME_S
+            }) else {
+                return Err(format!(
+                    "events[{index}].kind: no corresponding replay response"
+                ));
+            };
+            for (field, expected) in [
+                ("surface", expected.surface as i64),
+                ("zone", expected.zone as i64),
+            ] {
+                if int(event, field) != Some(expected) {
+                    return Err(format!(
+                        "events[{index}].{field}: differs at the response point"
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn unaffected(&self, output: &Variant) -> Option<Variant> {
@@ -334,6 +377,286 @@ impl AffectedEvent {
         );
         Some((prefix, count, pitches))
     }
+}
+
+fn prefix_rows(rows: &Array, keep: impl Fn(&Dict, Real) -> bool) -> Variant {
+    Variant::Array(Array::new(
+        rows.items
+            .iter()
+            .filter(|row| {
+                row.as_dict()
+                    .is_some_and(|row| number(row, "time_s").is_some_and(|time| keep(row, time)))
+            })
+            .cloned()
+            .collect(),
+    ))
+}
+
+struct PlaybackSamples<'a> {
+    times: &'a [Real],
+    positions: &'a golf_sim_base::variant::Components<Vec<[Real; 3]>>,
+    events: &'a Array,
+}
+
+impl<'a> PlaybackSamples<'a> {
+    fn read(playback: &'a Dict) -> Result<Self, String> {
+        let Some(Variant::PackedFloat64Array(times)) = playback.get("times") else {
+            return Err("times: expected PackedFloat64Array".into());
+        };
+        if times.is_empty()
+            || times.iter().any(|time| !time.is_finite())
+            || times.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err("times: expected increasing finite playback times".into());
+        }
+        let Some(Variant::PackedVector3Array(positions)) = playback.get("positions") else {
+            return Err("positions: expected PackedVector3Array".into());
+        };
+        if times.len() != positions.values.len() {
+            return Err("positions: expected one position per time".into());
+        }
+        if positions
+            .values
+            .iter()
+            .flatten()
+            .any(|value| !value.is_finite())
+        {
+            return Err("positions: expected finite playback positions".into());
+        }
+        let Some(Variant::Array(events)) = playback.get("events") else {
+            return Err("events: expected array".into());
+        };
+        Ok(Self {
+            times,
+            positions,
+            events,
+        })
+    }
+
+    fn point(&self, index: usize) -> Vec3 {
+        let [x, y, z] = self.positions.values[index];
+        Vec3::new(x, y, z)
+    }
+
+    fn event_position(&self, time: Real, kind: i64) -> Option<Vec3> {
+        let i = self.times.partition_point(|&t| t < time);
+        if self.times.get(i) == Some(&time) {
+            return Some(self.point(i));
+        }
+        // Apex is estimated inside a flight step and does not emit a playback sample.
+        (kind == EventKind::Apex as i64 && i > 0 && i < self.times.len()).then(|| {
+            let (before, after) = (self.times[i - 1], self.times[i]);
+            self.point(i - 1)
+                .lerp(self.point(i), (time - before) / (after - before))
+        })
+    }
+}
+
+pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(), String> {
+    visit_fields(playback, "", |key, path, _| {
+        matches!(
+            key,
+            "launch"
+                | "times"
+                | "positions"
+                | "events"
+                | "touchdowns"
+                | "end_reason"
+                | "rest_position"
+                | "rest_surface"
+                | "embedded"
+        )
+        .then_some(())
+        .ok_or_else(|| unclassified(path))
+    })?;
+    let samples = PlaybackSamples::read(playback)?;
+    let rest = point(playback, "rest_position").ok_or("rest_position: expected finite Vector3")?;
+    let end = int(playback, "end_reason").ok_or("end_reason: expected integer")?;
+    let last = samples.point(samples.times.len() - 1);
+    // A timeout projects the rest down to the ground below the final ball centre.
+    let last = if end == EndReason::Timeout as i64 {
+        Vec3::new(last.x, rest.y, last.z)
+    } else {
+        last
+    };
+    if (last - rest).length() > POSITION_M {
+        return Err("rest_position differs from final playback sample".into());
+    }
+    let Some(Variant::Array(touchdowns)) = playback.get("touchdowns") else {
+        return Err("touchdowns: expected array".into());
+    };
+    for (name, rows) in [("events", samples.events), ("touchdowns", touchdowns)] {
+        let mut previous = 0.0;
+        for (i, row) in rows.items.iter().enumerate() {
+            let path = format!("{name}[{i}]");
+            let row = row
+                .as_dict()
+                .ok_or_else(|| format!("{path}: expected dictionary"))?;
+            let time = number(row, "time_s")
+                .filter(|&t| {
+                    t.is_finite() && t >= previous && t <= samples.times[samples.times.len() - 1]
+                })
+                .ok_or_else(|| format!("{path}.time_s: expected ordered finite playback time"))?;
+            previous = time;
+            int(row, "surface")
+                .filter(|&n| (0..Surface::ALL.len() as i64).contains(&n))
+                .ok_or_else(|| format!("{path}.surface: unknown surface"))?;
+            for field in ["position", "velocity"] {
+                point(row, field)
+                    .ok_or_else(|| format!("{path}.{field}: expected finite Vector3"))?;
+            }
+            let fields: &[&str] = if name == "events" {
+                let kind = int(row, "kind")
+                    .filter(|&kind| (0..=EventKind::CupEntry as i64).contains(&kind))
+                    .ok_or_else(|| format!("{path}.kind: unknown event kind"))?;
+                int(row, "zone")
+                    .filter(|&zone| (0..=Zone::OutOfBounds as i64).contains(&zone))
+                    .ok_or_else(|| format!("{path}.zone: unknown zone"))?;
+                point(row, "spin")
+                    .ok_or_else(|| format!("{path}.spin: expected finite Vector3"))?;
+                let sample = samples
+                    .event_position(time, kind)
+                    .ok_or_else(|| format!("{path}.time_s: no matching playback sample"))?;
+                if (point(row, "position").unwrap() - sample).length() > POSITION_M {
+                    return Err(format!("{path}.position differs from playback sample"));
+                }
+                if time == samples.times[samples.times.len() - 1]
+                    && matches!(end, n if (0..=EndReason::Water as i64).contains(&n))
+                    && (point(row, "position").unwrap() - rest).length() > POSITION_M
+                {
+                    return Err(format!("{path}.position differs from rest_position"));
+                }
+                // The impact event copies the initial launch velocity and spin. Samples carry no velocity.
+                if kind == EventKind::Impact as i64
+                    && let Some(launch) = playback.get("launch").and_then(Variant::as_dict)
+                {
+                    for field in ["velocity", "spin"] {
+                        if row
+                            .get(field)
+                            .zip(launch.get(field))
+                            .is_none_or(|(a, b)| corpus::first_difference(a, b).is_some())
+                        {
+                            return Err(format!("{path}.{field} differs from playback launch"));
+                        }
+                    }
+                }
+                &[
+                    "kind", "time_s", "position", "velocity", "spin", "surface", "zone",
+                ]
+            } else {
+                point(row, "contact_point")
+                    .ok_or_else(|| format!("{path}.contact_point: expected finite Vector3"))?;
+                number(row, "depth_m")
+                    .filter(|n| n.is_finite())
+                    .ok_or_else(|| format!("{path}.depth_m: expected finite number"))?;
+                &[
+                    "time_s",
+                    "position",
+                    "contact_point",
+                    "velocity",
+                    "depth_m",
+                    "surface",
+                ]
+            };
+            // Check the schema even when the response permits the contents of this row to differ.
+            visit_fields(row, &path, |key, path, _| {
+                fields
+                    .contains(&key)
+                    .then_some(())
+                    .ok_or_else(|| unclassified(path))
+            })?;
+        }
+    }
+    if !matches!(playback.get("embedded"), Some(Variant::Bool(_))) {
+        return Err("embedded: expected boolean".into());
+    }
+    Ok(())
+}
+
+fn point(fields: &Dict, key: &str) -> Option<Vec3> {
+    let Variant::Vector3(point) = fields.get(key)? else {
+        return None;
+    };
+    let [x, y, z] = point.values;
+    let point = Vec3::new(x, y, z);
+    point.is_finite().then_some(point)
+}
+
+pub(in crate::corpus) fn visit_fields(
+    dict: &Dict,
+    parent: &str,
+    mut visit: impl FnMut(&str, &str, &Variant) -> Result<(), String>,
+) -> Result<(), String> {
+    for (i, (key, value)) in dict.entries().iter().enumerate() {
+        let key = key
+            .as_str()
+            .ok_or_else(|| format!("{parent}[key {i}]: expected string key"))?;
+        let path = if parent.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{parent}.{key}")
+        };
+        if dict.entries()[..i]
+            .iter()
+            .any(|(previous, _)| previous.as_str() == Some(key))
+        {
+            return Err(format!("{path}: duplicate field"));
+        }
+        if key.is_empty() || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            return Err(unclassified(&path));
+        }
+        visit(key, &path, value)?;
+    }
+    Ok(())
+}
+
+pub(in crate::corpus) fn unclassified(path: &str) -> String {
+    format!("{path}: unclassified recorded field")
+}
+
+pub(in crate::corpus) fn compare_playback(
+    reference: &Variant,
+    actual: &Variant,
+) -> Result<(), String> {
+    if let Some(path) = corpus::first_difference_with(reference, actual, |path| {
+        let numeric_path = path
+            .rsplit_once('.')
+            .filter(|(_, axis)| matches!(*axis, "x" | "y" | "z"))
+            .map_or(path, |(field, _)| field);
+        let (absolute, relative) = if numeric_path.starts_with("positions[")
+            || matches!(
+                numeric_path.rsplit('.').next(),
+                Some("position" | "rest_position" | "contact_point")
+            ) {
+            (POSITION_M, 0.0)
+        } else if path.starts_with("times[") {
+            (0.01, 0.0)
+        } else if path.ends_with(".time_s") {
+            (EVENT_TIME_S, 0.0)
+        } else if numeric_path.ends_with(".velocity") {
+            (1e-3, 1e-4)
+        } else if numeric_path.ends_with(".spin") {
+            (
+                if path.starts_with("launch.") {
+                    0.01
+                } else {
+                    0.05
+                },
+                1e-4,
+            )
+        } else if path.ends_with(".depth_m") {
+            (1e-4, 0.0)
+        } else if path.starts_with("launch.") && !matches!(path, "launch.valid" | "launch.contact")
+        {
+            (1e-6, 1e-5)
+        } else {
+            return None;
+        };
+        Some(Tolerance { absolute, relative })
+    }) {
+        return Err(format!("{path}: differs from replay"));
+    }
+    Ok(())
 }
 
 fn int(fields: &Dict, key: &str) -> Option<i64> {
