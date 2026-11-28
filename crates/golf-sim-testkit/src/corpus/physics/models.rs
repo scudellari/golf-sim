@@ -6,7 +6,7 @@ use golf_sim_base::{
 };
 use golf_sim_physics::{
     cup, tunables,
-    values::{Cup, EventKind, ShotResult},
+    values::{Cup, EndReason, EventKind, ShotResult},
 };
 
 use crate::tolerance::CaseOutcome;
@@ -121,7 +121,7 @@ impl AffectedEvent {
             || times.windows(2).any(|pair| pair[0] >= pair[1])
             || !positions.iter().flatten().all(|value| value.is_finite())
             || times[0] >= self.time
-            || finish < self.time - TIME_S
+            || finish <= self.time + TIME_S
         {
             return None;
         }
@@ -129,6 +129,42 @@ impl AffectedEvent {
             let [x, y, z] = positions[index];
             Vec3::new(x, y, z)
         };
+        let Variant::Vector3(rest) = reference.get("rest_position")? else {
+            return None;
+        };
+        let [x, y, z] = rest.values;
+        if !rest.values.iter().all(|value| value.is_finite())
+            || (point(positions.len() - 1) - Vec3::new(x, y, z)).length() > position_tolerance
+        {
+            return None;
+        }
+        let Variant::Array(events) = reference.get("events")? else {
+            return None;
+        };
+        let events = || events.items.iter().filter_map(Variant::as_dict);
+        if events().any(|event| number(event, "time_s").is_some_and(|time| time > finish)) {
+            return None;
+        }
+        // The reference writes the terminal event and its playback sample at the same time.
+        let terminal = match int(reference, "end_reason")? {
+            n if n == EndReason::Rest as i64 => Some(EventKind::Rest),
+            n if n == EndReason::Holed as i64 => Some(EventKind::Holed),
+            n if n == EndReason::Water as i64 => Some(EventKind::SurfaceEntered),
+            n if n == EndReason::Timeout as i64 && finish >= tunables::MAX_SHOT_TIME_S - TIME_S => {
+                None
+            }
+            _ => return None,
+        };
+        if terminal.is_some_and(|kind| {
+            !events().any(|event| {
+                int(event, "kind") == Some(kind as i64)
+                    && number(event, "time_s") == Some(finish)
+                    && (kind != EventKind::SurfaceEntered
+                        || int(event, "surface") == Some(Surface::Water as i64))
+            })
+        }) {
+            return None;
+        }
         let prefix = times.partition_point(|&time| time < self.time - TIME_S);
         if prefix == 0
             || actual.times.is_empty()
@@ -162,27 +198,17 @@ impl AffectedEvent {
                         .is_some()
                     })
             }
-            response => {
-                let Variant::Array(events) = reference.get("events")? else {
-                    return None;
-                };
-                events
-                    .items
-                    .iter()
-                    .filter_map(Variant::as_dict)
-                    .any(|event| {
-                        int(event, "kind").is_some_and(|kind| response.matches(kind))
-                            && number(event, "time_s")
-                                .is_some_and(|t| (t - self.time).abs() <= TIME_S)
-                            && match response {
-                                Response::GreenBounce => {
-                                    int(event, "surface") == Some(Surface::Green as i64)
-                                }
-                                Response::SlopeCapture => true,
-                                Response::Flagstick => unreachable!(),
-                            }
-                    })
-            }
+            response => events().any(|event| {
+                int(event, "kind").is_some_and(|kind| response.matches(kind))
+                    && number(event, "time_s").is_some_and(|t| (t - self.time).abs() <= TIME_S)
+                    && match response {
+                        Response::GreenBounce => {
+                            int(event, "surface") == Some(Surface::Green as i64)
+                        }
+                        Response::SlopeCapture => true,
+                        Response::Flagstick => unreachable!(),
+                    }
+            }),
         };
         matches.then(|| self.response.change())
     }

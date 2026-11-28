@@ -8,14 +8,12 @@ use golf_sim::{
 use golf_sim_base::{
     PromptKind, Real, Surface, Vec3,
     corpus::{self, Tolerance},
+    trace::NoProbe,
     variant::{Dict, Variant},
 };
 use golf_sim_conditions::lies::BallLie;
 use golf_sim_course::course::Course;
-use golf_sim_physics::{
-    samplers::GroundSampler,
-    values::{Cup, EndReason},
-};
+use golf_sim_physics::values::{Cup, EndReason};
 use golf_sim_stroke::{
     address::Setting,
     results::{End, StrokeOutcome},
@@ -133,15 +131,10 @@ fn replay(
                 } else {
                     None
                 };
-                if let (Some(expected), Some(actual)) = (previous_lie, hole.ball_lie()) {
-                    if expected.surface != actual.surface {
-                        return Err(format!("{at}.input.lie.surface differs").into());
-                    }
-                    if let Some(difference) =
-                        position_difference("input.lie_spot", expected.spot, actual.spot)
-                    {
-                        return Err(format!("{at}.{difference}").into());
-                    }
+                if let Some((expected, actual)) = previous_lie.zip(hole.ball_lie())
+                    && let Some(difference) = lie_difference(expected, actual)
+                {
+                    return Err(format!("{at}.input.{difference}").into());
                 }
                 let playback = playbacks.get(&attempt);
                 let before = (followed_recording || playback.is_some()).then(|| hole.clone());
@@ -185,12 +178,7 @@ fn replay(
                 }
                 let difference = first_outcome_difference(recorded_outcome.as_ref(), outcome)
                     .or_else(|| position_difference("rest", facts.rest, outcome.rest))
-                    .or_else(|| {
-                        (facts.lie.surface != lie.surface).then(|| {
-                            format!("lie.surface {:?} -> {:?}", facts.lie.surface, lie.surface)
-                        })
-                    })
-                    .or_else(|| position_difference("lie_spot", facts.lie.spot, lie.spot))
+                    .or_else(|| lie_difference(facts.lie, lie))
                     .or(row
                         .map(|row| rules_difference(row, &hole))
                         .transpose()?
@@ -218,13 +206,6 @@ fn replay(
                             {
                                 return None;
                             }
-                            let world = hole.record().setup.world(course, facts.clock_s)?;
-                            let ground = world.ground().sample_ground(facts.rest.x, facts.rest.z);
-                            if ground.surface != facts.lie.surface
-                                || (ground.height_m - facts.lie.spot.y).abs() > POSITION_M
-                            {
-                                return None;
-                            }
                             models.first_change(probe)?.record_change(
                                 playback.fields.dict,
                                 &stroke.playback,
@@ -237,6 +218,20 @@ fn replay(
                             )
                         },
                     );
+                    if change.is_some() {
+                        let setup = &hole.record().setup;
+                        let world = setup
+                            .world(course, facts.clock_s)
+                            .ok_or_else(|| format!("{at}: missing world at recorded rest"))?;
+                        let seed = setup
+                            .seed
+                            .derive(&format!("attempt/{attempt}"))
+                            .derive("sit");
+                        let settled = world.settle(facts.rest, seed, &mut NoProbe);
+                        if let Some(difference) = lie_difference(facts.lie, settled) {
+                            return Err(format!("{at}: {difference} at recorded rest").into());
+                        }
+                    }
                     match record_departure(id, attempt, &difference, change) {
                         Ok(departure) => {
                             departures.push(departure);
@@ -568,7 +563,57 @@ fn first_outcome_difference(
 
 fn position_difference(field: &str, expected: Vec3, actual: Vec3) -> Option<String> {
     let delta = (expected - actual).length();
-    (delta > POSITION_M).then(|| format!("{field} differs by {delta:.6} m"))
+    (!delta.is_finite() || delta > POSITION_M).then(|| format!("{field} differs by {delta:.6} m"))
+}
+
+fn lie_difference(expected: BallLie, actual: BallLie) -> Option<String> {
+    if expected.surface != actual.surface {
+        return Some(format!(
+            "lie.surface {:?} -> {:?}",
+            expected.surface, actual.surface
+        ));
+    }
+    if let Some(difference) = position_difference("lie_spot", expected.spot, actual.spot) {
+        return Some(difference);
+    }
+    if expected.sit != actual.sit {
+        return Some(format!("lie.sit {:?} -> {:?}", expected.sit, actual.sit));
+    }
+    if expected.divot != actual.divot {
+        return Some(format!(
+            "lie.divot {:?} -> {:?}",
+            expected.divot, actual.divot
+        ));
+    }
+    [
+        (
+            "ball_height_m",
+            expected.ball_height_m,
+            actual.ball_height_m,
+        ),
+        (
+            "grass_height_m",
+            expected.grass_height_m,
+            actual.grass_height_m,
+        ),
+        (
+            "grass_density",
+            expected.grass_density,
+            actual.grass_density,
+        ),
+        (
+            "sand_firmness",
+            expected.sand_firmness,
+            actual.sand_firmness,
+        ),
+    ]
+    .into_iter()
+    .find_map(|(field, expected, actual)| {
+        let tolerance = 8.0 * f64::from(f32::EPSILON) * expected.abs().max(actual.abs()).max(1.0);
+        let delta = (expected - actual).abs();
+        (!delta.is_finite() || delta > tolerance)
+            .then(|| format!("lie.{field} {expected} -> {actual}"))
+    })
 }
 
 fn record_departure(
@@ -676,7 +721,7 @@ mod tests {
             records::hole::decode_envelope,
             setup::HoleSetup,
         };
-        use golf_sim_base::{ClubId, Seed, Surface, container::Manifest, trace::NoProbe, variant};
+        use golf_sim_base::{ClubId, Seed, Surface, container::Manifest, variant};
         use golf_sim_physics::values::EventKind;
         use std::path::Path;
 
@@ -783,6 +828,23 @@ mod tests {
         let Variant::Dict(stroke) = &mut entries.items[0] else {
             unreachable!()
         };
+        let Variant::Dict(lie) = stroke.get_mut("lie").unwrap() else {
+            unreachable!()
+        };
+        let original_sit = integer(get(lie, "sit"));
+        *lie.get_mut("sit").unwrap() = ((original_sit + 1) % 3).into();
+        let changed_sit = replay_record(&record).err().map(|error| error.to_string());
+        let Variant::Array(entries) = record.get_mut("entries").unwrap() else {
+            unreachable!()
+        };
+        let Variant::Dict(stroke) = &mut entries.items[0] else {
+            unreachable!()
+        };
+        let Variant::Dict(lie) = stroke.get_mut("lie").unwrap() else {
+            unreachable!()
+        };
+        *lie.get_mut("sit").unwrap() = original_sit.into();
+
         let original_rest = get(stroke, "rest").clone();
         let rest = vector(stroke, "rest") + Vec3::new(1.0, 0.0, 0.0);
         *stroke.get_mut("rest").unwrap() = rules::point_value(rest);
@@ -825,6 +887,7 @@ mod tests {
         let Entry::Stroke(entry) = hole.record().entries[0].clone() else {
             unreachable!()
         };
+        let sit_seed = hole.record().setup.seed.derive("attempt/0").derive("sit");
         let lie = (1..=40)
             .flat_map(|i| {
                 [
@@ -832,7 +895,7 @@ mod tests {
                     Vec3::new(-(i as Real), 0.0, 0.0),
                 ]
             })
-            .map(|offset| world.settle(cup + offset, Seed(42), &mut NoProbe))
+            .map(|offset| world.settle(cup + offset, sit_seed, &mut NoProbe))
             .find(|lie| lie.surface != entry.facts.lie.surface && lie.surface != Surface::Water)
             .expect("another playing surface near the cup");
         let mut outcome = first.outcome.clone();
@@ -900,6 +963,16 @@ mod tests {
         playback.rest_surface = lie.surface;
         playback.rest_position = lie.spot;
         playback.end_reason = EndReason::Rest;
+        playback.events.retain(|event| event.time_s <= contact_time);
+        playback.events.push(golf_sim_physics::values::ShotEvent {
+            kind: EventKind::Rest,
+            time_s: contact_time + 1.0,
+            position: lie.spot,
+            velocity: Vec3::ZERO,
+            spin: Vec3::ZERO,
+            surface: lie.surface,
+            zone: golf_sim_physics::values::Zone::InPlay,
+        });
         let replay_with = |record: &Dict, shot: Dict, transition: &Dict| {
             let row = case(
                 record,
@@ -987,6 +1060,63 @@ mod tests {
                 assert!(error.contains(path), "{path}: {error}");
             }
         }
+
+        let mut truncated = playback.clone();
+        truncated.times.pop();
+        truncated.positions.pop();
+        let mut unsupported_rest = playback.clone();
+        *unsupported_rest.positions.last_mut().unwrap() += Vec3::new(1.0, 0.0, 0.0);
+        let mut no_finish_event = playback.clone();
+        no_finish_event.events.pop();
+
+        let mut wrong_sit = finished.clone();
+        let Variant::Array(entries) = wrong_sit.get_mut("entries").unwrap() else {
+            unreachable!()
+        };
+        let Variant::Dict(entry) = &mut entries.items[0] else {
+            unreachable!()
+        };
+        let Variant::Dict(settled_lie) = entry.get_mut("lie").unwrap() else {
+            unreachable!()
+        };
+        *settled_lie.get_mut("sit").unwrap() = ((lie.sit as i64 + 1) % 3).into();
+
+        let mutations = [
+            (
+                "missing terminal sample",
+                check(&finished, &truncated),
+                "rest_surface",
+            ),
+            (
+                "last sample away from rest",
+                check(&finished, &unsupported_rest),
+                "rest_surface",
+            ),
+            (
+                "missing terminal event",
+                check(&finished, &no_finish_event),
+                "rest_surface",
+            ),
+            (
+                "changed sit with evidence",
+                check(&wrong_sit, &playback),
+                "lie.sit",
+            ),
+        ];
+        let mut failures = mutations
+            .into_iter()
+            .filter_map(|(mutation, result, expected)| match result {
+                Ok(_) => Some(format!("{mutation} passed")),
+                Err(error) if !error.to_string().contains(expected) => {
+                    Some(format!("{mutation}: {error}"))
+                }
+                Err(_) => None,
+            })
+            .collect::<Vec<_>>();
+        if !changed_sit.is_some_and(|error| error.contains("lie.sit")) {
+            failures.push("sit-only mutation passed normal replay".into());
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
 
         let mut too_late = playback.clone();
         too_late.times[contact - 1] += 0.05;
