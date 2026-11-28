@@ -446,10 +446,10 @@ impl DerivedChecks<'_> {
                 return;
             }
             let relation = if error <= bound { "≤" } else { ">" };
-            println!(
+            crate::corpus::precision::diagnostic(format_args!(
                 "{} {key}: {error:.6e} {relation} {bound:.6e} ({reason})",
                 self.id
-            );
+            ));
             if !self.drift {
                 *actual.get_mut(key).unwrap() = field(expected, key).clone();
             }
@@ -539,7 +539,10 @@ impl DerivedChecks<'_> {
         let a = vector3(field(expected_shot, "rest_position"));
         let b = vector3(field(actual_shot, "rest_position"));
         if self.repeated_point(expected, actual, "rest", [a, b]) {
-            println!("{} outcome.rest repeats the checked playback rest", self.id);
+            crate::corpus::precision::diagnostic(format_args!(
+                "{} outcome.rest repeats the checked playback rest",
+                self.id
+            ));
         }
         let start = |shot: &Dict| vector3(field(dict(field(shot, "launch")), "position"));
         let a0 = start(expected_shot);
@@ -588,10 +591,10 @@ impl DerivedChecks<'_> {
             }
         }
         if checked_marks {
-            println!(
+            crate::corpus::precision::diagnostic(format_args!(
                 "{} pitch-mark endpoints repeat the checked touchdown contacts",
                 self.id
-            );
+            ));
         }
     }
 }

@@ -190,9 +190,9 @@ pub(super) fn compare(case: &Dict, actual: &mut Dict, context: FlightContext<'_>
     let expected = case.get("output").and_then(Variant::as_dict).unwrap();
     let id = case.get("id").and_then(Variant::as_str).unwrap();
     if let Some((index, value, bound)) = correct_cup_speed(expected, actual, context.dt) {
-        println!(
+        crate::corpus::precision::diagnostic(format_args!(
             "case {id}: holed vertical velocity within {bound:.3e} m/s from rounded drop heights"
-        );
+        ));
         if !drift {
             replace_y(actual, "events", index, value);
         }
@@ -212,7 +212,7 @@ pub(super) fn compare(case: &Dict, actual: &mut Dict, context: FlightContext<'_>
             let core_bounce = preceding_bounce(actual, b)?;
             let exact = context.check_hop(core_bounce, b, false)?;
             let rounded = context.check_hop(ref_bounce, a, true)?;
-            println!("case {id}: touchdown {i} vertical velocity passed the descending hop check (height uncertainty {rounded:.3e} m)");
+            crate::corpus::precision::diagnostic(format_args!("case {id}: touchdown {i} vertical velocity passed the descending hop check (height uncertainty {rounded:.3e} m)"));
             (exact.is_finite() && rounded.is_finite()).then_some((i, y))
         }).collect();
     if !drift {

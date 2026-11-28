@@ -5,6 +5,7 @@ mod courses;
 mod foundation;
 pub mod hole;
 pub mod physics;
+mod precision;
 mod projection;
 pub mod rules;
 pub mod stroke;
@@ -31,6 +32,9 @@ use crate::tolerance::{
 };
 
 use self::courses::Courses;
+use self::precision::{Precision, PrecisionCall, Proof};
+
+pub use precision::rebuild_precision;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -115,12 +119,22 @@ pub struct FixtureRun {
     stroke_models: physics::models::Versions,
     precision_departures: Vec<PrecisionDepartureRule>,
     stroke_limits: Option<tolerance::Layer>,
+    precision_scan: Option<Precision>,
     tunable_departures: Option<physics::values::TunableDepartures>,
 }
 
 impl FixtureRun {
     pub fn read(path: &Path, layer: Option<&str>, course_dirs: &[PathBuf]) -> Result<Self> {
-        let Variant::Dict(header) = corpus::read(path)? else {
+        Self::from_fixture(path, layer, course_dirs, corpus::read(path)?)
+    }
+
+    fn from_fixture(
+        path: &Path,
+        layer: Option<&str>,
+        course_dirs: &[PathBuf],
+        fixture: Variant,
+    ) -> Result<Self> {
+        let Variant::Dict(header) = fixture else {
             unreachable!("validated fixture header");
         };
         let key = header
@@ -189,6 +203,7 @@ impl FixtureRun {
             stroke_models,
             precision_departures,
             stroke_limits,
+            precision_scan: None,
         })
     }
 
@@ -201,7 +216,11 @@ impl FixtureRun {
         self.check_observing(|_| {})
     }
 
-    pub fn check_observing(mut self, mut observe: impl FnMut(&Dict)) -> Result<CheckReport> {
+    pub fn check_observing(mut self, observe: impl FnMut(&Dict)) -> Result<CheckReport> {
+        self.check_with(observe)
+    }
+
+    fn check_with(&mut self, mut observe: impl FnMut(&Dict)) -> Result<CheckReport> {
         let header = std::mem::take(&mut self.header);
         if self.runner == Runner::Variant {
             return self.comparison(header).check(&self.layer, |case| {
@@ -422,8 +441,27 @@ impl FixtureRun {
             .filter(|prepared| course.is_some_and(|course| std::ptr::eq(course, prepared.course)));
         let shared_ground = prepared.and_then(|prepared| prepared.ground.as_ref());
 
-        if let Some(rule) = self.precision_rule(case) {
-            return self.run_precision(case, course, rule, drift);
+        if self.stroke_limits.is_some()
+            && let Some(call) = PrecisionCall::of(case)
+        {
+            if let Some(mut scan) = self.precision_scan.take() {
+                let result = self.scan_precision(case, course, call, &mut scan);
+                self.precision_scan = Some(scan);
+                return result;
+            }
+            if let Some(rule) = self.precision_rule(case, call) {
+                let proof = self
+                    .prove_precision(case, course, call, drift)?
+                    .ok_or("listed precision departure no longer has an over-bound checkpoint")?;
+                if proof.threshold != rule.threshold {
+                    return Err(format!(
+                        "expected verified {}, found {}: {}",
+                        rule.threshold, proof.threshold, proof.change
+                    )
+                    .into());
+                }
+                return Ok(proof.outcome());
+            }
         }
 
         Ok(match self.runner {
@@ -472,22 +510,38 @@ impl FixtureRun {
         .into())
     }
 
-    fn precision_rule(&self, case: &Dict) -> Option<&PrecisionDepartureRule> {
-        let call = case.get("call").and_then(Variant::as_str)?;
-        if !matches!(
-            call,
-            "shot_integrator.run"
-                | "golf_sim.simulate_launch"
-                | "golf_sim.simulate_shot"
-                | "stroke.play"
-        ) || self.precision_departures.is_empty()
-        {
+    fn scan_precision(
+        &self,
+        case: &Dict,
+        course: Option<&Course>,
+        call: PrecisionCall,
+        scan: &mut Precision,
+    ) -> Result<CaseOutcome> {
+        let outcome = self.stroke_outcome(case, course, false);
+        let outside = match &outcome {
+            Ok(CaseOutcome::Compared { actual, .. }) => self
+                .stroke_limits
+                .as_ref()
+                .unwrap()
+                .case_differs(case, actual, &self.layer)?,
+            Err(_) => true,
+            _ => false,
+        };
+        if outside && let Ok(Some(proof)) = self.prove_precision(case, course, call, false) {
+            scan.insert(&self.key, call.name, proof.threshold, projection::id(case));
+            return Ok(proof.outcome());
+        }
+        outcome
+    }
+
+    fn precision_rule(&self, case: &Dict, call: PrecisionCall) -> Option<&PrecisionDepartureRule> {
+        if self.precision_departures.is_empty() {
             return None;
         }
-        let digest = sha256_hex(case.get("id").and_then(Variant::as_str)?.as_bytes());
+        let digest = sha256_hex(projection::id(case).as_bytes());
         self.precision_departures
             .iter()
-            .find(|rule| rule.call == call && rule.ids_sha256.contains(&digest))
+            .find(|rule| rule.call == call.name && rule.ids_sha256.contains(&digest))
     }
 
     fn stroke_outcome(
@@ -512,15 +566,15 @@ impl FixtureRun {
         })
     }
 
-    fn run_precision(
+    fn prove_precision(
         &self,
         case: &Dict,
         course: Option<&Course>,
-        rule: &PrecisionDepartureRule,
+        call: PrecisionCall,
         drift: bool,
-    ) -> Result<CaseOutcome> {
-        if matches!(rule.call.as_str(), "golf_sim.simulate_shot" | "stroke.play") {
-            return self.run_recorded_launch(case, course, drift);
+    ) -> Result<Option<Proof>> {
+        if call.recorded_launch {
+            return self.prove_recorded_launch(case, course, drift).map(Some);
         }
         let raw = self.stroke_outcome(case, course, true)?;
         let compared = self.stroke_outcome(case, course, false);
@@ -555,32 +609,26 @@ impl FixtureRun {
         )
         .map_err(|failure| format!("replay from recorded launch: {failure}"))?;
         let Some(proof) = proof else {
-            return Ok(actual.into());
+            return Ok(None);
         };
         let first =
             rounding.map_err(|failure| format!("replay from recorded launch passed; {failure}"))?;
-        if proof.threshold != rule.threshold {
-            return Err(format!(
-                "expected verified {} at the first over-bound checkpoint, found {}: {}",
-                rule.threshold, proof.threshold, proof.first_over_bound,
-            )
-            .into());
-        }
-        Ok(CaseOutcome::PrecisionDeparture {
+        Ok(Some(Proof {
+            threshold: proof.threshold,
             actual: if drift { raw } else { actual },
             change: format!(
                 "float rounding at {}; first difference {first}; first over-bound {}",
-                rule.threshold, proof.first_over_bound
+                proof.threshold, proof.first_over_bound
             ),
-        })
+        }))
     }
 
-    fn run_recorded_launch(
+    fn prove_recorded_launch(
         &self,
         case: &Dict,
         course: Option<&Course>,
         drift: bool,
-    ) -> Result<CaseOutcome> {
+    ) -> Result<Proof> {
         let CaseOutcome::Compared { actual, .. } = self.stroke_outcome(case, course, true)? else {
             return Err("recorded-launch departure requires an unchanged strike model".into());
         };
@@ -626,7 +674,8 @@ impl FixtureRun {
         .map_err(|failure| format!("replay from recorded launch: {failure}"))?;
         strike
             .map_err(|failure| format!("strike: {failure}; replay from recorded launch passed"))?;
-        Ok(CaseOutcome::PrecisionDeparture {
+        Ok(Proof {
+            threshold: "recorded launch",
             actual: if drift { actual } else { replayed },
             change: "launch rounding at the strike, flight verified from the recorded launch"
                 .into(),

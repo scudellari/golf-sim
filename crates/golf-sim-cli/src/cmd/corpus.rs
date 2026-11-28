@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use golf_sim_testkit::corpus::FixtureRun;
+use golf_sim_testkit::corpus::{FixtureRun, rebuild_precision};
 
 use super::Outcome;
 
@@ -40,6 +40,19 @@ enum Action {
         #[arg(long)]
         course_dir: Vec<PathBuf>,
     },
+    /// Rebuild precision departures for the supplied fixtures using their replay proofs.
+    Precision {
+        #[arg(required = true)]
+        fixtures: Vec<PathBuf>,
+        #[arg(long)]
+        layer: Option<String>,
+        /// Course bundle directory or parent of course bundles. May be repeated.
+        #[arg(long)]
+        course_dir: Vec<PathBuf>,
+        /// Replace the rules for these fixture keys in an existing departures file.
+        #[arg(long, value_name = "DEPARTURES.TOML")]
+        write: Option<PathBuf>,
+    },
 }
 
 pub fn run(command: Command) -> Outcome {
@@ -53,6 +66,18 @@ pub fn run(command: Command) -> Outcome {
                 print!(
                     "{}",
                     FixtureRun::read(&fixture, layer.as_deref(), &course_dir)?.check()?
+                );
+                Ok(())
+            }
+            Action::Precision {
+                fixtures,
+                layer,
+                course_dir,
+                write,
+            } => {
+                print!(
+                    "{}",
+                    rebuild_precision(&fixtures, layer.as_deref(), &course_dir, write.as_deref())?
                 );
                 Ok(())
             }

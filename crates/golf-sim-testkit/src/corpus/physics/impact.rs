@@ -1112,10 +1112,10 @@ pub(in crate::corpus) fn compare_launch_rounding(
                 .max(EIGHT_SINGLE_PRECISION_STEPS * scale.max(1.0));
             if difference > ordinary && (error <= ordinary || (bound.is_finite() && error <= bound))
             {
-                println!(
+                crate::corpus::precision::diagnostic(format_args!(
                     "case {id} {key}: {error:.3e} within {:.3e} from contact operand rounding",
                     ordinary.max(bound)
-                );
+                ));
                 !drift
             } else {
                 false
@@ -1357,9 +1357,9 @@ pub(in crate::corpus) fn compare(
         let bound = spin_loft_rounding_bound(angle);
         if (normal..=bound).contains(&drift) {
             let id = field(case, "id").as_str().unwrap();
-            println!(
+            crate::corpus::precision::diagnostic(format_args!(
                 "case {id} {key}: {drift:.3e} rad from acos of the rounded direction dot product (bound {bound:.3e} rad)"
-            );
+            ));
             if !drift_report {
                 *actual_fields.get_mut(key).unwrap() = field(expected, key).clone();
             }

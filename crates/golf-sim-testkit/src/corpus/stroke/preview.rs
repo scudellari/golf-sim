@@ -335,7 +335,9 @@ impl PreviewChecks<'_> {
 
     fn departed_operand(&self, name: &str, threshold: &str) {
         let id = field(self.case, "id").as_str().unwrap();
-        println!("case {id}: preview operand {name} departs at {threshold}");
+        crate::corpus::precision::diagnostic(format_args!(
+            "case {id}: preview operand {name} departs at {threshold}"
+        ));
     }
 
     fn nominal(

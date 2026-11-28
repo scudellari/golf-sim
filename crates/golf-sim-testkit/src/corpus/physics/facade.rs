@@ -834,9 +834,9 @@ fn check_carry(case: &Dict, carry: Real, bound: impl FnOnce() -> Real, drift: bo
         let bound = bound();
         if error <= bound {
             let id = field(case, "id").as_str().unwrap();
-            println!(
+            crate::corpus::precision::diagnostic(format_args!(
                 "case {id}: carry {error:.3e} m within {bound:.3e} m from accumulated reference height rounding"
-            );
+            ));
             if !drift {
                 return reference.into();
             }
@@ -1200,5 +1200,185 @@ pub(in crate::corpus) fn strokes(
             })
         }
         call => Err(format!("unknown integrator call {call:?}")),
+    }
+}
+
+#[cfg(test)]
+mod precision_tests {
+    use super::*;
+    use golf_sim_base::{digest::sha256_hex, variant};
+    use golf_sim_physics::{
+        integrator::{self, Checkpoint as IntegrationCheckpoint, Options},
+        tunables as t,
+        values::EventKind,
+    };
+    use std::fs;
+
+    #[test]
+    fn precision_rebuild_admits_only_verified_cases_and_replaces_only_its_key() {
+        let ground = PlaneGround::default();
+        let air = sim::standard_air();
+        let conditions = ConstantAir::new(air);
+        let ball = t::BALL;
+        let radius = ball.radius_m;
+        let step = Real::from(f32::EPSILON);
+        let speed = t::ROLL_STOP_SPEED - 0.01 * step;
+        let launch = Launch {
+            position: Vec3::new(0.0, radius, 0.0),
+            velocity: Vec3::new(speed, 0.0, 0.0),
+            spin: Vec3::new(0.0, 0.0, -speed / radius),
+            ..Launch::default()
+        };
+        let options = Options::default();
+        let computed = integrator::run(
+            &launch,
+            &ball,
+            &conditions,
+            &ground,
+            None,
+            options,
+            &mut NoProbe,
+        );
+        let (event_index, roll) = computed
+            .events
+            .iter()
+            .enumerate()
+            .find(|(_, event)| event.kind == EventKind::PureRoll)
+            .unwrap();
+        let speed = t::ROLL_STOP_SPEED + 0.01 * step;
+        let checkpoint = IntegrationCheckpoint {
+            event_index,
+            kind: EventKind::PureRoll,
+            time_s: roll.time_s,
+            position: roll.position,
+            velocity: Vec3::new(speed, 0.0, 0.0),
+            spin: Vec3::new(0.0, 0.0, -speed / radius),
+        };
+        let reference = integrator::run_with_checkpoint(
+            &launch,
+            &ball,
+            &conditions,
+            &ground,
+            None,
+            options,
+            checkpoint,
+        )
+        .unwrap();
+        let mut rejected = reference.clone();
+        rejected.rest_position.x = 100.0;
+        let base = ground.sample_ground(0.0, 0.0);
+        let input = record! {
+            launch: launch_snapshot(launch),
+            ball: ball_output(ball),
+            conditions: record! { kind: "constant_air", air: air_output(air), gusts: array([]) },
+            ground: record! {
+                kind: "plane",
+                base: record! {
+                    surface: base.surface as i64,
+                    height_m: base.height_m,
+                    normal: vector(base.normal),
+                    firmness: base.firmness,
+                    moisture: base.moisture,
+                    green_speed_m: base.green_speed_m,
+                    grass_height_m: base.grass_height_m,
+                    grass_density: base.grass_density,
+                },
+                origin: vector(Vec3::ZERO),
+                patches: array([]),
+                trunks: array([]),
+                canopies: array([]),
+                zones: Variant::Nil,
+            },
+            t0: options.time_s,
+            playback: Variant::Bool(options.playback),
+            drop: Variant::Bool(options.release),
+            step_scale: options.step_scale,
+            cup: Variant::Nil,
+        };
+        let case = |id, result| {
+            object([
+                ("id", Variant::from(id)),
+                ("call", "shot_integrator.run".into()),
+                ("input", input.clone()),
+                ("output", shot_snapshot(result)),
+            ])
+        };
+        let fixture = record! {
+            format: 1_i64,
+            layer: "physics/strokes",
+            oracle: record! { versions: record! { sample: "test" }, commit: "test", hash: "test" },
+            cases: array([case("proved", &reference), case("wrong-rest", &rejected), case("already-passes", &computed)]),
+        };
+        let dir = std::env::temp_dir().join(format!("golf-precision-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let dir = PrecisionTestDir(dir);
+        let path = dir.0.join("strokes.bin");
+        let payload = variant::encode(&fixture).unwrap();
+        fs::write(
+            &path,
+            [
+                b"GSCORP01".as_slice(),
+                &(payload.len() as u32).to_le_bytes(),
+                &payload,
+            ]
+            .concat(),
+        )
+        .unwrap();
+        let ledger = dir.0.join("departures.toml");
+        let other = r#"
+# Keep this formatting exactly
+[[precision_departure]]
+fixture = 'stroke/facade'
+call = 'stroke.play'
+threshold = 'recorded launch'
+ids_sha256 = [ 'other-key' ]
+"#;
+        fs::write(&ledger, format!(
+            "[[precision_departure]]\nfixture = 'physics/strokes'\ncall = 'shot_integrator.run'\nthreshold = 'stop'\nids_sha256 = ['stale']\n{other}"
+        )).unwrap();
+        let run = || {
+            crate::corpus::rebuild_precision(
+                std::slice::from_ref(&path),
+                Some("physics"),
+                &[],
+                Some(&ledger),
+            )
+            .unwrap()
+        };
+        assert!(run().contains("3 cases, 1 proved, 0 refused, 1 failed"));
+        let first = fs::read_to_string(&ledger).unwrap();
+        assert!(first.contains(&sha256_hex(b"proved")));
+        for id in ["wrong-rest", "already-passes", "stale"] {
+            assert!(!first.contains(&sha256_hex(id.as_bytes())));
+            assert!(!first.contains(id));
+        }
+        assert!(first.ends_with(other));
+        run();
+        assert_eq!(first, fs::read_to_string(ledger).unwrap());
+
+        let testdata = dir.0.join("testdata");
+        fs::create_dir(&testdata).unwrap();
+        let verified = testdata.join("verified.bin");
+        fs::copy(&path, &verified).unwrap();
+        fs::write(
+            testdata.join("departures.toml"),
+            first.replace(&sha256_hex(b"proved"), &sha256_hex(b"wrong-rest")),
+        )
+        .unwrap();
+        let error = crate::corpus::FixtureRun::read(&verified, None, &[])
+            .unwrap()
+            .check()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("replay from recorded launch"), "{error}");
+        assert!(error.contains("rest_position"), "{error}");
+    }
+
+    struct PrecisionTestDir(std::path::PathBuf);
+
+    impl Drop for PrecisionTestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 }

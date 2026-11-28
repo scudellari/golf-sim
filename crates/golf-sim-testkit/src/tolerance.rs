@@ -105,6 +105,22 @@ impl Layer {
             .ok_or_else(|| format!("no tolerances for {key:?}").into())
     }
 
+    pub(crate) fn case_differs(
+        &self,
+        fields: &Dict,
+        actual: &Variant,
+        layer: &str,
+    ) -> CorpusResult<bool> {
+        let case = Case {
+            index: 0,
+            fields,
+            layer,
+        };
+        let expected = case.expected()?;
+        let (difference, _) = compare_case(&case, &expected, actual, self, false)?;
+        Ok(difference.is_some())
+    }
+
     pub(crate) fn checkpoint_discrete_difference(
         &self,
         expected: &Variant,
@@ -1060,6 +1076,19 @@ pub struct CheckReport {
     pub refused: Vec<CaseRefusal>,
     pub field_departures: Vec<FieldDeparture>,
     failures: Vec<String>,
+}
+
+impl CheckReport {
+    pub(crate) fn from_result(result: CorpusResult<Self>) -> CorpusResult<Self> {
+        result.or_else(|error| match error.downcast::<CheckFailure>() {
+            Ok(failure) => Ok(failure.0),
+            Err(error) => Err(error),
+        })
+    }
+
+    pub(crate) fn failure_count(&self) -> usize {
+        self.failures.len()
+    }
 }
 
 impl fmt::Display for CheckReport {
