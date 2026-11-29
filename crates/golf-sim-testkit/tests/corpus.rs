@@ -661,6 +661,65 @@ fn golf_relief_refuses_a_modified_revision_and_checks_the_next_case() {
 }
 
 #[test]
+fn golf_relief_fails_a_malformed_course_identity_and_checks_the_next_case() {
+    let work = TempDir::new();
+    let courses = workspace().join("testdata/courses");
+    let course = golf_sim_course::course::Course::open(&courses.join("test-course")).unwrap();
+    let case = |id: &str, revision: Variant| {
+        object([
+            ("id", id.into()),
+            ("call", "relief_area.flat".into()),
+            (
+                "input",
+                object([
+                    (
+                        "course",
+                        object([
+                            ("id", course.data().id.as_str().into()),
+                            ("revision", revision),
+                        ]),
+                    ),
+                    (
+                        "point",
+                        Variant::Vector3(Components {
+                            values: [3.0, 9.0, 4.0],
+                            width: FloatWidth::Double,
+                        }),
+                    ),
+                ]),
+            ),
+            (
+                "output",
+                Variant::Vector2(Components {
+                    values: [3.0, 4.0],
+                    width: FloatWidth::Double,
+                }),
+            ),
+        ])
+    };
+    let path = work.0.join("relief.bin");
+    write_fixture(
+        &path,
+        &fixture(
+            "rules/relief",
+            vec![
+                case("nil-revision", Variant::Nil),
+                case("baked", course.revision().into()),
+            ],
+        ),
+    );
+    let run = golf_sim_testkit::corpus::FixtureRun::read(&path, None, &[courses]).unwrap();
+    let error = run.check().unwrap_err().to_string();
+    assert!(
+        error.contains("course.revision: expected String, found Nil"),
+        "{error}"
+    );
+    assert!(error.contains("failed 1 cases"), "{error}");
+    assert!(error.contains("checked 2 cases"), "{error}");
+    assert!(!error.contains("refused"), "{error}");
+}
+
+#[test]
 fn golf_names_the_companion_layout_and_reports_bad_information_levels_per_case() {
     let work = TempDir::new();
     let record = work.0.join("records/holes/fixture.bin");

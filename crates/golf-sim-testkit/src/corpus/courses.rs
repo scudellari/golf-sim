@@ -5,10 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use golf_sim_base::{
-    container::Manifest,
-    variant::{Dict, Variant},
-};
+use golf_sim_base::container::Manifest;
 use golf_sim_course::course::Course;
 
 pub(super) struct Courses {
@@ -91,15 +88,7 @@ impl Courses {
         }
     }
 
-    pub(super) fn open(&mut self, identity: &Dict) -> Result<Option<Arc<Course>>, String> {
-        let field = |name| {
-            identity
-                .get(name)
-                .and_then(Variant::as_str)
-                .ok_or_else(|| format!("expected course {name}"))
-        };
-        let id = field("id")?;
-        let revision = field("revision")?;
+    pub(super) fn open(&mut self, id: &str, revision: &str) -> Result<Option<Arc<Course>>, String> {
         let key = (id.to_owned(), revision.to_owned());
         if let Some(course) = self.opened.get(&key) {
             return Ok(Some(Arc::clone(course)));
@@ -136,23 +125,24 @@ fn bundle_dir(path: &Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use golf_sim_base::digest::object;
 
     #[test]
     fn explicit_directory_distinguishes_a_modified_revision_from_an_unknown_course() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/courses");
         let manifest = Manifest::read(&root.join("test-course")).unwrap();
         let mut courses = Courses::new(vec![root.clone()], &[root]);
-        let request =
-            |id: &str, revision: &str| object([("id", id.into()), ("revision", revision.into())]);
-        let exact = request(&manifest.course_id, &manifest.course_revision);
-        let edited = request(&manifest.course_id, "modified");
-        let missing = request("unknown-synthetic-course", "modified");
-        assert!(courses.open(exact.as_dict().unwrap()).unwrap().is_some());
-        assert!(courses.open(edited.as_dict().unwrap()).unwrap().is_none());
+        let exact = courses.open(&manifest.course_id, &manifest.course_revision);
+        assert!(exact.unwrap().is_some());
+        assert!(
+            courses
+                .open(&manifest.course_id, "modified")
+                .unwrap()
+                .is_none()
+        );
         assert!(courses.is_modified_copy(&manifest.course_id, "modified"));
         assert!(!courses.is_modified_copy(&manifest.course_id, &manifest.course_revision));
-        assert!(courses.open(missing.as_dict().unwrap()).unwrap().is_none());
+        let missing = courses.open("unknown-synthetic-course", "modified");
+        assert!(missing.unwrap().is_none());
         assert!(!courses.is_modified_copy("unknown-synthetic-course", "modified"));
     }
 }

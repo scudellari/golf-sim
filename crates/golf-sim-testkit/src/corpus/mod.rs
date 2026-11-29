@@ -318,11 +318,15 @@ impl FixtureRun {
                     Err(message) => {
                         excluded.insert(index, Err(message));
                     }
-                    Ok(()) => {
-                        if let Err(refusal) = self.case_course(case) {
-                            excluded.insert(index, Ok(*refusal));
+                    Ok(()) => match self.case_course(case).map_err(|missing| *missing) {
+                        Err(NoCourse::Outcome(outcome)) => {
+                            excluded.insert(index, Ok(outcome));
                         }
-                    }
+                        Err(NoCourse::Malformed(message)) => {
+                            excluded.insert(index, Err(message));
+                        }
+                        Ok(_) => {}
+                    },
                 }
             }
         }
@@ -399,45 +403,42 @@ impl FixtureRun {
     }
 
     fn resolve_course(&mut self, case: &Dict) -> Result<Option<Arc<Course>>> {
-        self.case_course(case).map_err(|outcome| match *outcome {
-            CaseOutcome::Refused(reason) => reason.into(),
-            CaseOutcome::ModifiedCourse { course, revision } => {
+        self.case_course(case).map_err(|missing| match *missing {
+            NoCourse::Outcome(CaseOutcome::Refused(reason)) | NoCourse::Malformed(reason) => {
+                reason.into()
+            }
+            NoCourse::Outcome(CaseOutcome::ModifiedCourse { course, revision }) => {
                 format!("modified copy of {course}, revision {revision:?}").into()
             }
-            _ => "unexpected course lookup outcome".into(),
+            NoCourse::Outcome(_) => "unexpected course lookup outcome".into(),
         })
     }
 
     fn case_course(
         &mut self,
         case: &Dict,
-    ) -> std::result::Result<Option<Arc<Course>>, Box<CaseOutcome>> {
+    ) -> std::result::Result<Option<Arc<Course>>, Box<NoCourse>> {
         let Some(identity) = course_identity(case).or(self.header_course.as_ref()) else {
             return Ok(None);
         };
+        let (id, revision) =
+            course_key(identity).map_err(|error| Box::new(NoCourse::Malformed(error.into())))?;
+        let refused = |outcome| Box::new(NoCourse::Outcome(outcome));
         if let Some(course) = self
             .courses
-            .open(identity)
-            .map_err(|reason| Box::new(CaseOutcome::Refused(reason)))?
+            .open(id, revision)
+            .map_err(|reason| refused(CaseOutcome::Refused(reason)))?
         {
             return Ok(Some(course));
         }
-        let field = |key| {
-            identity
-                .get(key)
-                .and_then(Variant::as_str)
-                .ok_or_else(|| Box::new(CaseOutcome::Refused(format!("expected course {key}"))))
-        };
-        let id = field("id")?;
-        let revision = field("revision")?;
-        if self.courses.is_modified_copy(id, revision) {
-            Err(Box::new(CaseOutcome::ModifiedCourse {
+        Err(refused(if self.courses.is_modified_copy(id, revision) {
+            CaseOutcome::ModifiedCourse {
                 course: id.to_owned(),
                 revision: revision.to_owned(),
-            }))
+            }
         } else {
-            Err(Box::new(CaseOutcome::Refused(missing_course(identity))))
-        }
+            CaseOutcome::Refused(missing_course(id, revision))
+        }))
     }
 
     fn primary_course(&mut self, header: &Dict) -> Option<Arc<Course>> {
@@ -451,7 +452,8 @@ impl FixtureRun {
             .header_course
             .as_ref()
             .or_else(|| projection::rows(header).find_map(course_identity))?;
-        self.courses.open(identity).ok().flatten()
+        let (id, revision) = course_key(identity).ok()?;
+        self.courses.open(id, revision).ok().flatten()
     }
 
     fn run(
@@ -466,7 +468,7 @@ impl FixtureRun {
         );
         case_fields::validate(self.runner, case)?;
         let resolved = match self.unsupported_sampler(case) {
-            Some(reason) => Err(Box::new(CaseOutcome::Refused(reason))),
+            Some(reason) => Err(Box::new(NoCourse::Outcome(CaseOutcome::Refused(reason)))),
             None => {
                 if precision_runner && let Err(error) = precision::validate_case(self.runner, case)
                 {
@@ -480,9 +482,13 @@ impl FixtureRun {
         };
         let resolved = match resolved {
             Ok(course) => course,
-            Err(refusal) => {
+            Err(missing) => {
+                let refusal = match *missing {
+                    NoCourse::Outcome(outcome) => outcome,
+                    NoCourse::Malformed(message) => return Err(message.into()),
+                };
                 if !drift && self.precision_scan.is_none() && self.precision_rule(case).is_some() {
-                    let reason = match *refusal {
+                    let reason = match refusal {
                         CaseOutcome::Refused(reason) => reason,
                         CaseOutcome::ModifiedCourse { course, revision } => {
                             format!("modified copy of {course}, revision {revision:?}")
@@ -494,7 +500,7 @@ impl FixtureRun {
                     )
                     .into());
                 }
-                return Ok(*refusal);
+                return Ok(refusal);
             }
         };
         let course = resolved.as_deref();
@@ -844,18 +850,21 @@ impl<'a> PreparedCourse<'a> {
     }
 }
 
-fn missing_course(identity: &Dict) -> String {
-    let field = |key| {
-        identity
-            .get(key)
-            .and_then(Variant::as_str)
-            .unwrap_or_default()
-    };
-    format!(
-        "course {:?} revision {:?} was not found (use --course-dir)",
-        field("id"),
-        field("revision")
-    )
+/// Why a case's course is not open.
+enum NoCourse {
+    /// The course is missing or modified, and the case has this outcome.
+    Outcome(CaseOutcome),
+    /// The case names its course with a malformed identity, so the case fails.
+    Malformed(String),
+}
+
+fn course_key(identity: &Dict) -> read::Read<(&str, &str)> {
+    let field = |key| read::text_at(identity, key).map_err(|error| error.within("course"));
+    Ok((field("id")?, field("revision")?))
+}
+
+fn missing_course(id: &str, revision: &str) -> String {
+    format!("course {id:?} revision {revision:?} was not found (use --course-dir)")
 }
 
 fn unwrapped_ground(mut ground: &Dict) -> &Dict {
