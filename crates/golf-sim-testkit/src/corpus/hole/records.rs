@@ -1175,7 +1175,18 @@ fn check_transition_fields(call: &str, row: &Fields<'_>) -> Result<()> {
             matches!(path, "call" | "id") && value.as_str().is_some()
         },
     )?;
+    // The audit classifies the keys that are present; a companion row must also carry each one.
+    let input = row.nested("input")?;
+    for key in inputs {
+        if !matches!(*key, "course" | "setup" | "world") {
+            input.get(key)?;
+        }
+    }
+    if matches!(call, "rules.after_stroke" | "rules.status") {
+        input.nested("outcome")?.get("marks")?;
+    }
     if step {
+        row.nested("output")?.get("refusal")?;
         let output = row.nested("output")?;
         let rules = output.nested("rules")?;
         let rulings = array(&rules, "rulings")?;
@@ -1222,7 +1233,6 @@ fn check_transition_fields(call: &str, row: &Fields<'_>) -> Result<()> {
                 Some(rulings.last().unwrap_or(&Variant::Nil)),
             )?;
         }
-        let input = row.nested("input")?;
         if output
             .dict
             .get("refusal")
@@ -3332,6 +3342,7 @@ mod tests {
                                         Real::INFINITY,
                                     ))),
                                 ),
+                                ("marks", rules::array([])),
                             ]),
                         ),
                     ]),
@@ -3369,6 +3380,43 @@ mod tests {
         };
         let ordinary_transition = transition_case(&first.outcome, &hole);
         let ordinary_transition = ordinary_transition.as_dict().unwrap();
+        check_transition_fields("rules.after_stroke", &Fields::root(ordinary_transition)).unwrap();
+        for (parent, key) in [
+            ("input", "doubtful"),
+            ("input", "hole"),
+            ("input", "attempt"),
+            ("outcome", "marks"),
+            ("output", "refusal"),
+        ] {
+            let mut row = ordinary_transition.clone();
+            let remove = |dict: &mut Dict| {
+                *dict = Dict::new(
+                    dict.entries()
+                        .iter()
+                        .filter(|(name, _)| name.as_str() != Some(key))
+                        .cloned()
+                        .collect(),
+                );
+            };
+            let Some(Variant::Dict(fields)) = row.get_mut(if parent == "output" {
+                "output"
+            } else {
+                "input"
+            }) else {
+                unreachable!()
+            };
+            if parent == "outcome" {
+                let Some(Variant::Dict(outcome)) = fields.get_mut("outcome") else {
+                    unreachable!()
+                };
+                remove(outcome);
+            } else {
+                remove(fields);
+            }
+            let error = check_transition_fields("rules.after_stroke", &Fields::root(&row))
+                .expect_err(&format!("companion without {parent}.{key} passed"));
+            assert!(error.to_string().contains(key), "{error}");
+        }
         let playback = first.playback;
         let replay_with = |shot: Dict, transition: &Dict| {
             let row = case(&reference_record, vec![Variant::Dict(shot)], &hole);
