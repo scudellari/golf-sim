@@ -17,7 +17,11 @@ use golf_sim_physics::{
 };
 
 use super::values::version;
-use crate::corpus::child;
+use crate::corpus::{
+    child,
+    read::{self, FieldError, Read},
+    rules::choice,
+};
 
 pub(in crate::corpus) fn base_read_only(header: &Dict) -> bool {
     // The recorder in 0.9.1 stopped tracing samples taken by the strike arc.
@@ -30,84 +34,6 @@ pub(in crate::corpus) fn base_read_only(header: &Dict) -> bool {
 }
 
 pub const EIGHT_SINGLE_PRECISION_STEPS: Real = 8.0 / (1 << 23) as Real;
-
-fn dict(value: &Variant) -> &Dict {
-    #[allow(
-        clippy::expect_used,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    value.as_dict().expect("expected dictionary")
-}
-
-fn field<'a>(record: &'a Dict, key: &str) -> &'a Variant {
-    #[allow(
-        clippy::panic,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    record.get(key).unwrap_or_else(|| panic!("missing {key}"))
-}
-
-fn array(value: &Variant) -> &[Variant] {
-    #[allow(
-        clippy::panic,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    let Variant::Array(value) = value else {
-        panic!("expected array");
-    };
-    &value.items
-}
-
-fn integer(record: &Dict, key: &str) -> usize {
-    #[allow(
-        clippy::panic,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    let Variant::Int(value) = field(record, key) else {
-        panic!("expected integer at {key}");
-    };
-    #[allow(
-        clippy::unwrap_used,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    value.value().try_into().unwrap()
-}
-
-fn number(record: &Dict, key: &str) -> Real {
-    match field(record, key) {
-        Variant::Float(value) => value.value(),
-        Variant::Int(value) => value.value() as Real,
-        #[allow(
-            clippy::panic,
-            reason = "impact preflight checks the required fields before replay"
-        )]
-        _ => panic!("expected number at {key}"),
-    }
-}
-
-fn vec2(record: &Dict, key: &str) -> Vec2 {
-    #[allow(
-        clippy::panic,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    let Variant::Vector2(v) = field(record, key) else {
-        panic!("expected Vector2 at {key}");
-    };
-    let [x, y] = v.values;
-    Vec2::new(x, y)
-}
-
-fn vec3(record: &Dict, key: &str) -> Vec3 {
-    #[allow(
-        clippy::panic,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    let Variant::Vector3(v) = field(record, key) else {
-        panic!("expected Vector3 at {key}");
-    };
-    let [x, y, z] = v.values;
-    Vec3::new(x, y, z)
-}
 
 fn vector(v: Vec3) -> Variant {
     Variant::Vector3(Components {
@@ -128,69 +54,61 @@ macro_rules! record {
 
 macro_rules! read_fields {
     ($record:expr, $type:ident, $($key:ident),+ $(,)?) => {
-        $type { $($key: number($record, stringify!($key))),+ }
+        $type { $($key: read::real_at($record, stringify!($key))?),+ }
     };
     ($record:expr, $type:ident { $($name:ident: $other:expr),+ }, $($key:ident),+ $(,)?) => {
-        $type { $($name: $other,)+ $($key: number($record, stringify!($key))),+ }
+        $type { $($name: $other,)+ $($key: read::real_at($record, stringify!($key))?),+ }
     };
 }
 
-fn club(input: &Dict) -> ClubSpec {
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "impact preflight bounds the enum code before replay"
-    )]
-    let category = [
-        ClubCategory::Driver,
-        ClubCategory::Wood,
-        ClubCategory::Hybrid,
-        ClubCategory::Iron,
-        ClubCategory::Wedge,
-        ClubCategory::Putter,
-    ][integer(input, "category")];
-    #[allow(
-        clippy::unwrap_used,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    let fail = || {
-        read_fields!(
-            input,
-            ClubSpec {
-                id: field(input, "id").as_str().unwrap().to_owned(),
-                category: category
-            },
-            loft_rad,
-            length_m,
-            head_mass_kg,
-            cor,
-            cor_speed_slope_delta,
-            cor_falloff_toe,
-            cor_falloff_up,
-            cg_depth_m,
-            cg_up_m,
-            cg_toe_m,
-            moi_vertical,
-            moi_heel_toe,
-            moi_forward,
-            bulge_radius_m,
-            roll_radius_m,
-            face_center_height_m,
-            face_height_m,
-            face_half_width_m,
-            face_friction,
-            tangential_restitution_up,
-            tangential_restitution_toe,
-            tangential_restitution_speed_slope,
-            arc_radius_m,
-            sole_width_m,
-            sole_bounce_rad,
-        )
-    };
-    fail()
+const CATEGORIES: [ClubCategory; 6] = [
+    ClubCategory::Driver,
+    ClubCategory::Wood,
+    ClubCategory::Hybrid,
+    ClubCategory::Iron,
+    ClubCategory::Wedge,
+    ClubCategory::Putter,
+];
+
+fn club(value: &Variant) -> Read<ClubSpec> {
+    let input = read::dict(value)?;
+    Ok(read_fields!(
+        input,
+        ClubSpec {
+            id: read::text_at(input, "id")?.to_owned(),
+            category: read::at(input, "category", |code| choice(&CATEGORIES, code))?
+        },
+        loft_rad,
+        length_m,
+        head_mass_kg,
+        cor,
+        cor_speed_slope_delta,
+        cor_falloff_toe,
+        cor_falloff_up,
+        cg_depth_m,
+        cg_up_m,
+        cg_toe_m,
+        moi_vertical,
+        moi_heel_toe,
+        moi_forward,
+        bulge_radius_m,
+        roll_radius_m,
+        face_center_height_m,
+        face_height_m,
+        face_half_width_m,
+        face_friction,
+        tangential_restitution_up,
+        tangential_restitution_toe,
+        tangential_restitution_speed_slope,
+        arc_radius_m,
+        sole_width_m,
+        sole_bounce_rad,
+    ))
 }
 
-fn delivery(input: &Dict) -> Delivery {
-    read_fields!(
+fn delivery(value: &Variant) -> Read<Delivery> {
+    let input = read::dict(value)?;
+    Ok(read_fields!(
         input,
         Delivery,
         club_speed_mps,
@@ -201,53 +119,55 @@ fn delivery(input: &Dict) -> Delivery {
         dynamic_lie_rad,
         strike_toe_m,
         sole_height_m,
-    )
+    ))
 }
 
-fn ball(input: &Dict) -> BallSpec {
-    read_fields!(input, BallSpec, mass_kg, radius_m, inertia_factor)
+fn ball(value: &Variant) -> Read<BallSpec> {
+    let input = read::dict(value)?;
+    Ok(read_fields!(
+        input,
+        BallSpec,
+        mass_kg,
+        radius_m,
+        inertia_factor
+    ))
 }
 
-fn lie(input: &Dict) -> Lie {
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "impact preflight bounds the enum code before replay"
-    )]
-    let fail = || {
-        read_fields!(
-            input,
-            Lie {
-                surface: Surface::ALL[integer(input, "surface")]
-            },
-            ball_height_m,
-            grass_height_m,
-            grass_density,
-            sand_firmness,
-        )
-    };
-    fail()
+fn lie(value: &Variant) -> Read<Lie> {
+    let input = read::dict(value)?;
+    Ok(read_fields!(
+        input,
+        Lie {
+            surface: read::at(input, "surface", |code| choice(Surface::ALL, code))?
+        },
+        ball_height_m,
+        grass_height_m,
+        grass_density,
+        sand_firmness,
+    ))
 }
 
-fn as_number(value: &Variant) -> Option<Real> {
-    match value {
-        Variant::Float(value) => Some(value.value()),
-        Variant::Int(value) => Some(value.value() as Real),
-        _ => None,
-    }
+fn strike_request(value: &Variant) -> Read<ShotRequest> {
+    let req = read::dict(value)?;
+    let mut request = ShotRequest::new(
+        read::at(req, "club", club)?,
+        read::at(req, "ball", ball)?,
+        read::at(req, "delivery", delivery)?,
+        read::at(req, "lie", lie)?,
+    );
+    request.position = read::vec3_at(req, "position")?;
+    request.aim = read::vec3_at(req, "aim")?;
+    let temperature = read::real_at(req, "ball_temperature_c")?;
+    request.ball_temperature_c = (!temperature.is_nan()).then_some(temperature);
+    Ok(request)
 }
 
-fn read_ground_sample(input: &Dict) -> Option<GroundSample> {
-    let Variant::Int(surface) = input.get("surface")? else {
-        return None;
-    };
-    let Variant::Vector3(normal) = input.get("normal")? else {
-        return None;
-    };
-    let [x, y, z] = normal.values;
-    let real = |name| input.get(name).and_then(as_number);
-    Some(GroundSample {
-        surface: *Surface::ALL.get(usize::try_from(surface.value()).ok()?)?,
-        normal: Vec3::new(x, y, z),
+fn ground_sample(value: &Variant) -> Read<GroundSample> {
+    let input = read::dict(value)?;
+    let real = |name| read::real_at(input, name);
+    Ok(GroundSample {
+        surface: read::at(input, "surface", |code| choice(Surface::ALL, code))?,
+        normal: read::vec3_at(input, "normal")?,
         height_m: real("height_m")?,
         firmness: real("firmness")?,
         moisture: real("moisture")?,
@@ -257,12 +177,28 @@ fn read_ground_sample(input: &Dict) -> Option<GroundSample> {
     })
 }
 
-fn ground_sample(input: &Dict) -> GroundSample {
-    #[allow(
-        clippy::expect_used,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    read_ground_sample(input).expect("expected ground sample")
+fn plane(ground: &Dict) -> Read<PlaneGround> {
+    let mut plane = PlaneGround::new(
+        read::at(ground, "base", ground_sample)?,
+        read::vec3_at(ground, "origin")?,
+    );
+    let patches = read::list_at(ground, "patches", |patch| {
+        let patch = read::dict(patch)?;
+        Ok((
+            read::vec2_at(patch, "min")?,
+            read::vec2_at(patch, "max")?,
+            read::at(patch, "sample", ground_sample)?,
+        ))
+    })?;
+    for (min, max, sample) in patches {
+        plane.add_patch(min, max, sample);
+    }
+    Ok(plane)
+}
+
+fn divot(value: &Variant) -> Read<DivotGround> {
+    let params = read::dict(value)?;
+    Ok(read_fields!(params, DivotGround, depth, back))
 }
 
 struct DivotGround {
@@ -294,29 +230,22 @@ impl GroundReads<'_> {
     fn recorded(&self, x: Real, z: Real, strike: Option<Surface>) -> Result<GroundSample, String> {
         let i = self.index.get();
         if let Some(read) = self.reads.get(i) {
-            let read = read
-                .as_dict()
-                .ok_or_else(|| format!("input.ground_reads[{i}]: expected a dictionary"))?;
+            let path = format!("input.ground_reads[{i}]");
+            let in_read = |error: FieldError| error.within(&path);
+            let read = read::dict(read).map_err(in_read)?;
             for (axis, actual) in [("x", x), ("z", z)] {
-                let expected = read
-                    .get(axis)
-                    .and_then(as_number)
-                    .ok_or_else(|| format!("input.ground_reads[{i}].{axis}: expected a number"))?;
+                let expected = read::real_at(read, axis).map_err(in_read)?;
                 if !actual.is_finite()
                     || !expected.is_finite()
                     || (actual - expected).abs()
                         > expected.abs().max(1.0) * EIGHT_SINGLE_PRECISION_STEPS
                 {
                     return Err(format!(
-                        "input.ground_reads[{i}].{axis}: requested {actual}, recorded {expected}"
+                        "{path}.{axis}: requested {actual}, recorded {expected}"
                     ));
                 }
             }
-            let sample = read
-                .get("sample")
-                .and_then(Variant::as_dict)
-                .and_then(read_ground_sample)
-                .ok_or_else(|| format!("input.ground_reads[{i}].sample: invalid ground sample"))?;
+            let sample = read::at(read, "sample", ground_sample).map_err(in_read)?;
             self.index.set(i + 1);
             return Ok(sample);
         }
@@ -389,35 +318,21 @@ fn with_ground<T>(
     trace: GroundTrace,
     run: impl FnOnce(&dyn GroundSampler) -> T,
 ) -> Result<T, String> {
-    let ground = dict(field(input, "ground"));
-    #[allow(
-        clippy::unwrap_used,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    Ok(match field(ground, "kind").as_str().unwrap() {
-        "plane" => {
-            let mut plane = PlaneGround::new(
-                ground_sample(dict(field(ground, "base"))),
-                vec3(ground, "origin"),
-            );
-            for patch in array(field(ground, "patches")).iter().map(dict) {
-                plane.add_patch(
-                    vec2(patch, "min"),
-                    vec2(patch, "max"),
-                    ground_sample(dict(field(patch, "sample"))),
-                );
-            }
-            run(&plane)
-        }
+    let ground = read::input_at(input, "ground", read::dict)?;
+    let in_ground = |error: FieldError| error.within("ground").within("input");
+    Ok(match read::text_at(ground, "kind").map_err(in_ground)? {
+        "plane" => run(&plane(ground).map_err(in_ground)?),
         "course_ground" => {
-            let course = course.map(|course| {
-                CourseGround::new(
+            let number = |key| read::real_at(ground, key).map_err(in_ground);
+            let course = match course {
+                Some(course) => Some(CourseGround::new(
                     course,
-                    number(ground, "firmness"),
-                    number(ground, "moisture"),
-                    number(ground, "green_speed_m"),
-                )
-            });
+                    number("firmness")?,
+                    number("moisture")?,
+                    number("green_speed_m")?,
+                )),
+                None => None,
+            };
             let Some(reads) = input.get("ground_reads") else {
                 if matches!(trace, GroundTrace::Optional) {
                     return Ok(run(course.as_ref().ok_or(
@@ -455,8 +370,7 @@ fn with_ground<T>(
             output
         }
         "test_sampler" if is_divot_ground(ground) => {
-            let params = dict(field(ground, "parameters"));
-            run(&read_fields!(params, DivotGround, depth, back))
+            run(&read::at(ground, "parameters", divot).map_err(in_ground)?)
         }
         kind => return Err(format!("unknown ground kind {kind}")),
     })
@@ -530,7 +444,7 @@ fn strike_bounds(
     request: &ShotRequest,
     ground: &(impl GroundSampler + ?Sized),
     launch: &Dict,
-) -> StrikeBounds {
+) -> Read<StrikeBounds> {
     const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
     let aim = Vec3::new(request.aim.x, 0.0, request.aim.z).normalized();
     let right = aim.cross(UP);
@@ -550,32 +464,32 @@ fn strike_bounds(
         approach: (aim * fm::cos(delivery.path_rad) + right * fm::sin(delivery.path_rad))
             * fm::cos(delivery.attack_rad)
             + UP * fm::sin(delivery.attack_rad),
-        temperature: number(launch, "ball_temperature_c"),
+        temperature: read::real_at(launch, "ball_temperature_c")?,
     };
-    let contact = integer(launch, "contact");
-    let up = number(launch, "strike_up_m");
-    let toe = number(launch, "strike_toe_m");
+    let contact = read::at(launch, "contact", read::index)?;
+    let up = read::real_at(launch, "strike_up_m")?;
+    let toe = read::real_at(launch, "strike_toe_m")?;
     let height = request.ball.radius_m + request.lie.ball_height_m;
     if pre.sand_fraction * pre.sand_blend > 0.0 {
-        return frame
-            .bunker_bounds(launch, height, toe, up, contact)
-            .unwrap_or_default();
+        return Ok(frame
+            .bunker_bounds(launch, height, toe, up, contact)?
+            .unwrap_or_default());
     }
-    collision(
+    Ok(collision(
         frame,
         height,
         toe,
         up,
         contact,
-        Some(vec3(launch, "velocity")),
+        Some(read::vec3_at(launch, "velocity")?),
     )
-    .error
+    .error)
 }
 
-fn launch_readouts_match(launch: &Dict, request: &ShotRequest) -> bool {
+fn launch_readouts_match(launch: &Dict, request: &ShotRequest) -> Read<bool> {
     const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
-    let velocity = vec3(launch, "velocity");
-    let spin = vec3(launch, "spin");
+    let velocity = read::vec3_at(launch, "velocity")?;
+    let spin = read::vec3_at(launch, "spin")?;
     let forward = Vec3::new(request.aim.x, 0.0, request.aim.z).normalized();
     let right = forward.cross(UP);
     let horizontal = Vec2::new(velocity.dot(forward), velocity.dot(right));
@@ -596,7 +510,7 @@ fn launch_readouts_match(launch: &Dict, request: &ShotRequest) -> bool {
         0.0
     };
     // The core's snapshot preserves the doubles used to compute these readouts.
-    [
+    for (key, derived) in [
         ("ball_speed_mps", speed),
         (
             "launch_angle_rad",
@@ -609,9 +523,12 @@ fn launch_readouts_match(launch: &Dict, request: &ShotRequest) -> bool {
         ("spin_rate_rad_s", spin.length()),
         ("spin_axis_rad", fm::atan2(-spin.y, signed_spin)),
         ("smash_factor", smash),
-    ]
-    .into_iter()
-    .all(|(key, derived)| number(launch, key) == derived)
+    ] {
+        if read::real_at(launch, key)? != derived {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 impl CollisionFrame<'_> {
@@ -673,22 +590,26 @@ impl CollisionFrame<'_> {
         toe: Real,
         up: Real,
         contact: usize,
-    ) -> Option<StrikeBounds> {
+    ) -> Read<Option<StrikeBounds>> {
         const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
         let pre = self.pre;
         let face = Contact::Face as usize;
         if contact != face || self.request.club.category == ClubCategory::Driver {
-            return None;
+            return Ok(None);
         }
-        let direct_up = self.face_height(center_y, pre.sole_height_m, toe)?;
+        let Some(direct_up) = self.face_height(center_y, pre.sole_height_m, toe) else {
+            return Ok(None);
+        };
         if (direct_up - up).abs() > 1e-12 {
-            return None;
+            return Ok(None);
         }
         let direct = collision(self, center_y, toe, direct_up, face, None);
 
         let supported_y = self.request.ball.radius_m + self.request.lie.ball_height_m.max(0.0);
         let sole_y = pre.sole_height_m.max(0.0);
-        let supported_up = self.face_height(supported_y, sole_y, toe)?;
+        let Some(supported_up) = self.face_height(supported_y, sole_y, toe) else {
+            return Ok(None);
+        };
         let supported_frame = Self {
             pre: PreImpact {
                 club_speed_mps: pre.club_speed_mps,
@@ -701,7 +622,7 @@ impl CollisionFrame<'_> {
         let speed = supported.velocity.length();
         let speed_error = supported.error.velocity;
         if speed <= speed_error || speed_error == 0.0 || direct.error.velocity == 0.0 {
-            return None;
+            return Ok(None);
         }
         let step = Real::from(f32::EPSILON);
         let weight = t::SAND_FACE_WEIGHT;
@@ -713,7 +634,7 @@ impl CollisionFrame<'_> {
         let direction_error =
             (1.0 - weight) * 2.0 * speed_error / speed + 8.0 * step * (1.0 + direction.length());
         if direction.length() <= direction_error {
-            return None;
+            return Ok(None);
         }
         let keep_speed = 1.0 - t::SAND_OPEN_SPEED_LOSS * pre.sand_opening;
         let keep_spin = t::SAND_SPIN_KEEP * (1.0 - t::SAND_OPEN_SPIN_LOSS * pre.sand_opening);
@@ -730,11 +651,12 @@ impl CollisionFrame<'_> {
             * pre.sand_spin_transfer;
         let velocity = direct.velocity.lerp(sand_velocity, blend);
         let spin = direct.spin.lerp(sand_spin, blend);
-        if (vec3(launch, "velocity") - velocity).length() > 1e-10 * velocity.length().max(1.0)
-            || (vec3(launch, "spin") - spin).length() > 1e-10 * spin.length().max(1.0)
-            || !launch_readouts_match(launch, self.request)
+        if (read::vec3_at(launch, "velocity")? - velocity).length()
+            > 1e-10 * velocity.length().max(1.0)
+            || (read::vec3_at(launch, "spin")? - spin).length() > 1e-10 * spin.length().max(1.0)
+            || !launch_readouts_match(launch, self.request)?
         {
-            return None;
+            return Ok(None);
         }
 
         // The two contact branches have different errors and different spin and speed weights.
@@ -744,32 +666,26 @@ impl CollisionFrame<'_> {
         };
         let velocity = mix_error(direct.error.velocity, speed_error, splash_error, transfer)
             + 8.0 * step * (direct.velocity.length() + sand_velocity.length());
-        let sand_spin_components = [sand_spin.x, sand_spin.y, sand_spin.z];
-        let direct_spin_components = [direct.spin.x, direct.spin.y, direct.spin.z];
-        let spin = std::array::from_fn(|i| {
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "the component index is bounded by the three-axis traversal"
-            )]
-            let clean = supported.error.spin[i];
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "the component index is bounded by the three-axis traversal"
-            )]
-            let value =
-                mix_error(
-                    direct.error.spin[i],
-                    clean,
-                    clean * keep_spin.abs(),
-                    transfer * pre.sand_spin_transfer,
-                ) + 8.0 * step * (direct_spin_components[i].abs() + sand_spin_components[i].abs());
-            value
-        });
-        Some(StrikeBounds {
+        let axis = |direct_error: Real, clean: Real, direct_spin: Real, sand_spin: Real| {
+            mix_error(
+                direct_error,
+                clean,
+                clean * keep_spin.abs(),
+                transfer * pre.sand_spin_transfer,
+            ) + 8.0 * step * (direct_spin.abs() + sand_spin.abs())
+        };
+        let [direct_x, direct_y, direct_z] = direct.error.spin;
+        let [clean_x, clean_y, clean_z] = supported.error.spin;
+        let spin = [
+            axis(direct_x, clean_x, direct.spin.x, sand_spin.x),
+            axis(direct_y, clean_y, direct.spin.y, sand_spin.y),
+            axis(direct_z, clean_z, direct.spin.z, sand_spin.z),
+        ];
+        Ok(Some(StrikeBounds {
             velocity,
             spin,
             ..direct.error
-        })
+        }))
     }
 }
 
@@ -1028,31 +944,23 @@ fn collision(
         dv += 4.0 * step * velocity.length();
     }
     // Spin is r_ball × (m * velocity) / inertia, including the same final scaling as velocity.
-    let spin = [normal.y, normal.z, normal.x]
-        .into_iter()
-        .zip([normal.z, normal.x, normal.y])
-        .zip([
-            (velocity.y, velocity.z),
-            (velocity.z, velocity.x),
-            (velocity.x, velocity.y),
-        ])
-        .map(|((a, b), (v, w))| {
-            let component = (a.abs() + b.abs()) * dv
-                + dn * (v.abs() + w.abs() + 2.0 * dv)
-                + 8.0 * step * ((a * w).abs() + (b * v).abs());
-            component / (ball.radius_m * ball.inertia_factor)
-        })
-        .collect::<Vec<_>>();
+    let spin = [
+        ((normal.y, normal.z), (velocity.y, velocity.z)),
+        ((normal.z, normal.x), (velocity.z, velocity.x)),
+        ((normal.x, normal.y), (velocity.x, velocity.y)),
+    ]
+    .map(|((a, b), (v, w))| {
+        let component = (a.abs() + b.abs()) * dv
+            + dn * (v.abs() + w.abs() + 2.0 * dv)
+            + 8.0 * step * ((a * w).abs() + (b * v).abs());
+        component / (ball.radius_m * ball.inertia_factor)
+    });
     CollisionBounds {
         error: StrikeBounds {
             normal: dn,
             face_up: dup,
             velocity: dv,
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "the component index is bounded by the three-axis traversal"
-            )]
-            spin: [spin[0], spin[1], spin[2]],
+            spin,
         },
         velocity: computed_velocity,
         spin: computed_spin,
@@ -1108,9 +1016,11 @@ pub(in crate::corpus) fn verify_strike_rounding(
     ground: &(impl GroundSampler + ?Sized),
 ) -> Result<(), String> {
     check_strike_fields(expected, actual)?;
-    let bounds = strike_bounds(request, ground, actual);
-    let a = vec3(expected, "position");
-    let b = vec3(actual, "position");
+    let computed = |error: FieldError| error.within("computed launch");
+    let recorded = |key| read::vec3_at(expected, key).map_err(|error| error.within("launch"));
+    let bounds = strike_bounds(request, ground, actual).map_err(computed)?;
+    let a = recorded("position")?;
+    let b = read::vec3_at(actual, "position").map_err(computed)?;
     let position_bound = 4.0
         * f32::EPSILON as Real
         * [a.x, a.y, a.z, b.x, b.y, b.z]
@@ -1122,8 +1032,8 @@ pub(in crate::corpus) fn verify_strike_rounding(
         ("velocity", [bounds.velocity; 3]),
         ("spin", bounds.spin),
     ] {
-        let a = vec3(expected, key);
-        let b = vec3(actual, key);
+        let a = recorded(key)?;
+        let b = read::vec3_at(actual, key).map_err(computed)?;
         for ((axis, delta), bound) in ["x", "y", "z"]
             .into_iter()
             .zip([(a.x - b.x).abs(), (a.y - b.y).abs(), (a.z - b.z).abs()])
@@ -1148,11 +1058,7 @@ pub(in crate::corpus) fn compare_launch_rounding(
     drift: bool,
 ) -> Result<(), String> {
     check_strike_fields(expected, actual)?;
-    #[allow(
-        clippy::unwrap_used,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    let id = field(case, "id").as_str().unwrap();
+    let id = read::text_at(case, "id")?;
     let needs_bound = actual.entries().iter().any(|(key, value)| {
         let Some(reference) = key.as_str().and_then(|key| expected.get(key)) else {
             return false;
@@ -1174,9 +1080,12 @@ pub(in crate::corpus) fn compare_launch_rounding(
     if !needs_bound {
         return Ok(());
     }
-    let bounds = strike_bounds(request, ground, actual);
-    let velocity = vec3(actual, "velocity");
-    let spin = vec3(actual, "spin");
+    let computed = |error: FieldError| error.within("computed launch");
+    let bounds = strike_bounds(request, ground, actual).map_err(computed)?;
+    let velocity = read::vec3_at(actual, "velocity").map_err(computed)?;
+    let spin = read::vec3_at(actual, "spin").map_err(computed)?;
+    let dynamic_loft = read::real_at(actual, "dynamic_loft_rad").map_err(computed)?;
+    let spin_loft = read::real_at(actual, "spin_loft_rad").map_err(computed)?;
     let spin_bound = Vec3::new(bounds.spin[0], bounds.spin[1], bounds.spin[2]).length();
     let direction = |radius: Real, length: Real| {
         if radius < length {
@@ -1187,13 +1096,10 @@ pub(in crate::corpus) fn compare_launch_rounding(
     };
     let heading = direction(bounds.velocity, Vec2::new(velocity.x, velocity.z).length());
     let loft = direction(bounds.velocity, velocity.length());
-    let face = direction(
-        bounds.normal,
-        fm::cos(number(actual, "dynamic_loft_rad")).abs(),
-    );
+    let face = direction(bounds.normal, fm::cos(dynamic_loft).abs());
     let spin_axis = direction(spin_bound, spin.length());
     let contact_normal = direction(bounds.normal, 1.0);
-    let spin_loft = spin_loft_rounding_bound(number(actual, "spin_loft_rad")) + contact_normal;
+    let spin_loft = spin_loft_rounding_bound(spin_loft) + contact_normal;
     for (key, bound) in [
         ("ball_speed_mps", bounds.velocity),
         ("launch_angle_rad", loft),
@@ -1243,26 +1149,15 @@ pub(in crate::corpus) fn compare_launch_rounding(
                     .into_iter()
                     .map(Real::abs)
                     .fold(1.0, Real::max);
-                for i in 0..3 {
-                    let bound = if key == "spin" {
-                        #[allow(
-                            clippy::indexing_slicing,
-                            reason = "the component index is bounded by the three-axis traversal"
-                        )]
-                        bounds.spin[i]
-                    } else {
-                        bound
-                    };
-                    #[allow(
-                        clippy::indexing_slicing,
-                        reason = "the component index is bounded by the three-axis traversal"
-                    )]
-                    if accept(reference.values[i], computed.values[i], scale, bound) {
-                        #[allow(
-                            clippy::indexing_slicing,
-                            reason = "the component index is bounded by the three-axis traversal"
-                        )]
-                        let () = computed.values[i] = reference.values[i];
+                let axes = computed
+                    .values
+                    .iter_mut()
+                    .zip(reference.values)
+                    .zip(bounds.spin);
+                for ((computed, reference), spin_bound) in axes {
+                    let bound = if key == "spin" { spin_bound } else { bound };
+                    if accept(reference, *computed, scale, bound) {
+                        *computed = reference;
                     }
                 }
             }
@@ -1299,11 +1194,11 @@ pub(in crate::corpus) fn compare_shot_launch(
     let Some(Variant::Dict(event)) = events.items.first_mut() else {
         return Ok(());
     };
-    let Some(expected_event) = expected
-        .get("events")
-        .and_then(|v| array(v).first())
-        .and_then(Variant::as_dict)
-    else {
+    let expected_events = match expected.get("events") {
+        Some(events) => read::items(events).map_err(|error| error.within("events"))?,
+        None => &[],
+    };
+    let Some(expected_event) = expected_events.first().and_then(Variant::as_dict) else {
         return Ok(());
     };
     let is_impact = |event: &Dict| {
@@ -1316,13 +1211,9 @@ pub(in crate::corpus) fn compare_shot_launch(
     for key in ["velocity", "spin"] {
         if original.get(key) == event.get(key)
             && expected_launch.get(key) == expected_event.get(key)
-            && let Some(value) = corrected.get(key)
+            && let (Some(value), Some(slot)) = (corrected.get(key), event.get_mut(key))
         {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "the computed launch or event snapshot contains this field"
-            )]
-            let () = *event.get_mut(key).unwrap() = value.clone();
+            *slot = value.clone();
         }
     }
     Ok(())
@@ -1334,24 +1225,21 @@ fn replay(
     base_read_only: bool,
     drift: bool,
 ) -> Result<Variant, String> {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "impact preflight checks the required fields before replay"
-    )]
-    let call = field(case, "call").as_str().unwrap();
-    let input = dict(field(case, "input"));
-    let sub = |key| dict(field(input, key));
+    let call = read::text_at(case, "call")?;
+    let input = read::dict_at(case, "input")?;
+    let real = |key| read::input_at(input, key, read::real);
+    let point = |key| read::input_at(input, key, read::vec3);
     let result = match call {
         "club_impact.head_orientation" => {
             let head = impact::head_orientation(
-                &club(sub("club")),
-                &delivery(sub("d")),
-                vec3(input, "f"),
-                vec3(input, "s"),
-                number(input, "close_rad"),
+                &read::input_at(input, "club", club)?,
+                &read::input_at(input, "d", delivery)?,
+                point("f")?,
+                point("s")?,
+                real("close_rad")?,
                 input
                     .get("deloft_rad")
-                    .map_or(0.0, |_| number(input, "deloft_rad")),
+                    .map_or(Ok(0.0), |_| real("deloft_rad"))?,
             );
             record! {
                 normal: vector(head.normal),
@@ -1362,77 +1250,58 @@ fn replay(
             }
         }
         "club_impact.sole_height_for_strike" => impact::sole_height_for_strike(
-            &club(sub("club")),
-            &ball(sub("ball")),
-            &delivery(sub("d")),
-            &lie(sub("lie")),
-            number(input, "up"),
+            &read::input_at(input, "club", club)?,
+            &read::input_at(input, "ball", ball)?,
+            &read::input_at(input, "d", delivery)?,
+            &read::input_at(input, "lie", lie)?,
+            real("up")?,
         )
         .into(),
         "strike_contact.before_ball" => {
             let mut request = ShotRequest::new(
-                club(sub("club")),
+                read::input_at(input, "club", club)?,
                 BallSpec {
-                    radius_m: number(input, "ball_radius"),
+                    radius_m: real("ball_radius")?,
                     ..BallSpec::default()
                 },
-                delivery(sub("d")),
-                lie(sub("lie")),
+                read::input_at(input, "d", delivery)?,
+                read::input_at(input, "lie", lie)?,
             );
-            request.position = vec3(input, "ground_point");
+            request.position = point("ground_point")?;
+            let (forward, side) = (point("f")?, point("s")?);
             let trace = GroundTrace::before_ball(base_read_only);
             let pre = with_ground(input, course, trace, |ground| {
-                strike::before_ball(&request, vec3(input, "f"), vec3(input, "s"), ground)
+                strike::before_ball(&request, forward, side, ground)
             })?;
             pre_impact_output(
                 pre,
-                child(case, "output")
-                    .ok_or("output: expected dictionary")?
+                read::dict_at(case, "output")?
                     .get("face_deloft_rad")
                     .is_some(),
             )
         }
         "club_impact.strike" => {
-            let req = sub("req");
-            let part = |key| dict(field(req, key));
-            let mut request = ShotRequest::new(
-                club(part("club")),
-                ball(part("ball")),
-                delivery(part("delivery")),
-                lie(part("lie")),
-            );
-            request.position = vec3(req, "position");
-            request.aim = vec3(req, "aim");
-            let temperature = number(req, "ball_temperature_c");
-            request.ball_temperature_c = (!temperature.is_nan()).then_some(temperature);
+            let request = read::input_at(input, "req", strike_request)?;
             let air = AirSample {
-                temperature_c: number(sub("air"), "temperature_c"),
+                temperature_c: read::input_at(input, "air", |air| {
+                    read::real_at(read::dict(air)?, "temperature_c")
+                })?,
                 ..AirSample::default()
             };
+            let expected = read::dict_at(case, "output")?;
             // The recorder attaches course traces to before_ball, leaving separate strike calls untraced.
             with_ground(input, course, GroundTrace::Optional, |ground| {
                 let mut output =
                     launch_output(impact::strike(&request, &air, ground, &mut NoProbe));
-                #[allow(
-                    clippy::unreachable,
-                    reason = "the computed launch or event snapshot contains this field"
-                )]
                 let Variant::Dict(actual) = &mut output else {
-                    unreachable!()
+                    return Err("computed launch is not a Dictionary".to_owned());
                 };
                 if input.get("ground_reads").is_some() {
-                    check_strike_fields(dict(field(case, "output")), actual)?;
+                    check_strike_fields(expected, actual)?;
                 } else {
-                    compare_launch_rounding(
-                        case,
-                        dict(field(case, "output")),
-                        actual,
-                        &request,
-                        ground,
-                        drift,
-                    )?;
+                    compare_launch_rounding(case, expected, actual, &request, ground, drift)?;
                 }
-                Ok::<_, String>(output)
+                Ok(output)
             })??
         }
         _ => return Err(format!("unknown impact call {call}")),
@@ -1464,17 +1333,16 @@ fn pre_impact_output(pre: PreImpact, records_deloft: bool) -> Variant {
         grass_transfer: pre.grass_transfer,
         grass_film: pre.grass_film,
     };
-    if records_deloft {
-        actual
-    } else {
-        Variant::Dict(Dict::new(
-            dict(&actual)
+    match actual {
+        Variant::Dict(fields) if !records_deloft => Variant::Dict(Dict::new(
+            fields
                 .entries()
                 .iter()
                 .filter(|(name, _)| name.as_str() != Some("face_deloft_rad"))
                 .cloned()
                 .collect(),
-        ))
+        )),
+        actual => actual,
     }
 }
 
@@ -1499,32 +1367,30 @@ pub(in crate::corpus) fn compare(
 ) -> Result<Variant, String> {
     crate::corpus::precision::validate_impact(case)?;
     let mut actual = replay(case, course, base_read_only, drift_report)?;
-    if field(case, "call").as_str() == Some("club_impact.strike") {
+    if read::text_at(case, "call")? == "club_impact.strike" {
         let key = "spin_loft_rad";
-        let expected = dict(field(case, "output"));
+        let expected = read::dict_at(case, "output")?;
         let Variant::Dict(actual_fields) = &mut actual else {
             return Err("expected launch output".into());
         };
-        let angle = number(actual_fields, key);
-        let recorded = number(expected, key);
+        let Some(slot) = actual_fields.get_mut(key) else {
+            return Err(format!("computed launch.{key}: missing"));
+        };
+        let angle =
+            read::real(slot).map_err(|error| error.within(key).within("computed launch"))?;
+        let recorded_value = read::field(expected, key).map_err(|error| error.within("output"))?;
+        let recorded =
+            read::real(recorded_value).map_err(|error| error.within(key).within("output"))?;
         let drift = (recorded - angle).abs();
         let normal = 1e-6_f64.max(1e-5 * recorded.abs().max(angle.abs()));
         let bound = spin_loft_rounding_bound(angle);
         if (normal..=bound).contains(&drift) {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "impact preflight checks the required fields before replay"
-            )]
-            let id = field(case, "id").as_str().unwrap();
+            let id = read::text_at(case, "id")?;
             crate::corpus::precision::diagnostic(format_args!(
                 "case {id} {key}: {drift:.3e} rad from acos of the rounded direction dot product (bound {bound:.3e} rad)"
             ));
             if !drift_report {
-                #[allow(
-                    clippy::unwrap_used,
-                    reason = "the computed launch or event snapshot contains this field"
-                )]
-                let () = *actual_fields.get_mut(key).unwrap() = field(expected, key).clone();
+                *slot = recorded_value.clone();
             }
         }
     }
@@ -1534,6 +1400,18 @@ pub(in crate::corpus) fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dict(value: &Variant) -> &Dict {
+        read::dict(value).unwrap()
+    }
+
+    fn number(record: &Dict, key: &str) -> Real {
+        read::real_at(record, key).unwrap()
+    }
+
+    fn vec3(record: &Dict, key: &str) -> Vec3 {
+        read::vec3_at(record, key).unwrap()
+    }
 
     #[test]
     fn pre_impact_reports_deloft_when_recorded() {
@@ -1702,7 +1580,7 @@ mod tests {
         assert_eq!(launch.contact, Contact::Face);
         let actual = launch_output(launch);
         let actual = dict(&actual);
-        let bounds = strike_bounds(&request, &ground, actual);
+        let bounds = strike_bounds(&request, &ground, actual).unwrap();
         assert!(bounds.face_up > 2e-6);
         assert!(bounds.velocity > 0.002);
 
@@ -1812,7 +1690,7 @@ mod tests {
         assert_eq!(launch.contact, Contact::Face);
         let output = launch_output(launch);
         let actual = dict(&output);
-        let radius = strike_bounds(&request, &ground, actual).face_up;
+        let radius = strike_bounds(&request, &ground, actual).unwrap().face_up;
         assert!(radius > 2e-6);
         let case = object([("id", "synthetic-strike".into())]);
         let checked_up = |delta| {

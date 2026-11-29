@@ -220,6 +220,15 @@ pub(super) fn nullable<'a, T>(
     }
 }
 
+/// Reads `input[key]` and names any failure from the case's `input`.
+pub(super) fn input_at<'a, T>(
+    input: &'a Dict,
+    key: &str,
+    read: impl FnOnce(&'a Variant) -> Read<T>,
+) -> Read<T> {
+    at(input, key, read).map_err(|error| error.within("input"))
+}
+
 pub(super) fn dict_at<'a>(dict: &'a Dict, key: &str) -> Read<&'a Dict> {
     at(dict, key, self::dict)
 }
