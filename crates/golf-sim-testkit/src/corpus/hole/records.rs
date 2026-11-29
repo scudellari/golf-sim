@@ -1085,11 +1085,9 @@ fn item<'a>(
     index: usize,
 ) -> Result<Fields<'a>> {
     let path = format!("{}{key}[{index}]", fields.prefix);
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "the preceding row and field checks bound the selected index"
-    )]
-    let dict = items[index]
+    let dict = items
+        .get(index)
+        .ok_or_else(|| format!("{path}: missing"))?
         .as_dict()
         .ok_or_else(|| format!("{path}: expected dictionary"))?;
     Ok(Fields {

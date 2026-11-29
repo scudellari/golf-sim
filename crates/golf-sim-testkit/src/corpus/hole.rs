@@ -23,6 +23,7 @@ use crate::{
 use super::{
     FixtureRun, Result, Runner,
     projection::{Pair, Projected, compared, id, rows},
+    read,
     rules::OPTIONS,
 };
 
@@ -273,10 +274,13 @@ impl<'a> Fields<'a> {
         }
     }
 
+    /// Reads `key` and names any failure by its path from the case.
+    fn at<T>(&self, key: &str, read: impl FnOnce(&'a Variant) -> read::Read<T>) -> Result<T> {
+        read::at(self.dict, key, read).map_err(|error| format!("{}{error}", self.prefix).into())
+    }
+
     fn get(&self, key: &str) -> Result<&'a Variant> {
-        self.dict
-            .get(key)
-            .ok_or_else(|| format!("{}{key}: missing", self.prefix).into())
+        self.at(key, Ok)
     }
 
     fn read<T>(
@@ -291,32 +295,27 @@ impl<'a> Fields<'a> {
 
     fn nested(&self, key: &str) -> Result<Self> {
         Ok(Self {
-            dict: self.read(key, "dictionary", Variant::as_dict)?,
+            dict: self.at(key, read::dict)?,
             prefix: format!("{}{key}.", self.prefix),
         })
     }
 
     fn integer(&self, key: &str) -> Result<i64> {
-        self.read(key, "integer", |value| match value {
-            Variant::Int(n) => Some(n.value()),
-            _ => None,
-        })
+        self.at(key, read::integer)
     }
 
     fn number(&self, key: &str) -> Result<Real> {
-        self.read(key, "float", |value| match value {
-            Variant::Float(n) => Some(n.value()),
-            _ => None,
-        })
+        self.at(key, read::real)
     }
 
     fn point(&self, key: &str) -> Result<Vec3> {
-        self.read(key, "finite Vector3", |value| match value {
-            Variant::Vector3(point) if point.values.iter().all(|v| v.is_finite()) => {
-                let [x, y, z] = point.values;
-                Some(Vec3::new(x, y, z))
+        self.at(key, |value| {
+            let point = read::vec3(value)?;
+            if point.is_finite() {
+                Ok(point)
+            } else {
+                Err(read::FieldError::new("", "expected finite Vector3"))
             }
-            _ => None,
         })
     }
 }

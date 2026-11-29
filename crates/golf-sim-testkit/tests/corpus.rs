@@ -805,7 +805,7 @@ fn malformed_record_cases_fail_with_their_field_names() {
         check(bad_strokes)
             .unwrap_err()
             .to_string()
-            .contains("output.strokes: expected integer")
+            .contains("output.strokes: expected int, found Nil")
     );
     for field in [
         "id",
@@ -966,7 +966,10 @@ fn malformed_hole_cases_fail_with_their_field_names() {
         } else {
             let bad_hud = mutate(output.as_dict().unwrap(), "hud", Some(Variant::Nil));
             let error = check(make_case(input.clone(), bad_hud));
-            assert!(error.contains("output.hud: expected dictionary"), "{error}");
+            assert!(
+                error.contains("output.hud: expected Dictionary, found Nil"),
+                "{error}"
+            );
             let error = check(make_case(input, output));
             assert!(
                 error.contains("output.hud.target_distance_m: missing"),
