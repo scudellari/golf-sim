@@ -294,6 +294,27 @@ fn timeout_plays_back_the_airborne_ball_and_places_rest_on_the_ground() {
 }
 
 #[test]
+fn a_launch_faster_than_any_club_gives_is_invalid_input() {
+    let ground = green(STIMP_10_M, 0.0);
+    let start = Vec3::new(0.0, t::BALL.radius_m, 0.0);
+    let playable = simulate(
+        launch(start, FORWARD, 90.0, 12.0, 300.0),
+        &calm(),
+        &ground,
+        None,
+    );
+    assert_ne!(playable.end_reason, EndReason::InvalidInput);
+    let stroke = simulate(
+        launch(start, FORWARD, 1e18, 12.0, 300.0),
+        &calm(),
+        &ground,
+        None,
+    );
+    assert_eq!(stroke.end_reason, EndReason::InvalidInput);
+    assert!(stroke.touchdowns.is_empty());
+}
+
+#[test]
 fn zone_crossings_stamp_playback_without_ending_play() {
     use golf_sim_base::Vec2;
     use golf_sim_physics::values::Zone;

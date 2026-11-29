@@ -151,6 +151,11 @@ pub fn run_with_checkpoint(
     applied.then_some(result)
 }
 
+/// The fastest launch the integrator plays. The fastest drives leave the face near 95 m/s.
+/// Each flight step sweeps the terrain in 4 cm pieces along its travel, so a launch far faster
+/// than any club can give would take hours to play.
+const MAX_LAUNCH_SPEED_MPS: Real = 200.0;
+
 #[expect(
     clippy::too_many_arguments,
     reason = "the integration context is shared by both entry points"
@@ -181,6 +186,7 @@ fn integrate<P: Probe>(
     if !options.step_scale.is_finite()
         || options.step_scale <= 0.0
         || !launch.velocity.is_finite()
+        || launch.velocity.length() > MAX_LAUNCH_SPEED_MPS
         || !launch.spin.is_finite()
     {
         result.end_reason = EndReason::InvalidInput;
