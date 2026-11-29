@@ -17,16 +17,27 @@ use golf_sim_stroke::{
 };
 
 use crate::{
-    corpus::physics::{self, flight::carry_rounding_bound, impact, playback},
+    corpus::{
+        physics::{self, flight::carry_rounding_bound, impact, playback},
+        read::{self, FieldError},
+    },
     tolerance::Layer,
 };
 
 use super::facade::{
-    DerivedChecks, dict, field, fields_mut, horizontal, impact_request, launch_snapshot, magnitude,
-    number, vector, vector3,
+    DerivedChecks, dict_mut, horizontal, impact_request, in_computed, launch_snapshot, magnitude,
+    recorded_input, slot, vector,
 };
 
 const STEP: Real = f32::EPSILON as Real;
+
+fn in_output(error: FieldError) -> FieldError {
+    error.within("output")
+}
+
+fn in_operands(error: FieldError) -> FieldError {
+    error.within("output.operands")
+}
 
 struct ShotAt<'a> {
     request: &'a ShotRequest,
@@ -103,15 +114,11 @@ impl ShotAt<'_> {
             false,
         )?;
         let mut checks = DerivedChecks {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "the corpus decoder requires a string case ID"
-            )]
-            id: field(case, "id").as_str().unwrap(),
+            id: read::text_at(case, "id")?,
             drift: false,
             failure: None,
         };
-        checks.launch(reference, &mut computed, true);
+        checks.launch(reference, &mut computed, true)?;
         if let Some(failure) = checks.failure {
             return Err(failure);
         }
@@ -141,11 +148,17 @@ impl ShotAt<'_> {
         let recorded = physics::shot_snapshot(&replay);
         let computed = physics::shot_snapshot(actual);
         let launch = launch_snapshot(actual.launch?);
-        impact::verify_strike_rounding(reference, dict(&launch), self.request, self.ground).ok()?;
+        impact::verify_strike_rounding(
+            reference,
+            read::dict(&launch).ok()?,
+            self.request,
+            self.ground,
+        )
+        .ok()?;
         let mut compared = computed;
         impact::compare_shot_launch(
-            dict(&recorded),
-            fields_mut(&mut compared),
+            read::dict(&recorded).ok()?,
+            dict_mut(&mut compared).ok()?,
             |expected, actual| {
                 *actual = expected.clone();
                 Ok(())
@@ -196,8 +209,50 @@ fn formula(fields: [Real; 2], rebuilt: [Real; 2], reference_rounding: Real) -> R
     Ok(())
 }
 
+/// A flight summary the club hints compare between two nominal shots.
+struct Metric {
+    key: &'static str,
+    row: &'static str,
+    derive: fn(&ShotResult) -> Real,
+    /// When the shot reaches what the summary describes.
+    time: fn(&ShotResult) -> Real,
+}
+
+fn end_time(shot: &ShotResult) -> Real {
+    shot.events.last().map_or(0.0, |event| event.time_s)
+}
+
+const METRICS: [Metric; 3] = [
+    Metric {
+        key: "carry_m",
+        row: "outcome.carry_m",
+        derive: ShotResult::carry_m,
+        time: |shot| {
+            shot.touchdowns
+                .first()
+                .map_or(end_time(shot), |contact| contact.time_s)
+        },
+    },
+    Metric {
+        key: "apex_height_m",
+        row: "playback.events[0].position",
+        derive: ShotResult::apex_height_m,
+        time: |shot| {
+            shot.first_event(EventKind::Apex)
+                .map_or(end_time(shot), |apex| apex.time_s)
+        },
+    },
+    Metric {
+        key: "total_side_m",
+        row: "playback.rest_position",
+        derive: ShotResult::total_side_m,
+        time: end_time,
+    },
+];
+
 struct PreviewChecks<'a> {
     case: &'a Dict,
+    id: &'a str,
     reference: &'a Dict,
     actual: &'a mut Variant,
     limits: &'a Layer,
@@ -217,22 +272,28 @@ impl PreviewChecks<'_> {
         }
     }
 
-    fn formula(&mut self, key: &str, rebuilt: [Real; 2], rounding: Real, operands_pass: bool) {
+    fn formula(
+        &mut self,
+        key: &str,
+        rebuilt: [Real; 2],
+        rounding: Real,
+        operands_pass: bool,
+    ) -> Result<(), String> {
         if !operands_pass {
             self.check(key, Err("operand exceeds its row".into()));
-            return;
+            return Ok(());
         }
-        let actual = fields_mut(self.actual);
-        let values = [number(self.reference, key), number(actual, key)];
+        let actual = dict_mut(self.actual).map_err(in_computed)?;
+        let values = [
+            read::real_at(self.reference, key).map_err(in_output)?,
+            read::real_at(actual, key).map_err(in_computed)?,
+        ];
         let result = formula(values, rebuilt, rounding);
         if result.is_ok() {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "the computed preview snapshot contains the compared field"
-            )]
-            let () = *actual.get_mut(key).unwrap() = field(self.reference, key).clone();
+            *slot(actual, key)? = read::field(self.reference, key).map_err(in_output)?.clone();
         }
         self.check(key, result);
+        Ok(())
     }
 
     fn launch(
@@ -269,7 +330,7 @@ impl PreviewChecks<'_> {
         )
     }
 
-    fn roll(&mut self, shot: &ShotAt<'_>, launch: &Launch) {
+    fn roll(&mut self, shot: &ShotAt<'_>, launch: &Launch) -> Result<(), String> {
         let roll = shot.fly(launch);
         let Some(expected) = self
             .recorded_operands
@@ -277,17 +338,18 @@ impl PreviewChecks<'_> {
             .and_then(Variant::as_dict)
         else {
             self.check("roll_m", Err("missing recorded roll operand".into()));
-            return;
+            return Ok(());
         };
+        let in_roll = |error: FieldError| in_operands(error.within("roll"));
         let actual_launch = roll.launch.map_or(Variant::Nil, launch_snapshot);
-        let reference_launch = field(expected, "launch");
+        let reference_launch = read::field(expected, "launch").map_err(in_roll)?;
         let launch_ok = self.launch(
             "operands.roll.launch",
             shot,
             reference_launch,
             &actual_launch,
         );
-        let reference_rest = field(expected, "rest_position");
+        let reference_rest = read::field(expected, "rest_position").map_err(in_roll)?;
         let rest_matches = |roll: &ShotResult| {
             self.limits
                 .checkpoint_difference(
@@ -316,10 +378,13 @@ impl PreviewChecks<'_> {
         if let Some(threshold) = threshold {
             self.departed_operand("roll", threshold);
         }
-        let b = vector3(reference_rest);
+        let b =
+            read::vec3(reference_rest).map_err(|error| in_roll(error.within("rest_position")))?;
         let origin = reference_launch
             .as_dict()
-            .map(|launch| vector3(field(launch, "position")));
+            .map(|launch| read::vec3_at(launch, "position"))
+            .transpose()
+            .map_err(|error| in_roll(error.within("launch")))?;
         let reference_roll = origin.map_or(0.0, |a| horizontal(b - a).length());
         let computed_roll = roll.launch.map_or(0.0, |launch| {
             horizontal(roll.rest_position - launch.position).length()
@@ -330,7 +395,7 @@ impl PreviewChecks<'_> {
             [reference_roll, computed_roll],
             4.0 * STEP * scale,
             launch_ok && rest_ok,
-        );
+        )?;
 
         self.operands.push((
             "roll",
@@ -339,16 +404,13 @@ impl PreviewChecks<'_> {
                 ("rest_position", vector(roll.rest_position)),
             ]),
         ));
+        Ok(())
     }
 
     fn departed_operand(&self, name: &str, threshold: &str) {
-        #[allow(
-            clippy::unwrap_used,
-            reason = "the corpus decoder requires a string case ID"
-        )]
-        let id = field(self.case, "id").as_str().unwrap();
         crate::corpus::precision::diagnostic(format_args!(
-            "case {id}: preview operand {name} departs at {threshold}"
+            "case {}: preview operand {name} departs at {threshold}",
+            self.id
         ));
     }
 
@@ -359,7 +421,7 @@ impl PreviewChecks<'_> {
         expected: &Dict,
         standard: &ConstantAir,
         level: &PlaneGround,
-    ) -> Hint {
+    ) -> Result<Hint, String> {
         let request = impact_request(input, stroke::nominal_execution(input), false);
         let shot = ShotAt {
             request: &request,
@@ -368,7 +430,8 @@ impl PreviewChecks<'_> {
             playback: false,
         };
         let flight = sim::simulate_shot(&request, standard, level, false, &mut NoProbe);
-        let reference_launch = field(expected, "launch");
+        let in_operand = |error: FieldError| in_operands(error.within(name));
+        let reference_launch = read::field(expected, "launch").map_err(in_operand)?;
         let actual_launch = flight.launch.map_or(Variant::Nil, launch_snapshot);
         let launch_ok = self.launch(
             &format!("operands.{name}.launch"),
@@ -376,60 +439,41 @@ impl PreviewChecks<'_> {
             reference_launch,
             &actual_launch,
         );
-        let metrics = [
-            (
-                "carry_m",
-                "outcome.carry_m",
-                ShotResult::carry_m as fn(&ShotResult) -> Real,
-            ),
-            (
-                "apex_height_m",
-                "playback.events[0].position",
-                ShotResult::apex_height_m,
-            ),
-            (
-                "total_side_m",
-                "playback.rest_position",
-                ShotResult::total_side_m,
-            ),
-        ];
-        let in_row = |key: &str, row: &str, result: Real| {
-            self.limits
-                .checkpoint_difference(field(expected, key), &result.into(), row)
+        let recorded = METRICS
+            .iter()
+            .map(|metric| {
+                let value = read::field(expected, metric.key)?;
+                let reference = read::real(value).map_err(|error| error.within(metric.key))?;
+                Ok((metric, value, reference))
+            })
+            .collect::<Result<Vec<_>, FieldError>>()
+            .map_err(in_operand)?;
+        let limits = self.limits;
+        let in_row = |metric: &Metric, recorded: &Variant, result: Real| {
+            limits
+                .checkpoint_difference(recorded, &result.into(), metric.row)
                 .is_none()
         };
-        let passed = metrics.map(|(key, row, derive)| in_row(key, row, derive(&flight)));
+        let passed = recorded
+            .iter()
+            .map(|&(metric, value, _)| in_row(metric, value, (metric.derive)(&flight)))
+            .collect::<Vec<_>>();
         let threshold = if launch_ok && passed.contains(&false) {
             shot.threshold(
                 reference_launch,
                 &flight,
                 self.limits,
                 |replay, response_time| {
-                    let metric_times = |shot: &ShotResult| {
-                        let end = shot.events.last().map_or(0.0, |event| event.time_s);
-                        [
-                            shot.touchdowns
-                                .first()
-                                .map_or(end, |contact| contact.time_s),
-                            shot.first_event(EventKind::Apex)
-                                .map_or(end, |apex| apex.time_s),
-                            end,
-                        ]
-                    };
-                    let recorded_times = metric_times(replay);
-                    let actual_times = metric_times(&flight);
                     // The reference launch must reproduce the recorded summaries. A response
                     // can account for a summary only if that summary includes the response.
-                    metrics
+                    recorded
                         .iter()
-                        .enumerate()
-                        .all(|(index, (key, row, derive))| {
-                            #[allow(clippy::indexing_slicing, reason = "the index comes from a loop over the parallel fixed-size metric arrays")]
-let value = in_row(key, row, derive(replay))
-                                && (passed[index]
+                        .zip(&passed)
+                        .all(|(&(metric, value, _), &passed)| {
+                            in_row(metric, value, (metric.derive)(replay))
+                                && (passed
                                     || response_time
-                                        <= recorded_times[index].min(actual_times[index]));
-value
+                                        <= (metric.time)(replay).min((metric.time)(&flight)))
                         })
                 },
             )
@@ -439,44 +483,34 @@ value
         if let Some(threshold) = threshold {
             self.departed_operand(name, threshold);
         }
-        let operands = metrics.map(|(key, _, derive)| [number(expected, key), derive(&flight)]);
-        let passed = std::array::from_fn(|index| {
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
-            )]
-            let (key, _, _) = metrics[index];
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
-            )]
-            let [a, b] = operands[index];
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
-            )]
-            let value = self.check(
-                &format!("operands.{name}.{key}"),
-                if passed[index] || threshold.is_some() {
-                    Ok(())
-                } else {
-                    Err(format!("recorded {a:.6e}, computed {b:.6e}"))
-                },
-            ) && launch_ok;
-            value
-        });
+        let operands = recorded
+            .iter()
+            .zip(passed)
+            .map(|(&(metric, _, reference), in_row)| {
+                let values = [reference, (metric.derive)(&flight)];
+                let [a, b] = values;
+                let passed = self.check(
+                    &format!("operands.{name}.{}", metric.key),
+                    if in_row || threshold.is_some() {
+                        Ok(())
+                    } else {
+                        Err(format!("recorded {a:.6e}, computed {b:.6e}"))
+                    },
+                ) && launch_ok;
+                Operand { values, passed }
+            })
+            .collect::<Vec<_>>();
         let mut snapshot = vec![("launch", actual_launch)];
         snapshot.extend(
-            metrics
-                .into_iter()
-                .zip(operands)
-                .map(|((key, _, _), values)| (key, values[1].into())),
+            METRICS
+                .iter()
+                .zip(&operands)
+                .map(|(metric, operand)| (metric.key, operand.values[1].into())),
         );
-        Hint {
+        Ok(Hint {
             operands,
-            passed,
             snapshot: object(snapshot),
-        }
+        })
     }
 
     fn carry_and_roll(
@@ -485,7 +519,7 @@ value
         launch: &Launch,
         putt: bool,
         launch_ok: bool,
-    ) -> bool {
+    ) -> Result<bool, String> {
         let height = here.request.position.y;
         let mut carry = [Real::NAN; 2];
         let carry_ok = if putt {
@@ -494,7 +528,10 @@ value
             carry[0] = self
                 .recorded_operands
                 .get("carry_m")
-                .map_or(Real::NAN, |_| number(self.recorded_operands, "carry_m"));
+                .map(read::real)
+                .transpose()
+                .map_err(|error| in_operands(error.within("carry_m")))?
+                .unwrap_or(Real::NAN);
             carry[1] = here.carry(launch, height);
             self.operands.push(("carry_m", carry[1].into()));
             self.carry("operands.carry_m", here, launch, height, carry)
@@ -504,18 +541,18 @@ value
             carry,
             STEP * carry[0].abs().max(1.0),
             launch_ok && carry_ok,
-        );
+        )?;
         if carry[1].is_nan() {
-            self.roll(here, launch);
-            false
+            self.roll(here, launch)?;
+            Ok(false)
         } else {
             self.formula(
                 "roll_m",
                 [Real::NAN; 2],
                 0.0,
                 self.recorded_operands.get("roll").is_none(),
-            );
-            true
+            )?;
+            Ok(true)
         }
     }
 
@@ -526,12 +563,12 @@ value
         still: &ShotAt<'_>,
         launch: &Launch,
         launch_ok: bool,
-    ) {
+    ) -> Result<(), String> {
         let Some(target) = target else {
             for key in ["target_distance_m", "carry_to_target_m", "plays_like_m"] {
-                self.formula(key, [Real::NAN; 2], 0.0, true);
+                self.formula(key, [Real::NAN; 2], 0.0, true)?;
             }
-            return;
+            return Ok(());
         };
         let start = here.request.position;
         let height = here.ground.sample_ground(target.x, target.z).height_m;
@@ -547,14 +584,14 @@ value
                 "operands",
                 Err("missing recorded plays-like operands".into()),
             );
-            return;
+            return Ok(());
         };
         let to_target = [
-            number(operands, "carry_to_target_m"),
+            read::real_at(operands, "carry_to_target_m").map_err(in_operands)?,
             here.carry(launch, height),
         ];
         let carry_standard = [
-            number(operands, "carry_standard_m"),
+            read::real_at(operands, "carry_standard_m").map_err(in_operands)?,
             still.carry(&standard_launch, start.y),
         ];
         let standard_ok = self.launch(
@@ -584,45 +621,48 @@ value
         ]);
         let distance = horizontal(target - start).length();
         let scale = magnitude(start).max(magnitude(target)).max(1.0);
-        self.formula("target_distance_m", [distance; 2], 4.0 * STEP * scale, true);
+        self.formula("target_distance_m", [distance; 2], 4.0 * STEP * scale, true)?;
         self.formula(
             "carry_to_target_m",
             to_target,
             STEP * to_target[0].abs().max(1.0),
             launch_ok && to_target_ok,
-        );
-        let distance = [number(self.reference, "target_distance_m"), distance];
-        let plays_like = std::array::from_fn(|i| {
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
-            )]
-            if to_target[i] > 0.0 && carry_standard[i].is_finite() {
-                #[allow(
-                    clippy::indexing_slicing,
-                    reason = "the index comes from a loop over the parallel fixed-size metric arrays"
-                )]
-                let value = distance[i] * carry_standard[i] / to_target[i];
-                value
+        )?;
+        let distance = [
+            read::real_at(self.reference, "target_distance_m").map_err(in_output)?,
+            distance,
+        ];
+        let plays_like = |distance: Real, carry_standard: Real, to_target: Real| {
+            if to_target > 0.0 && carry_standard.is_finite() {
+                distance * carry_standard / to_target
             } else {
                 Real::NAN
             }
-        });
+        };
+        let plays_like = [
+            plays_like(distance[0], carry_standard[0], to_target[0]),
+            plays_like(distance[1], carry_standard[1], to_target[1]),
+        ];
         self.formula(
             "plays_like_m",
             plays_like,
             2.0 * STEP * plays_like[0].abs().max(1.0),
             launch_ok && standard_ok && to_target_ok && carry_standard_ok,
-        );
+        )
     }
 
-    fn hints(&mut self, input: &StrokeInput, baseline: Address, standard: &ConstantAir) {
+    fn hints(
+        &mut self,
+        input: &StrokeInput,
+        baseline: Address,
+        standard: &ConstantAir,
+    ) -> Result<(), String> {
         let fields = ["hint_carry_m", "hint_apex_m", "hint_offline_m"];
         if input.delivery.address.same_as(&baseline) {
             for field in fields {
-                self.formula(field, [0.0; 2], 0.0, true);
+                self.formula(field, [0.0; 2], 0.0, true)?;
             }
-            return;
+            return Ok(());
         }
         let (Some(mine), Some(theirs)) = (
             self.recorded_operands
@@ -633,41 +673,28 @@ value
                 .and_then(Variant::as_dict),
         ) else {
             self.check("operands", Err("missing recorded hint operands".into()));
-            return;
+            return Ok(());
         };
         let level = PlaneGround::new(GroundSample::default(), input.ball_position());
         let mut stock = input.clone();
         stock.delivery.address = baseline;
-        let mine = self.nominal("mine", input, mine, standard, &level);
-        let theirs = self.nominal("theirs", &stock, theirs, standard, &level);
-        for (index, key) in fields.into_iter().enumerate() {
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
-            )]
-            let [a, b] = mine.operands[index];
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
-            )]
-            let [c, d] = theirs.operands[index];
+        let mine = self.nominal("mine", input, mine, standard, &level)?;
+        let theirs = self.nominal("theirs", &stock, theirs, standard, &level)?;
+        for (key, (ours, others)) in fields
+            .into_iter()
+            .zip(mine.operands.iter().zip(&theirs.operands))
+        {
+            let [a, b] = ours.values;
+            let [c, d] = others.values;
             let rounding = STEP * a.abs().max(c.abs()).max((a - c).abs()).max(1.0);
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "the index comes from a loop over the parallel fixed-size metric arrays"
-            )]
-            self.formula(
-                key,
-                [a - c, b - d],
-                rounding,
-                mine.passed[index] && theirs.passed[index],
-            );
+            self.formula(key, [a - c, b - d], rounding, ours.passed && others.passed)?;
         }
         self.operands
             .extend([("mine", mine.snapshot), ("theirs", theirs.snapshot)]);
+        Ok(())
     }
 
-    fn compare_other_fields(&mut self) {
+    fn compare_other_fields(&mut self) -> Result<(), String> {
         for key in [
             "wind_aloft_mps",
             "wind_here_mps",
@@ -675,21 +702,28 @@ value
             "putt_line",
             "has_hint",
         ] {
-            let a = field(self.reference, key);
-            let b = field(dict(self.actual), key);
-            self.check(
-                key,
-                self.limits
-                    .checkpoint_difference(a, b, key)
-                    .map_or(Ok(()), |field| Err(format!("{field} exceeds its row"))),
-            );
+            let a = read::field(self.reference, key).map_err(in_output)?;
+            let actual = read::dict(self.actual).map_err(in_computed)?;
+            let b = read::field(actual, key).map_err(in_computed)?;
+            let result = self
+                .limits
+                .checkpoint_difference(a, b, key)
+                .map_or(Ok(()), |field| Err(format!("{field} exceeds its row")));
+            self.check(key, result);
         }
+        Ok(())
     }
 }
 
+/// One hint operand of a nominal shot: its recorded and computed values, and
+/// whether it held.
+struct Operand {
+    values: [Real; 2],
+    passed: bool,
+}
+
 struct Hint {
-    operands: [[Real; 2]; 3],
-    passed: [bool; 3],
+    operands: Vec<Operand>,
     snapshot: Variant,
 }
 
@@ -700,11 +734,12 @@ pub(super) fn compare(
     actual: Variant,
     drift: bool,
 ) -> Result<Variant, String> {
-    let reference = dict(field(case, "output"));
-    let expected = dict(field(reference, "operands"));
+    let reference = read::dict_at(case, "output")?;
+    let expected = read::dict_at(reference, "operands").map_err(in_output)?;
     let mut projected = actual.clone();
     let mut checks = PreviewChecks {
         case,
+        id: read::text_at(case, "id")?,
         reference,
         actual: &mut projected,
         limits,
@@ -712,9 +747,9 @@ pub(super) fn compare(
         recorded_operands: expected,
         operands: Vec::new(),
     };
-    let args = dict(field(case, "input"));
-    let input = super::facade::stroke_input(dict(field(args, "input")));
-    let target = vector3(field(args, "target"));
+    let args = read::dict_at(case, "input")?;
+    let input = recorded_input(args)?;
+    let target = read::input_at(args, "target", read::vec3)?;
     let start = input.ball_position();
     let ground = world.ground();
     let air = world.air_mean(start);
@@ -738,24 +773,25 @@ pub(super) fn compare(
     let launch_ok = checks.launch(
         "operands.launch",
         &here,
-        field(expected, "launch"),
+        read::field(expected, "launch").map_err(in_operands)?,
         &launch_variant,
     );
     checks.operands.push(("launch", launch_variant));
-    let airborne = checks.carry_and_roll(&here, &launch, putt, launch_ok);
+    let airborne = checks.carry_and_roll(&here, &launch, putt, launch_ok)?;
     checks.target(
         (airborne && target.is_finite()).then_some(target),
         &here,
         &still,
         &launch,
         launch_ok,
-    );
-    let baseline = field(args, "stock_address")
-        .as_dict()
-        .map(Address::from_dict)
-        .unwrap_or_else(|| stroke::stock(input.delivery.club));
-    checks.hints(&input, baseline, &standard);
-    checks.compare_other_fields();
+    )?;
+    let baseline = read::input_at(args, "stock_address", |address| {
+        read::nullable(address, read::dict)
+    })?
+    .map(Address::from_dict)
+    .unwrap_or_else(|| stroke::stock(input.delivery.club));
+    checks.hints(&input, baseline, &standard)?;
+    checks.compare_other_fields()?;
     if !checks.failures.is_empty() {
         return Err(checks.failures.join("; "));
     }
@@ -770,9 +806,14 @@ pub(super) fn compare(
     let (result, operands) = if drift {
         (actual, object(operands))
     } else {
-        (projected, field(reference, "operands").clone())
+        (
+            projected,
+            read::field(reference, "operands")
+                .map_err(in_output)?
+                .clone(),
+        )
     };
-    let mut entries = dict(&result).entries().to_vec();
+    let mut entries = read::dict(&result).map_err(in_computed)?.entries().to_vec();
     entries.push(("operands".into(), operands));
     Ok(Variant::Dict(Dict::new(entries)))
 }

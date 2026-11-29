@@ -1,16 +1,13 @@
 use std::cell::Cell;
 
 use golf_sim_base::{
-    ClubId, Real, Seed, Surface, Vec2, Vec3,
+    Real, Seed, Vec2, Vec3,
     digest::object,
     fm,
     trace::{NoProbe, Probe},
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
-use golf_sim_conditions::{
-    lies::{AddressLie, BallLie, DivotLie, Sit},
-    world::World,
-};
+use golf_sim_conditions::{lies::BallLie, world::World};
 use golf_sim_course::course::Course;
 use golf_sim_physics::{
     facade as sim,
@@ -21,13 +18,19 @@ use golf_sim_physics::{
 };
 use golf_sim_stroke::{
     address::{Address, Assists},
-    delivery::{self, DeliveryInput},
+    delivery,
     results::{DropResult, Preview, StrokeResult},
     stroke::{self, StrokeInput},
 };
 use golf_sim_swing::{
     execution::Execution,
     spec::{StrikeMode, SwingSpec},
+};
+
+use super::delivery::delivery_input;
+use crate::corpus::{
+    read::{self, FieldError, Read},
+    rules::choice,
 };
 
 const ABSENT: Vec3 = Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY);
@@ -38,97 +41,26 @@ macro_rules! record {
     };
 }
 
-pub(super) fn field<'a>(input: &'a Dict, name: &str) -> &'a Variant {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    input.get(name).unwrap_or_else(|| panic!("missing {name}"))
-}
-
-pub(super) fn dict(value: &Variant) -> &Dict {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    value.as_dict().unwrap()
-}
-
-fn items(value: &Variant) -> &[Variant] {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let Variant::Array(array) = value else {
-        panic!("expected an array");
-    };
-    &array.items
-}
-
-fn integer(value: &Variant) -> i64 {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let Variant::Int(number) = value else {
-        panic!("expected an integer");
-    };
-    number.value()
-}
-
-fn code(value: &Variant) -> usize {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    usize::try_from(integer(value)).unwrap()
-}
-
-pub(super) fn number(input: &Dict, name: &str) -> Real {
-    match field(input, name) {
-        Variant::Int(number) => number.value() as Real,
-        Variant::Float(number) => number.value(),
-        #[allow(
-            clippy::panic,
-            reason = "precision preflight checks the required fields before replay"
-        )]
-        _ => panic!("expected a number at {name}"),
+/// A snapshot the replay built.
+pub(super) fn dict_mut(value: &mut Variant) -> Read<&mut Dict> {
+    match value {
+        Variant::Dict(dict) => Ok(dict),
+        other => Err(FieldError::new(
+            "",
+            format!("expected Dictionary, found {}", read::kind(other)),
+        )),
     }
 }
 
-fn boolean(value: &Variant) -> bool {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let Variant::Bool(value) = value else {
-        panic!("expected a boolean");
-    };
-    *value
+/// A field of a snapshot the replay built.
+pub(super) fn slot<'a>(snapshot: &'a mut Dict, key: &str) -> Result<&'a mut Variant, String> {
+    snapshot
+        .get_mut(key)
+        .ok_or_else(|| format!("computed {key}: missing"))
 }
 
-fn vector2(value: &Variant) -> Vec2 {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let Variant::Vector2(vector) = value else {
-        panic!("expected a Vector2");
-    };
-    let [x, y] = vector.values;
-    Vec2::new(x, y)
-}
-
-pub(super) fn vector3(value: &Variant) -> Vec3 {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let Variant::Vector3(vector) = value else {
-        panic!("expected a Vector3");
-    };
-    let [x, y, z] = vector.values;
-    Vec3::new(x, y, z)
+pub(super) fn in_computed(error: FieldError) -> FieldError {
+    error.within("computed")
 }
 
 pub(super) fn vector(point: Vec3) -> Variant {
@@ -140,36 +72,6 @@ pub(super) fn vector(point: Vec3) -> Variant {
 
 fn array(values: impl IntoIterator<Item = Variant>) -> Variant {
     Variant::Array(Array::new(values.into_iter().collect()))
-}
-
-fn ball_lie(input: &Dict) -> BallLie {
-    BallLie {
-        spot: vector3(field(input, "spot")),
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "preflight bounds the recorded enum codes and checks the row shape"
-        )]
-        surface: Surface::ALL[code(field(input, "surface"))],
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "preflight bounds the recorded enum codes and checks the row shape"
-        )]
-        sit: [Sit::Up, Sit::Normal, Sit::Down][code(field(input, "sit"))],
-        ball_height_m: number(input, "ball_height_m"),
-        grass_height_m: number(input, "grass_height_m"),
-        grass_density: number(input, "grass_density"),
-        sand_firmness: number(input, "sand_firmness"),
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "preflight bounds the recorded enum codes and checks the row shape"
-        )]
-        divot: [
-            DivotLie::None,
-            DivotLie::Fresh,
-            DivotLie::Old,
-            DivotLie::SandFilled,
-        ][code(field(input, "divot"))],
-    }
 }
 
 fn playback_snapshot(result: &ShotResult) -> Variant {
@@ -237,57 +139,45 @@ pub(super) fn launch_snapshot(launch: Launch) -> Variant {
     }
 }
 
-pub(super) fn stroke_input(input: &Dict) -> StrokeInput {
-    let lie = dict(field(input, "lie"));
-    let address = dict(field(input, "address"));
-    StrokeInput {
-        delivery: DeliveryInput {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "precision preflight checks the required fields before replay"
-            )]
-            club: ClubId::from_name(field(input, "club_id").as_str().unwrap()).unwrap(),
-            address: Address::from_dict(address),
-            lie: AddressLie {
-                ball: ball_lie(dict(field(lie, "ball"))),
-                slope_along_rad: number(lie, "slope_along_rad"),
-                slope_across_rad: number(lie, "slope_across_rad"),
-                ball_slope_along_rad: number(lie, "ball_slope_along_rad"),
-                #[allow(
-                    clippy::indexing_slicing,
-                    reason = "preflight bounds the recorded enum codes and checks the row shape"
-                )]
-                lead_foot_surface: Surface::ALL[code(field(lie, "lead_foot_surface"))],
-                #[allow(
-                    clippy::indexing_slicing,
-                    reason = "preflight bounds the recorded enum codes and checks the row shape"
-                )]
-                trail_foot_surface: Surface::ALL[code(field(lie, "trail_foot_surface"))],
-                #[allow(
-                    clippy::indexing_slicing,
-                    reason = "preflight bounds the recorded enum codes and checks the row shape"
-                )]
-                club_entry_surface: Surface::ALL[code(field(lie, "club_entry_surface"))],
-            },
-            attempt_seed: Seed(integer(field(input, "attempt_seed"))),
-        },
-        aim: vector3(field(input, "aim")),
-        gust_time_s: number(input, "gust_time_s"),
-        flagstick_in: boolean(field(input, "flagstick_in")),
-    }
+fn stroke_input(input: &Dict) -> Read<StrokeInput> {
+    Ok(StrokeInput {
+        delivery: delivery_input(input)?,
+        aim: read::vec3_at(input, "aim")?,
+        gust_time_s: read::real_at(input, "gust_time_s")?,
+        flagstick_in: read::boolean_at(input, "flagstick_in")?,
+    })
 }
 
-fn execution(input: &Dict) -> Execution {
-    Execution {
-        power: number(input, "power"),
-        timing_fault: number(input, "timing_fault"),
-        timed_out: boolean(field(input, "timed_out")),
-        strike_m: boolean(field(input, "has_strike")).then(|| vector2(field(input, "strike_m"))),
-        timing_error_s: 0.0,
-        impact_usec: 0,
-        backswing_s: 0.0,
-        ring_s: 0.0,
-    }
+/// The stroke input recorded at `input.input`, from the case's `input`.
+pub(super) fn recorded_input(args: &Dict) -> Read<StrokeInput> {
+    read::input_at(args, "input", |input| stroke_input(read::dict(input)?))
+}
+
+/// The execution recorded at `input.execution`. Its strike is read only when it has one.
+fn recorded_execution(args: &Dict) -> Read<Execution> {
+    read::input_at(args, "execution", |execution| {
+        let execution = read::dict(execution)?;
+        let number = |name| read::real_at(execution, name);
+        Ok(Execution {
+            power: number("power")?,
+            timing_fault: number("timing_fault")?,
+            timed_out: read::boolean_at(execution, "timed_out")?,
+            strike_m: if read::boolean_at(execution, "has_strike")? {
+                Some(read::vec2_at(execution, "strike_m")?)
+            } else {
+                None
+            },
+            timing_error_s: 0.0,
+            impact_usec: 0,
+            backswing_s: 0.0,
+            ring_s: 0.0,
+        })
+    })
+}
+
+/// The world recorded at `input.world`.
+fn recorded_world<'a>(args: &Dict, course: Option<&'a Course>) -> Result<World<'a>, String> {
+    crate::corpus::world::world(read::input_at(args, "world", read::dict)?, course)
 }
 
 fn packed_points(points: &[Vec3]) -> Variant {
@@ -384,57 +274,51 @@ fn lie_snapshot(lie: BallLie) -> Variant {
     }
 }
 
-fn replay(case: &Dict, world: &World<'_>, probe: &mut impl Probe) -> Variant {
-    let args = dict(field(case, "input"));
-    #[allow(
-        clippy::unwrap_used,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let call = field(case, "call").as_str().unwrap();
-    match call {
+fn replay(case: &Dict, world: &World<'_>, probe: &mut impl Probe) -> Result<Variant, String> {
+    let args = read::dict_at(case, "input")?;
+    let call = read::text_at(case, "call")?;
+    Ok(match call {
         "stroke.drop" => {
             let DropResult { first, rest } = stroke::drop(
-                vector3(field(args, "spot")),
-                number(args, "knee_height_m"),
+                read::input_at(args, "spot", read::vec3)?,
+                read::input_at(args, "knee_height_m", read::real)?,
                 world,
                 &mut NoProbe,
             );
             record! { first: vector(first.unwrap_or(ABSENT)), rest: vector(rest.unwrap_or(ABSENT)) }
         }
         "stroke.place" => lie_snapshot(stroke::place(
-            vector3(field(args, "spot")),
+            read::input_at(args, "spot", read::vec3)?,
             world,
-            Seed(integer(field(args, "seed_value"))),
+            Seed(read::input_at(args, "seed_value", read::integer)?),
             &mut NoProbe,
         )),
         _ => {
-            let input = stroke_input(dict(field(args, "input")));
-            let execution = || execution(dict(field(args, "execution")));
+            let input = recorded_input(args)?;
+            let execution = || recorded_execution(args);
             match call {
                 "stroke.swing_spec" => {
-                    let assists = dict(field(args, "assists"));
-                    swing_snapshot(stroke::swing_spec(
-                        &input,
-                        Assists {
-                            window_scale: number(assists, "window_scale"),
-                            #[allow(
-                                clippy::indexing_slicing,
-                                reason = "preflight bounds the recorded enum codes and checks the row shape"
-                            )]
-                            strike_mode: [StrikeMode::Reticle, StrikeMode::None]
-                                [code(field(assists, "strike_mode"))],
-                        },
-                    ))
+                    let assists = read::input_at(args, "assists", |assists| {
+                        let assists = read::dict(assists)?;
+                        Ok(Assists {
+                            window_scale: read::real_at(assists, "window_scale")?,
+                            strike_mode: read::at(assists, "strike_mode", |code| {
+                                choice(&[StrikeMode::Reticle, StrikeMode::None], code)
+                            })?,
+                        })
+                    })?;
+                    swing_snapshot(stroke::swing_spec(&input, assists))
                 }
                 "stroke.launch" => {
-                    launch_snapshot(stroke::launch(&input, execution(), world, &mut NoProbe))
+                    launch_snapshot(stroke::launch(&input, execution()?, world, &mut NoProbe))
                 }
-                "stroke.play" => stroke_snapshot(&stroke::play(&input, execution(), world, probe)),
+                "stroke.play" => stroke_snapshot(&stroke::play(&input, execution()?, world, probe)),
                 "stroke.preview" => {
-                    let target = vector3(field(args, "target"));
-                    let stock = field(args, "stock_address")
-                        .as_dict()
-                        .map(Address::from_dict);
+                    let target = read::input_at(args, "target", read::vec3)?;
+                    let stock = read::input_at(args, "stock_address", |address| {
+                        read::nullable(address, read::dict)
+                    })?
+                    .map(Address::from_dict);
                     preview_snapshot(&stroke::preview(
                         &input,
                         world,
@@ -442,28 +326,13 @@ fn replay(case: &Dict, world: &World<'_>, probe: &mut impl Probe) -> Variant {
                         stock.as_ref(),
                     ))
                 }
-                #[allow(
-                    clippy::panic,
-                    reason = "precision preflight checks the required fields before replay"
-                )]
-                _ => panic!("unknown stroke call {call}"),
+                _ => return Err(format!("call: unknown stroke call {call:?}")),
             }
         }
-    }
+    })
 }
 
 const SINGLE_STEP: Real = 1.0 / 8_388_608.0;
-
-pub(super) fn fields_mut(value: &mut Variant) -> &mut Dict {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let Variant::Dict(dict) = value else {
-        panic!("expected a dictionary");
-    };
-    dict
-}
 
 pub(super) fn magnitude(point: Vec3) -> Real {
     point.x.abs().max(point.y.abs()).max(point.z.abs())
@@ -495,8 +364,8 @@ impl DerivedChecks<'_> {
         key: &str,
         reason: &str,
         allowed: impl FnOnce(Real, Real) -> Real,
-    ) {
-        self.try_number(expected, actual, key, reason, |a, b| Ok(allowed(a, b)));
+    ) -> Result<(), String> {
+        self.try_number(expected, actual, key, reason, |a, b| Ok(allowed(a, b)))
     }
 
     fn try_number(
@@ -506,9 +375,9 @@ impl DerivedChecks<'_> {
         key: &str,
         reason: &str,
         allowed: impl FnOnce(Real, Real) -> Result<Real, String>,
-    ) {
-        let a = number(expected, key);
-        let b = number(actual, key);
+    ) -> Result<(), String> {
+        let a = read::real_at(expected, key)?;
+        let b = read::real_at(actual, key).map_err(in_computed)?;
         let error = (a - b).abs();
         if exceeds_default(a, b, a.abs().max(b.abs())) {
             let bound = match allowed(a, b) {
@@ -516,14 +385,14 @@ impl DerivedChecks<'_> {
                 Err(message) => {
                     self.failure
                         .get_or_insert_with(|| format!("{key}: {message}"));
-                    return;
+                    return Ok(());
                 }
             };
             if !(self.drift || error <= bound) {
                 self.failure.get_or_insert_with(|| {
                     format!("{key}: {error:.6e} exceeds {bound:.6e} ({reason})")
                 });
-                return;
+                return Ok(());
             }
             let relation = if error <= bound { "≤" } else { ">" };
             crate::corpus::precision::diagnostic(format_args!(
@@ -531,18 +400,20 @@ impl DerivedChecks<'_> {
                 self.id
             ));
             if !self.drift {
-                #[allow(
-                    clippy::unwrap_used,
-                    reason = "the replay constructs this snapshot and its fields"
-                )]
-                let () = *actual.get_mut(key).unwrap() = field(expected, key).clone();
+                *slot(actual, key)? = read::field(expected, key)?.clone();
             }
         }
+        Ok(())
     }
 
-    pub(super) fn launch(&mut self, expected: &Dict, actual: &mut Dict, standalone: bool) {
-        let a = vector3(field(expected, "velocity"));
-        let b = vector3(field(actual, "velocity"));
+    pub(super) fn launch(
+        &mut self,
+        expected: &Dict,
+        actual: &mut Dict,
+        standalone: bool,
+    ) -> Result<(), String> {
+        let a = read::vec3_at(expected, "velocity")?;
+        let b = read::vec3_at(actual, "velocity").map_err(in_computed)?;
         let angular_change = fm::atan2(a.cross(b).length(), a.dot(b));
         self.number(
             expected,
@@ -550,7 +421,7 @@ impl DerivedChecks<'_> {
             "launch_angle_rad",
             "direction of the recorded velocity",
             |_, _| angular_change + 8.0 * SINGLE_STEP,
-        );
+        )?;
         self.number(
             expected,
             actual,
@@ -562,7 +433,7 @@ impl DerivedChecks<'_> {
                 (fm::acos((dot - rounding).max(-1.0)) - angle)
                     .max(angle - fm::acos((dot + rounding).min(1.0)))
             },
-        );
+        )?;
         let speed_error = (a - b).length() + 8.0 * SINGLE_STEP * a.length().max(1.0);
         if standalone {
             self.number(
@@ -571,10 +442,10 @@ impl DerivedChecks<'_> {
                 "ball_speed_mps",
                 "length of the checked velocity",
                 |_, _| speed_error,
-            );
+            )?;
         }
-        let ac = number(expected, "club_speed_mps");
-        let bc = number(actual, "club_speed_mps");
+        let ac = read::real_at(expected, "club_speed_mps")?;
+        let bc = read::real_at(actual, "club_speed_mps").map_err(in_computed)?;
         let quotient_error = speed_error / ac + (ac - bc).abs() * b.length() / (ac * bc);
         self.number(
             expected,
@@ -582,7 +453,7 @@ impl DerivedChecks<'_> {
             "smash_factor",
             "ratio of the checked ball and club speeds",
             |_, _| quotient_error,
-        );
+        )
     }
 
     fn repeated_point(
@@ -591,9 +462,9 @@ impl DerivedChecks<'_> {
         actual: &mut Dict,
         key: &str,
         source: [Vec3; 2],
-    ) -> bool {
-        let a = vector3(field(expected, key));
-        let b = vector3(field(actual, key));
+    ) -> Result<bool, String> {
+        let a = read::vec3_at(expected, key)?;
+        let b = read::vec3_at(actual, key).map_err(in_computed)?;
         if [a, b] != source {
             self.failure.get_or_insert_with(|| {
                 format!(
@@ -601,20 +472,16 @@ impl DerivedChecks<'_> {
                     [a, b]
                 )
             });
-            return false;
+            return Ok(false);
         }
         let scale = magnitude(a).max(magnitude(b));
         let needs_check = [(a.x, b.x), (a.y, b.y), (a.z, b.z)]
             .into_iter()
             .any(|(a, b)| exceeds_default(a, b, scale));
         if needs_check && !self.drift {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "the replay constructs this snapshot and its fields"
-            )]
-            let () = *actual.get_mut(key).unwrap() = field(expected, key).clone();
+            *slot(actual, key)? = read::field(expected, key)?.clone();
         }
-        needs_check
+        Ok(needs_check)
     }
 
     fn outcome(
@@ -623,18 +490,22 @@ impl DerivedChecks<'_> {
         actual: &mut Dict,
         expected_shot: &Dict,
         actual_shot: &Dict,
-    ) {
-        let a = vector3(field(expected_shot, "rest_position"));
-        let b = vector3(field(actual_shot, "rest_position"));
-        if self.repeated_point(expected, actual, "rest", [a, b]) {
+    ) -> Result<(), String> {
+        let a = read::vec3_at(expected_shot, "rest_position")?;
+        let b = read::vec3_at(actual_shot, "rest_position").map_err(in_computed)?;
+        if self.repeated_point(expected, actual, "rest", [a, b])? {
             crate::corpus::precision::diagnostic(format_args!(
                 "{} outcome.rest repeats the checked playback rest",
                 self.id
             ));
         }
-        let start = |shot: &Dict| vector3(field(dict(field(shot, "launch")), "position"));
-        let a0 = start(expected_shot);
-        let b0 = start(actual_shot);
+        let start = |shot: &Dict| {
+            read::at(shot, "launch", |launch| {
+                read::vec3_at(read::dict(launch)?, "position")
+            })
+        };
+        let a0 = start(expected_shot)?;
+        let b0 = start(actual_shot).map_err(in_computed)?;
         self.number(
             expected,
             actual,
@@ -644,31 +515,37 @@ impl DerivedChecks<'_> {
                 horizontal((a - b) - (a0 - b0)).length()
                     + 8.0 * SINGLE_STEP * magnitude(a).max(magnitude(a0)).max(1.0)
             },
-        );
+        )?;
 
-        let expected_marks = items(field(expected, "marks"));
-        #[allow(
-            clippy::panic,
-            reason = "precision preflight checks the required fields before replay"
-        )]
+        let expected_marks = read::items_at(expected, "marks")?;
         let Some(Variant::Array(actual_marks)) = actual.get_mut("marks") else {
-            panic!("expected wear marks");
+            return Err("computed marks: expected Array".into());
         };
-        let touches = |shot: &Dict| {
-            items(field(shot, "touchdowns"))
-                .iter()
-                .map(dict)
-                .filter(|touch| number(touch, "depth_m") > 0.0)
-                .map(|touch| vector3(field(touch, "contact_point")))
-                .collect::<Vec<_>>()
+        let touches = |shot: &Dict| -> Read<Vec<Vec3>> {
+            let contacts = read::list_at(shot, "touchdowns", |touch| {
+                let touch = read::dict(touch)?;
+                if read::real_at(touch, "depth_m")? > 0.0 {
+                    read::vec3_at(touch, "contact_point").map(Some)
+                } else {
+                    Ok(None)
+                }
+            })?;
+            Ok(contacts.into_iter().flatten().collect())
         };
         let mut checked_marks = false;
-        let mut expected_touches = touches(expected_shot).into_iter();
-        let mut actual_touches = touches(actual_shot).into_iter();
-        for (a, b) in expected_marks.iter().zip(&mut actual_marks.items) {
-            let a = dict(a);
-            let b = fields_mut(b);
-            if integer(field(a, "kind")) == 1 && integer(field(b, "kind")) == 1 {
+        let mut expected_touches = touches(expected_shot)?.into_iter();
+        let mut actual_touches = touches(actual_shot).map_err(in_computed)?.into_iter();
+        for (index, (a, b)) in expected_marks
+            .iter()
+            .zip(&mut actual_marks.items)
+            .enumerate()
+        {
+            let mark = |error: FieldError| error.within(&format!("marks[{index}]"));
+            let a = read::dict(a).map_err(mark)?;
+            let b = dict_mut(b).map_err(|error| in_computed(mark(error)))?;
+            if read::integer_at(a, "kind").map_err(mark)? == 1
+                && read::integer_at(b, "kind").map_err(|error| in_computed(mark(error)))? == 1
+            {
                 let (Some(expected_contact), Some(actual_contact)) =
                     (expected_touches.next(), actual_touches.next())
                 else {
@@ -678,7 +555,7 @@ impl DerivedChecks<'_> {
                 };
                 for key in ["start", "end"] {
                     checked_marks |=
-                        self.repeated_point(a, b, key, [expected_contact, actual_contact]);
+                        self.repeated_point(a, b, key, [expected_contact, actual_contact])?;
                 }
             }
         }
@@ -688,6 +565,7 @@ impl DerivedChecks<'_> {
                 self.id
             ));
         }
+        Ok(())
     }
 }
 
@@ -771,35 +649,37 @@ pub(in crate::corpus) fn verify_delivery(
 ) -> Result<(), String> {
     use crate::corpus::physics::impact::{compare_launch_rounding, verify_strike_rounding};
 
-    let args = dict(field(case, "input"));
-    let world = crate::corpus::world::world(dict(field(args, "world")), course)?;
-    let input = stroke_input(dict(field(args, "input")));
-    let request = impact_request(&input, execution(dict(field(args, "execution"))), true);
-    fn launch(value: &Variant) -> &Variant {
-        field(dict(field(dict(value), "playback")), "launch")
+    let args = read::dict_at(case, "input")?;
+    let world = recorded_world(args, course)?;
+    let input = recorded_input(args)?;
+    let request = impact_request(&input, recorded_execution(args)?, true);
+    fn launch(value: &Variant) -> Read<&Variant> {
+        read::at(read::dict(value)?, "playback", |playback| {
+            read::field(read::dict(playback)?, "launch")
+        })
     }
-    let expected = field(case, "output");
-    let reference_launch = launch(expected);
-    let mut computed = dict(launch(actual)).clone();
-    verify_strike_rounding(dict(reference_launch), &computed, &request, world.ground())?;
+    let expected = read::field(case, "output")?;
+    let reference_launch = launch(expected).map_err(|error| error.within("output"))?;
+    let reference =
+        read::dict(reference_launch).map_err(|error| error.within("output.playback.launch"))?;
+    let mut computed = read::dict(launch(actual).map_err(in_computed)?)
+        .map_err(|error| in_computed(error.within("playback.launch")))?
+        .clone();
+    verify_strike_rounding(reference, &computed, &request, world.ground())?;
     compare_launch_rounding(
         case,
-        dict(reference_launch),
+        reference,
         &mut computed,
         &request,
         world.ground(),
         false,
     )?;
     let mut checks = DerivedChecks {
-        #[allow(
-            clippy::unwrap_used,
-            reason = "precision preflight checks the required fields before replay"
-        )]
-        id: field(case, "id").as_str().unwrap(),
+        id: read::text_at(case, "id")?,
         drift: false,
         failure: None,
     };
-    checks.launch(dict(reference_launch), &mut computed, false);
+    checks.launch(reference, &mut computed, false)?;
     if let Some(failure) = checks.failure {
         return Err(failure);
     }
@@ -810,9 +690,13 @@ pub(in crate::corpus) fn verify_delivery(
     ) {
         return Err(format!("playback.launch.{field} exceeds output row"));
     }
+    let expected = read::dict(expected).map_err(|error| error.within("output"))?;
+    let actual = read::dict(actual).map_err(in_computed)?;
     for key in ["fault", "quality", "fat"] {
+        let recorded = read::field(expected, key).map_err(|error| error.within("output"))?;
+        let replayed = read::field(actual, key).map_err(in_computed)?;
         if limits
-            .checkpoint_difference(field(dict(expected), key), field(dict(actual), key), key)
+            .checkpoint_difference(recorded, replayed, key)
             .is_some()
         {
             return Err(format!("{key} exceeds output row"));
@@ -829,25 +713,17 @@ fn check_derived_fields(
     model_departure: bool,
 ) -> Result<(), String> {
     let mut checks = DerivedChecks {
-        #[allow(
-            clippy::unwrap_used,
-            reason = "precision preflight checks the required fields before replay"
-        )]
-        id: field(case, "id").as_str().unwrap(),
+        id: read::text_at(case, "id")?,
         drift,
         failure: None,
     };
-    let expected = dict(field(case, "output"));
-    let actual = fields_mut(actual);
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the replay constructs this snapshot and its fields"
-    )]
-    match field(case, "call").as_str().unwrap() {
+    let expected = read::dict_at(case, "output")?;
+    let actual = dict_mut(actual).map_err(in_computed)?;
+    let args = read::dict_at(case, "input")?;
+    match read::text_at(case, "call")? {
         "stroke.launch" => {
-            let args = dict(field(case, "input"));
-            let input = stroke_input(dict(field(args, "input")));
-            let request = impact_request(&input, execution(dict(field(args, "execution"))), true);
+            let input = recorded_input(args)?;
+            let request = impact_request(&input, recorded_execution(args)?, true);
             crate::corpus::physics::impact::compare_launch_rounding(
                 case,
                 expected,
@@ -856,37 +732,24 @@ fn check_derived_fields(
                 world.ground(),
                 drift,
             )?;
-            checks.launch(expected, actual, true);
+            checks.launch(expected, actual, true)?;
         }
         "stroke.play" => {
-            let expected_shot = dict(field(expected, "playback"));
+            let expected_shot = read::dict_at(expected, "playback")?;
             if !model_departure {
-                #[allow(
-                    clippy::unwrap_used,
-                    reason = "the replay constructs this snapshot and its fields"
-                )]
-                let mut outcome =
-                    std::mem::replace(actual.get_mut("outcome").unwrap(), Variant::Nil);
+                let mut outcome = std::mem::replace(slot(actual, "outcome")?, Variant::Nil);
                 checks.outcome(
-                    dict(field(expected, "outcome")),
-                    fields_mut(&mut outcome),
+                    read::dict_at(expected, "outcome")?,
+                    dict_mut(&mut outcome).map_err(|error| in_computed(error.within("outcome")))?,
                     expected_shot,
-                    dict(field(actual, "playback")),
-                );
-                #[allow(
-                    clippy::unwrap_used,
-                    reason = "the replay constructs this snapshot and its fields"
-                )]
-                let () = *actual.get_mut("outcome").unwrap() = outcome;
+                    read::dict_at(actual, "playback").map_err(in_computed)?,
+                )?;
+                *slot(actual, "outcome")? = outcome;
             }
-            let args = dict(field(case, "input"));
-            let input = stroke_input(dict(field(args, "input")));
-            let request = impact_request(&input, execution(dict(field(args, "execution"))), true);
-            #[allow(
-                clippy::unwrap_used,
-                reason = "the replay constructs this snapshot and its fields"
-            )]
-            let playback = fields_mut(actual.get_mut("playback").unwrap());
+            let input = recorded_input(args)?;
+            let request = impact_request(&input, recorded_execution(args)?, true);
+            let playback = dict_mut(slot(actual, "playback")?)
+                .map_err(|error| in_computed(error.within("playback")))?;
             crate::corpus::physics::impact::compare_shot_launch(
                 expected_shot,
                 playback,
@@ -899,15 +762,13 @@ fn check_derived_fields(
                         world.ground(),
                         drift,
                     )?;
-                    checks.launch(expected, actual, false);
-                    Ok(())
+                    checks.launch(expected, actual, false)
                 },
             )?;
         }
         "stroke.preview" => {
-            let args = dict(field(case, "input"));
-            let input = stroke_input(dict(field(args, "input")));
-            let target = vector3(field(args, "target"));
+            let input = recorded_input(args)?;
+            let target = read::input_at(args, "target", read::vec3)?;
             for (key, height) in [
                 ("carry_m", input.ball_position().y),
                 (
@@ -925,7 +786,7 @@ fn check_derived_fields(
                     key,
                     "descent crossing after accumulated height rounding",
                     |_, carry| height_crossing_bound(&input, world, height, carry),
-                );
+                )?;
             }
         }
         _ => {}
@@ -938,9 +799,8 @@ pub(in crate::corpus) fn run(
     course: Option<&Course>,
     drift: bool,
 ) -> Result<Variant, String> {
-    let args = dict(field(case, "input"));
-    let world = crate::corpus::world::world(dict(field(args, "world")), course)?;
-    let mut actual = replay(case, &world, &mut NoProbe);
+    let world = recorded_world(read::dict_at(case, "input")?, course)?;
+    let mut actual = replay(case, &world, &mut NoProbe)?;
     check_derived_fields(case, &world, &mut actual, drift, false)?;
     Ok(actual)
 }
@@ -954,32 +814,24 @@ pub(in crate::corpus) fn run_with_model(
 ) -> Result<crate::tolerance::CaseOutcome, String> {
     use crate::tolerance::CaseOutcome;
 
-    let call = field(case, "call").as_str();
+    let call = read::text_at(case, "call")?;
     let has_operands =
-        call == Some("stroke.preview") && dict(field(case, "output")).get("operands").is_some();
-    if call != Some("stroke.play") && !has_operands {
+        call == "stroke.preview" && read::dict_at(case, "output")?.get("operands").is_some();
+    if call != "stroke.play" && !has_operands {
         return run(case, course, drift).map(Into::into);
     }
-    let args = dict(field(case, "input"));
-    let world = crate::corpus::world::world(dict(field(args, "world")), course)?;
+    let world = recorded_world(read::dict_at(case, "input")?, course)?;
     if has_operands {
-        let actual = replay(case, &world, &mut NoProbe);
+        let actual = replay(case, &world, &mut NoProbe)?;
         return super::preview::compare(case, &world, limits, actual, drift).map(Into::into);
     }
-    let mut outcome = versions.run(|probe| Ok(replay(case, &world, probe)))?;
-    match &mut outcome {
-        CaseOutcome::Compared { actual, .. } => {
-            check_derived_fields(case, &world, actual, drift, false)?;
-        }
-        CaseOutcome::ModelDeparture { actual, .. } => {
-            check_derived_fields(case, &world, actual, drift, true)?;
-        }
-        #[allow(
-            clippy::unreachable,
-            reason = "the replay constructs this snapshot and its fields"
-        )]
-        _ => unreachable!("a replay produces a comparison"),
-    }
+    let mut outcome = versions.run(|probe| replay(case, &world, probe))?;
+    let (actual, model_departure) = match &mut outcome {
+        CaseOutcome::Compared { actual, .. } => (actual, false),
+        CaseOutcome::ModelDeparture { actual, .. } => (actual, true),
+        _ => return Err("a model replay produced neither a comparison nor a departure".into()),
+    };
+    check_derived_fields(case, &world, actual, drift, model_departure)?;
     Ok(outcome)
 }
 
@@ -992,10 +844,10 @@ pub(in crate::corpus) fn replay_from_launch(
 ) -> Result<crate::tolerance::CaseOutcome, String> {
     use crate::tolerance::CaseOutcome;
 
-    let args = dict(field(case, "input"));
-    let world = crate::corpus::world::world(dict(field(args, "world")), course)?;
-    let input = stroke_input(dict(field(args, "input")));
-    let execution = execution(dict(field(args, "execution")));
+    let args = read::dict_at(case, "input")?;
+    let world = recorded_world(args, course)?;
+    let input = recorded_input(args)?;
+    let execution = recorded_execution(args)?;
     let mut outcome = versions.run(|probe| {
         let result = stroke::play_with_simulation(
             &input,
@@ -1032,32 +884,20 @@ pub(in crate::corpus) fn replay_from_launch(
     })?;
     if let CaseOutcome::Compared { actual, .. } = &mut outcome {
         let mut checks = DerivedChecks {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "precision preflight checks the required fields before replay"
-            )]
-            id: field(case, "id").as_str().unwrap(),
+            id: read::text_at(case, "id")?,
             drift: false,
             failure: None,
         };
-        let expected = dict(field(case, "output"));
-        let actual = fields_mut(actual);
-        #[allow(
-            clippy::unwrap_used,
-            reason = "the replay constructs this snapshot and its fields"
-        )]
-        let mut interpreted = std::mem::replace(actual.get_mut("outcome").unwrap(), Variant::Nil);
+        let expected = read::dict_at(case, "output")?;
+        let actual = dict_mut(actual).map_err(in_computed)?;
+        let mut interpreted = std::mem::replace(slot(actual, "outcome")?, Variant::Nil);
         checks.outcome(
-            dict(field(expected, "outcome")),
-            fields_mut(&mut interpreted),
-            dict(field(expected, "playback")),
-            dict(field(actual, "playback")),
-        );
-        #[allow(
-            clippy::unwrap_used,
-            reason = "the replay constructs this snapshot and its fields"
-        )]
-        let () = *actual.get_mut("outcome").unwrap() = interpreted;
+            read::dict_at(expected, "outcome")?,
+            dict_mut(&mut interpreted).map_err(|error| in_computed(error.within("outcome")))?,
+            read::dict_at(expected, "playback")?,
+            read::dict_at(actual, "playback").map_err(in_computed)?,
+        )?;
+        *slot(actual, "outcome")? = interpreted;
         if let Some(failure) = checks.failure {
             return Err(failure);
         }
@@ -1067,6 +907,10 @@ pub(in crate::corpus) fn replay_from_launch(
 
 #[cfg(test)]
 mod tests {
+    use golf_sim_base::{ClubId, Surface};
+    use golf_sim_conditions::lies::Sit;
+    use golf_sim_stroke::delivery::DeliveryInput;
+
     use super::*;
 
     #[test]
@@ -1079,12 +923,16 @@ mod tests {
                 drift,
                 failure: None,
             };
-            assert!(!checks.repeated_point(
-                dict(&expected),
-                fields_mut(&mut actual),
-                "rest",
-                [Vec3::ZERO; 2],
-            ));
+            assert!(
+                !checks
+                    .repeated_point(
+                        read::dict(&expected).unwrap(),
+                        dict_mut(&mut actual).unwrap(),
+                        "rest",
+                        [Vec3::ZERO; 2],
+                    )
+                    .unwrap()
+            );
             assert!(
                 checks
                     .failure
@@ -1126,13 +974,15 @@ mod tests {
             drift: false,
             failure: None,
         };
-        checks.try_number(
-            dict(&expected),
-            fields_mut(&mut actual),
-            "carry_m",
-            "descent crossing",
-            |_, carry| height_crossing_bound(&input, &world, 0.0, carry),
-        );
+        checks
+            .try_number(
+                read::dict(&expected).unwrap(),
+                dict_mut(&mut actual).unwrap(),
+                "carry_m",
+                "descent crossing",
+                |_, carry| height_crossing_bound(&input, &world, 0.0, carry),
+            )
+            .unwrap();
         assert!(
             checks
                 .failure
@@ -1150,14 +1000,19 @@ mod tests {
             drift: false,
             failure: None,
         };
-        checks.number(
-            dict(&expected),
-            fields_mut(&mut actual),
-            "carry_m",
-            "descent crossing",
-            |_, _| 0.25,
+        checks
+            .number(
+                read::dict(&expected).unwrap(),
+                dict_mut(&mut actual).unwrap(),
+                "carry_m",
+                "descent crossing",
+                |_, _| 0.25,
+            )
+            .unwrap();
+        assert_eq!(
+            read::real_at(read::dict(&actual).unwrap(), "carry_m").unwrap(),
+            3.0
         );
-        assert_eq!(number(dict(&actual), "carry_m"), 3.0);
         assert_eq!(
             checks.failure.as_deref(),
             Some("carry_m: 1.000000e0 exceeds 2.500000e-1 (descent crossing)")

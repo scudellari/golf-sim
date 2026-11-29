@@ -59,7 +59,7 @@ fn address_lie(lie: &Dict) -> Read<AddressLie> {
     })
 }
 
-fn delivery_input(input: &Dict) -> Read<DeliveryInput> {
+pub(super) fn delivery_input(input: &Dict) -> Read<DeliveryInput> {
     Ok(DeliveryInput {
         club: read::at(input, "club_id", |name| {
             let name = read::text(name)?;
