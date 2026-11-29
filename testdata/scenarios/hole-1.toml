@@ -19,42 +19,42 @@ timing_fault = 0.0
 [[actions]]
 
 [actions.stroke]
-aim_at = [450.9799144178279, 24.890627711308277, 72.78595334011796]
+aim_at = [449.72890535000397, 24.866877278851536, 72.51350561749331]
 club = "lw"
 
 [actions.stroke.address]
 swing_length = 0.8999999999999999
 
 [actions.stroke.swing.exact]
-power = 0.878472094966469
+power = 0.8864095557212645
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
 [[actions]]
 
 [actions.stroke]
-aim_at = [322.0776008215794, 25.949796676167534, 54.23652453811143]
+aim_at = [322.19798657572085, 25.94427641142876, 51.902997847905496]
 club = "putter"
 
 [actions.stroke.address]
 swing_length = 0.6999999999999997
 
 [actions.stroke.swing.exact]
-power = 0.6296041038358946
+power = 0.6177217340366509
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
 [[actions]]
 
 [actions.stroke]
-aim_at = [511.5829943461612, 25.827298300190535, 87.45418864519688]
+aim_at = [511.1735670159597, 25.827174617972766, 89.49310037375736]
 club = "putter"
 
 [actions.stroke.address]
-swing_length = 0.4999999999999996
+swing_length = 0.5499999999999996
 
 [actions.stroke.swing.exact]
-power = 0.4037841076122855
+power = 0.4210873152298012
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
@@ -63,7 +63,7 @@ score = 4
 
 [[expected.strokes]]
 end = "at_rest"
-rest = [351.0337609908433, 24.91196596652259, 76.06717493422714]
+rest = [349.8153411716394, 24.88821553406585, 76.67039065028214]
 
 [expected.strokes.lie]
 sit = "normal"
@@ -71,7 +71,7 @@ surface = "fairway"
 
 [[expected.strokes]]
 end = "at_rest"
-rest = [419.84347733621127, 25.971132942023587, 75.25635777545529]
+rest = [419.4211894926459, 25.96561391555864, 75.3048955182744]
 
 [expected.strokes.lie]
 sit = "normal"
@@ -79,7 +79,7 @@ surface = "green"
 
 [[expected.strokes]]
 end = "at_rest"
-rest = [412.5201210580528, 25.84863332283424, 73.79596270241122]
+rest = [412.4208511666116, 25.84850962758303, 73.74822462391681]
 
 [expected.strokes.lie]
 sit = "normal"
@@ -87,7 +87,7 @@ surface = "green"
 
 [[expected.strokes]]
 end = "holed"
-rest = [414.0, 25.814289694824218, 74.0]
+rest = [414.0, 25.72995969482422, 74.0]
 
 [expected.strokes.lie]
 sit = "normal"

@@ -31,7 +31,7 @@ fn legal_boundary_counts_touching_as_in_bounds() {
     assert!(!legal.out_of_bounds(obstruction, 0.125));
     assert!(!legal.out_of_bounds(Vec3::new(190.0, 25.0, 256.0), 0.0));
 
-    let beyond_property = Vec3::new(516.125, 25.0, 256.0);
+    let beyond_property = Vec3::new(524.125, 25.0, 256.0);
     assert!(legal.out_of_bounds(beyond_property, 0.124));
     assert!(!legal.out_of_bounds(beyond_property, 0.125));
 

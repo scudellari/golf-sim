@@ -680,7 +680,7 @@ fn build_synthetic_course(
     let payload = object([
         ("format", "links-lab-course".into()),
         ("format_version", 1.into()),
-        ("bake_version", "0.6.0".into()),
+        ("bake_version", "0.9.0".into()),
         (
             "course",
             object([

@@ -12,6 +12,7 @@ An ADR records one decision that shapes the core. It says what was decided, why,
 | [0004](0004-checked-against-measured-golf-not-the-earlier-implementation-s-bits.md) | Checked against measured golf, not against the earlier implementation's bits | Accepted | 2026-11-26 |
 | [0005](0005-tests-and-agents-state-a-swing-or-use-a-seeded-profile.md) | Tests and agents state a swing exactly or use a seeded skill profile | Accepted | 2026-11-26 |
 | [0006](0006-every-result-can-be-replayed-and-explained.md) | Every result can be replayed and explained | Accepted | 2026-11-26 |
+| [0007](0007-one-bake-version-the-reference-baker-writes.md) | One bake version, the one the reference baker writes | Accepted | 2026-11-29 |
 
 ## When to write one
 

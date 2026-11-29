@@ -96,9 +96,13 @@ fn course_with_grass(
     *material.get_mut("kind").unwrap() = surface.name().into();
     *material.get_mut("grass_height_m").unwrap() = height_m.into();
     if let Some(density) = density {
-        let mut fields = material.entries().to_vec();
-        fields.push(("grass_density".into(), density.into()));
-        *material = Dict::new(fields);
+        if let Some(baked) = material.get_mut("grass_density") {
+            *baked = density.into();
+        } else {
+            let mut fields = material.entries().to_vec();
+            fields.push(("grass_density".into(), density.into()));
+            *material = Dict::new(fields);
+        }
     }
     let Variant::Dict(property) = payload.get_mut("property").unwrap() else {
         panic!("expected a property dictionary");

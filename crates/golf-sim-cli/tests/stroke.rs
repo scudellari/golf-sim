@@ -51,7 +51,7 @@ fn checks_the_course_and_plays_a_drive_through_run() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "test-course 82b40c2b1d877f0d5a28c48efdd2179e79e4be3ef664b69ec0f7b2e3569072eb 3 holes\n"
+        "test-course 7fafefcdd32e7d98af741c4c2d474dc0e7b2b22c718dce950c12fef3151d3378 3 holes\n"
     );
 }
 

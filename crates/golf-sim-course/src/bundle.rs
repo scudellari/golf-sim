@@ -19,7 +19,7 @@ use crate::{
 
 const FORMAT: &str = "links-lab-course";
 const FORMAT_VERSION: i64 = 1;
-const BAKE_VERSION: &str = "0.6.0";
+const BAKE_VERSION: &str = "0.9.0";
 
 pub(crate) fn open(dir: &Path) -> Result<Arc<Course>, Error> {
     let manifest = Manifest::read(dir)?;

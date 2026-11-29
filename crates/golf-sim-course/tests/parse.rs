@@ -96,7 +96,7 @@ fn renamed_and_mistyped_keys_report_their_full_path() {
     *tee = Variant::Dict(Dict::new(entries));
     let bytes = variant::encode(&payload).unwrap();
     let dir = TempBundle::new();
-    write_bundle(&dir.0, &bytes, "0.6.0", &sha256_hex(&bytes));
+    write_bundle(&dir.0, &bytes, "0.9.0", &sha256_hex(&bytes));
 
     let error = Course::open(&dir.0).unwrap_err();
     assert!(matches!(&error, Error::MissingKey { path } if path == "holes[2].tees[0].position"));
@@ -122,9 +122,11 @@ fn versions_and_manifest_revision_are_checked() {
     ));
 
     *dict_field(&mut payload, "format_version") = 1_i64.into();
-    *dict_field(&mut payload, "bake_version") = "99.0.0".into();
-    let error = Course::parse(&variant::encode(&payload).unwrap()).unwrap_err();
-    assert!(matches!(error, Error::Malformed { path, .. } if path == "bake_version"));
+    for retired_or_unknown in ["0.6.0", "99.0.0"] {
+        *dict_field(&mut payload, "bake_version") = retired_or_unknown.into();
+        let error = Course::parse(&variant::encode(&payload).unwrap()).unwrap_err();
+        assert!(matches!(error, Error::Malformed { path, .. } if path == "bake_version"));
+    }
 
     let source = bundle_dir();
     let bytes = Manifest::read(&source)
@@ -132,11 +134,15 @@ fn versions_and_manifest_revision_are_checked() {
         .read_payload(&source)
         .unwrap();
     let dir = TempBundle::new();
-    write_bundle(&dir.0, &bytes, "99.0.0", &sha256_hex(&bytes));
-    let error = Course::open(&dir.0).unwrap_err();
-    assert!(matches!(error, Error::Malformed { path, .. } if path == "manifest.json.bake_version"));
+    for retired_or_unknown in ["0.6.0", "99.0.0"] {
+        write_bundle(&dir.0, &bytes, retired_or_unknown, &sha256_hex(&bytes));
+        let error = Course::open(&dir.0).unwrap_err();
+        assert!(
+            matches!(error, Error::Malformed { path, .. } if path == "manifest.json.bake_version")
+        );
+    }
 
-    write_bundle(&dir.0, &bytes, "0.6.0", &"0".repeat(64));
+    write_bundle(&dir.0, &bytes, "0.9.0", &"0".repeat(64));
     assert!(matches!(
         Course::open(&dir.0),
         Err(Error::RevisionMismatch { .. })
