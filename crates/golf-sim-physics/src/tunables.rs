@@ -3,7 +3,7 @@
 use crate::values::{BallSpec, ClubCategory, ClubSpec, ObstacleKind};
 use golf_sim_base::{ClubId, Real, Surface, num::deg_to_rad};
 
-pub const VERSION: &str = "0.12.0";
+pub const VERSION: &str = "0.13.0";
 
 // Constants
 
@@ -205,7 +205,9 @@ pub const FAIRWAY_STIMP_M: Real = 1.46776;
 pub const PITCH_DEPTH_PER_MPS: Real = 5.9e-4;
 pub const PITCH_MOISTURE_GAIN: Real = 1.0;
 pub const CUP_RADIUS_M: Real = 0.053975;
-pub const CUP_DEPTH_M: Real = 0.1016;
+// The liner's floor: a 4 in liner set 1 in below the surface.
+pub const CUP_DEPTH_M: Real = 0.127;
+pub const CUP_LINER_WALL_M: Real = 0.0015;
 pub const CUP_CAPTURE_SPEED: Real = 1.626;
 pub const CUP_CAPTURE_EXPONENT: Real = 1.02;
 pub const CUP_CAPTURE_MAX_SLOPE_RAD: Real = Real::to_radians(5.0);

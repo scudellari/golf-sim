@@ -1,7 +1,7 @@
 //! Advances a launch through flight, contact and rest on one stroke clock.
 
 use golf_sim_base::{
-    Real, Surface, Vec3, fm, log,
+    Real, Surface, Vec2, Vec3, fm, log,
     num::{lerpf, smoothstep},
     trace::{Phase as TracePhase, Probe, Source},
 };
@@ -56,7 +56,12 @@ pub struct Checkpoint {
 enum Phase {
     Flight,
     Ground(roll::Air),
-    CupDrop { started: Real, from: Vec3, to: Vec3 },
+    CupDrop {
+        started: Real,
+        from: Vec3,
+        to: Vec3,
+        speed: Real,
+    },
     Done,
 }
 
@@ -264,11 +269,17 @@ fn integrate<P: Probe>(
                 };
                 stroke.ground_step(air, (dt * options.step_scale).min(remaining), probe);
             }
-            Phase::CupDrop { started, from, to } => {
+            Phase::CupDrop {
+                started,
+                from,
+                to,
+                speed,
+            } => {
                 stroke.cup_drop_step(
                     started,
                     from,
                     to,
+                    speed,
                     (t::FLIGHT_DT * options.step_scale).min(remaining),
                     probe,
                 );
@@ -421,7 +432,7 @@ impl Run<'_> {
             self.touch_down(probe);
         } else if cup_fraction == fraction {
             if self.cup_entered {
-                self.hole_out(probe);
+                self.start_cup_drop(probe);
             } else {
                 self.cup_entered = true;
                 self.emit(EventKind::CupEntry);
@@ -812,10 +823,15 @@ impl Run<'_> {
     fn start_cup_drop(&mut self, probe: &mut impl Probe) {
         let cup = self.cup.expect("capture requires a cup");
         let mut to = cup.position;
-        to.y -= self.ball.radius_m;
+        to.y += self.ball.radius_m - t::CUP_DEPTH_M;
         if cup.flagstick_in {
-            let side = xz(self.position - cup.position).normalized()
-                * ((t::CUP_RADIUS_M + t::FLAGSTICK_RADIUS_M) * 0.5);
+            // Midway between the stick and the liner's inner wall, so it touches neither.
+            let mut side = xz(self.position - cup.position).normalized();
+            if side == Vec2::ZERO {
+                side = Vec2::new(1.0, 0.0);
+            }
+            let side =
+                side * ((t::CUP_RADIUS_M - t::CUP_LINER_WALL_M + t::FLAGSTICK_RADIUS_M) * 0.5);
             to.x += side.x;
             to.z += side.y;
         }
@@ -824,6 +840,7 @@ impl Run<'_> {
             started: self.time,
             from: self.position,
             to,
+            speed: (-self.velocity.y).max(0.0),
         };
     }
 
@@ -832,17 +849,24 @@ impl Run<'_> {
         started: Real,
         from: Vec3,
         to: Vec3,
+        speed: Real,
         dt: Real,
         probe: &mut impl Probe,
     ) {
         let _span = log::cup().entered();
-        // The capture curve already accounts for the rim, so only solids can interrupt the drop.
+        // The capture curve already accounts for the rim, so only solids can interrupt the fall to
+        // the floor. A ball holed from the air keeps the downward speed it fell in with.
         let elapsed = self.time - started;
-        let duration = fm::sqrt(2.0 * (from.y - to.y).max(0.0) / t::GRAVITY);
+        let fall = (from.y - to.y).max(0.0);
+        let duration = (fm::sqrt(speed * speed + 2.0 * t::GRAVITY * fall) - speed) / t::GRAVITY;
         let next = (elapsed + dt).min(duration);
         let fraction = if duration > 0.0 { next / duration } else { 1.0 };
         let mut point = from.lerp(to, fraction);
-        point.y = from.y - 0.5 * t::GRAVITY * next * next;
+        point.y = if next == duration {
+            to.y
+        } else {
+            from.y - speed * next - 0.5 * t::GRAVITY * next * next
+        };
         self.velocity = (point - self.position) / (next - elapsed).max(1e-9);
         if let Some(hit) = self.first_obstacle(point, false) {
             self.position = self.position.lerp(point, hit.fraction);
