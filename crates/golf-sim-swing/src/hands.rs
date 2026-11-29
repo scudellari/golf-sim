@@ -4,7 +4,7 @@ use golf_sim_base::{Real, Seed, Vec2, fm, num::roundi, seed::SeedStream};
 
 use crate::{
     execution::Execution,
-    session::SwingSession,
+    session::{SwingSession, after, micros},
     spec::{StrikeMode, SwingSpec},
 };
 
@@ -84,7 +84,9 @@ pub fn exact(spec: &SwingSpec, swing: Swing, start_usec: i64) -> Execution {
     };
     let timing_error_s = timing_fault * window_s;
     // The meter stamps the power press and the ring's close separately.
-    let impact_usec = start_usec + micros(backswing_s) + micros(ring_s) + micros(timing_error_s);
+    let impact_usec = [backswing_s, ring_s, timing_error_s]
+        .into_iter()
+        .fold(start_usec, after);
     Execution {
         power,
         timing_error_s,
@@ -115,7 +117,7 @@ pub fn skill(
     let cap_usec = micros(spec.power_cap / spec.meter_rate_per_s);
     let wanted_power_usec = spec.target_power / spec.meter_rate_per_s * USEC_PER_S;
     let power_usec = roundi(wanted_power_usec + power_error_ms * USEC_PER_MS).clamp(0, cap_usec);
-    let power_stamp = start_usec + power_usec;
+    let power_stamp = start_usec.saturating_add(power_usec);
     if power_usec < cap_usec {
         session.press(power_stamp);
     } else {
@@ -128,7 +130,7 @@ pub fn skill(
         .saturating_add(roundi(timing_error_ms * USEC_PER_MS))
         .max(power_stamp);
     if spec.strike_mode == StrikeMode::Reticle {
-        let until_usec = impact_usec.min(close_usec + micros(spec.timeout_after_s));
+        let until_usec = impact_usec.min(after(close_usec, spec.timeout_after_s));
         let target = Vec2::new(
             wanted_strike_m.x + strike_error_m.x,
             wanted_strike_m.y + strike_error_m.y,
@@ -144,8 +146,4 @@ pub fn skill(
     }
     session.press(impact_usec);
     session.execution().expect("both swing presses resolved")
-}
-
-fn micros(seconds: Real) -> i64 {
-    roundi(seconds * USEC_PER_S)
 }

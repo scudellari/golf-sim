@@ -906,7 +906,9 @@ mod fields {
                 return Err(input.error(key, "expected finite setting"));
             }
         }
-        Ok(())
+        crate::corpus::stroke::delivery::address(input.dict)
+            .map(drop)
+            .map_err(|error| error.within(&input.path).to_string())
     }
 
     fn stroke_input(input: &Fields<'_>) -> Result {

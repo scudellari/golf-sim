@@ -939,8 +939,7 @@ fn legal(input: &Fields<'_>) -> Result {
 
 fn swing_inputs(input: &Fields<'_>, output: &Fields<'_>) -> Result {
     let spec = input.dict("spec")?;
-    spec.code("strike_mode", 2)?;
-    spec.boolean("steer_vertical")?;
+    super::swing::spec(spec.dict).map_err(|error| error.within(&spec.path).to_string())?;
     for key in [
         "drift_bias_m",
         "drift_start_sd_m",
@@ -949,18 +948,6 @@ fn swing_inputs(input: &Fields<'_>, output: &Fields<'_>) -> Result {
     ] {
         spec.vector2(key)?;
     }
-    spec.numbers(&[
-        "target_power",
-        "power_cap",
-        "meter_rate_per_s",
-        "tempo_ratio",
-        "ring_min_s",
-        "ring_max_s",
-        "window_early_s",
-        "window_late_s",
-        "timeout_after_s",
-        "downswing_slide_gain",
-    ])?;
     let time = |fields: &Fields<'_>, key| {
         let stamp = fields.integer(key)?;
         if !(0..=i64::MAX / 2).contains(&stamp) {

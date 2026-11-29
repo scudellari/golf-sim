@@ -3,7 +3,7 @@ use super::{
     rules::choice,
 };
 use golf_sim_base::{
-    Seed, Vec2,
+    Real, Seed, Vec2,
     digest::object,
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
@@ -26,19 +26,30 @@ fn vector(point: Vec2) -> Variant {
     })
 }
 
-fn spec(input: &Dict) -> Read<SwingSpec> {
-    let number = |key| read::real_at(input, key);
+// A swing lasts seconds. The reference records a meter rate of 1/1.1 per second, a cap of 1.1,
+// a tempo ratio of 2 or 3, rings from 0.2 to 0.42 s, and windows and a timeout under half a
+// second. These ranges sit far outside that, and inside them every stamp a session derives
+// stays far inside its microsecond clock.
+pub(super) const MAX_POWER: Real = 2.0;
+const MAX_DURATION_S: Real = 10.0;
+const METER_RATES_PER_S: [Real; 2] = [0.1, 10.0];
+const TEMPO_RATIOS: [Real; 2] = [0.5, 10.0];
+
+pub(super) fn spec(input: &Dict) -> Read<SwingSpec> {
+    let within = |key, [min, max]: [Real; 2]| read::real_within_at(input, key, min, max);
+    let power = |key| within(key, [0.0, MAX_POWER]);
+    let duration = |key| within(key, [0.0, MAX_DURATION_S]);
     let vec2 = |key| read::vec2_at(input, key);
     Ok(SwingSpec {
-        target_power: number("target_power")?,
-        power_cap: number("power_cap")?,
-        meter_rate_per_s: number("meter_rate_per_s")?,
-        tempo_ratio: number("tempo_ratio")?,
-        ring_min_s: number("ring_min_s")?,
-        ring_max_s: number("ring_max_s")?,
-        window_early_s: number("window_early_s")?,
-        window_late_s: number("window_late_s")?,
-        timeout_after_s: number("timeout_after_s")?,
+        target_power: power("target_power")?,
+        power_cap: power("power_cap")?,
+        meter_rate_per_s: within("meter_rate_per_s", METER_RATES_PER_S)?,
+        tempo_ratio: within("tempo_ratio", TEMPO_RATIOS)?,
+        ring_min_s: duration("ring_min_s")?,
+        ring_max_s: duration("ring_max_s")?,
+        window_early_s: duration("window_early_s")?,
+        window_late_s: duration("window_late_s")?,
+        timeout_after_s: duration("timeout_after_s")?,
         strike_mode: read::at(input, "strike_mode", |code| {
             choice(&[StrikeMode::Reticle, StrikeMode::None], code)
         })?,
@@ -46,7 +57,7 @@ fn spec(input: &Dict) -> Read<SwingSpec> {
         drift_start_sd_m: vec2("drift_start_sd_m")?,
         drift_slide_sd_mps: vec2("drift_slide_sd_mps")?,
         steer_vertical: read::boolean_at(input, "steer_vertical")?,
-        downswing_slide_gain: number("downswing_slide_gain")?,
+        downswing_slide_gain: read::real_at(input, "downswing_slide_gain")?,
         wobble_m: vec2("wobble_m")?,
     })
 }

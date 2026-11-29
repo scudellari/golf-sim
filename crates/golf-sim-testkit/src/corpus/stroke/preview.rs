@@ -24,6 +24,7 @@ use crate::{
     tolerance::Layer,
 };
 
+use super::delivery;
 use super::facade::{
     DerivedChecks, dict_mut, horizontal, impact_request, in_computed, launch_snapshot, magnitude,
     recorded_input, slot, vector,
@@ -785,10 +786,9 @@ pub(super) fn compare(
         &launch,
         launch_ok,
     )?;
-    let baseline = read::input_at(args, "stock_address", |address| {
-        read::nullable(address, read::dict)
+    let baseline = read::input_at(args, "stock_address", |value| {
+        read::nullable(value, |value| delivery::address(read::dict(value)?))
     })?
-    .map(Address::from_dict)
     .unwrap_or_else(|| stroke::stock(input.delivery.club));
     checks.hints(&input, baseline, &standard)?;
     checks.compare_other_fields()?;

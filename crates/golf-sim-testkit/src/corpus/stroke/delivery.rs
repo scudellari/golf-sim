@@ -6,7 +6,7 @@ use golf_sim_base::{
 };
 use golf_sim_conditions::lies::{AddressLie, BallLie, DivotLie, Sit};
 use golf_sim_stroke::{
-    address::Address,
+    address::{Address, Setting},
     delivery::{self, BuiltDelivery, DeliveryInput},
 };
 use golf_sim_swing::execution::Execution;
@@ -14,6 +14,7 @@ use golf_sim_swing::execution::Execution;
 use crate::corpus::{
     read::{self, FieldError, Read},
     rules::choice,
+    swing,
 };
 
 fn surface(record: &Dict, name: &str) -> Read<Surface> {
@@ -46,6 +47,16 @@ fn ball_lie(ball: &Dict) -> Read<BallLie> {
     })
 }
 
+/// An address as the core reads it, once its swing length is known to be a share of the meter,
+/// which keeps the swing it sets inside the swing clock.
+pub(in crate::corpus) fn address(dict: &Dict) -> Read<Address> {
+    let key = Setting::SwingLength.key();
+    if dict.get(key).is_some() {
+        read::real_within_at(dict, key, 0.0, swing::MAX_POWER)?;
+    }
+    Ok(Address::from_dict(dict))
+}
+
 fn address_lie(lie: &Dict) -> Read<AddressLie> {
     let number = |name| read::real_at(lie, name);
     Ok(AddressLie {
@@ -66,7 +77,7 @@ pub(super) fn delivery_input(input: &Dict) -> Read<DeliveryInput> {
             ClubId::from_name(name)
                 .ok_or_else(|| FieldError::new("", format!("unknown club {name:?}")))
         })?,
-        address: Address::from_dict(read::dict_at(input, "address")?),
+        address: read::at(input, "address", |value| address(read::dict(value)?))?,
         lie: read::at(input, "lie", |lie| address_lie(read::dict(lie)?))?,
         attempt_seed: Seed(read::integer_at(input, "attempt_seed")?),
     })

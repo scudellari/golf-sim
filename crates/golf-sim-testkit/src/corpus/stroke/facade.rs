@@ -17,7 +17,7 @@ use golf_sim_physics::{
     values::{Launch, ShotRequest, ShotResult},
 };
 use golf_sim_stroke::{
-    address::{Address, Assists},
+    address::Assists,
     delivery,
     results::{DropResult, Preview, StrokeResult},
     stroke::{self, StrokeInput},
@@ -27,7 +27,7 @@ use golf_sim_swing::{
     spec::{StrikeMode, SwingSpec},
 };
 
-use super::delivery::delivery_input;
+use super::delivery::{address, delivery_input};
 use crate::corpus::{
     read::{self, FieldError, Read},
     rules::choice,
@@ -315,10 +315,9 @@ fn replay(case: &Dict, world: &World<'_>, probe: &mut impl Probe) -> Result<Vari
                 "stroke.play" => stroke_snapshot(&stroke::play(&input, execution()?, world, probe)),
                 "stroke.preview" => {
                     let target = read::input_at(args, "target", read::vec3)?;
-                    let stock = read::input_at(args, "stock_address", |address| {
-                        read::nullable(address, read::dict)
-                    })?
-                    .map(Address::from_dict);
+                    let stock = read::input_at(args, "stock_address", |value| {
+                        read::nullable(value, |value| address(read::dict(value)?))
+                    })?;
                     preview_snapshot(&stroke::preview(
                         &input,
                         world,

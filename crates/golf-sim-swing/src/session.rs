@@ -61,7 +61,7 @@ struct PowerPress {
 
 impl PowerPress {
     fn close_usec(self) -> i64 {
-        self.usec + micros(self.ring_s)
+        after(self.usec, self.ring_s)
     }
 }
 
@@ -123,7 +123,7 @@ impl SwingSession {
             target_power: spec.target_power,
             power_cap: spec.power_cap,
             meter: self.meter_at(time_usec),
-            ring_s: spec.ring_for_backswing(seconds(time_usec - self.start_usec)),
+            ring_s: spec.ring_for_backswing(between(self.start_usec, time_usec)),
             ring_min_s: spec.ring_min_s,
             ring_max_s: spec.ring_max_s,
             window_early_s: spec.window_early_s,
@@ -142,14 +142,14 @@ impl SwingSession {
             view.ring_s = power.ring_s;
             if let Some(execution) = self.judge(power, impact) {
                 view.phase = Phase::Done;
-                view.since_power_s = seconds(execution.impact_usec - power.usec);
-                view.since_impact_s = seconds(time_usec - execution.impact_usec).max(0.0);
+                view.since_power_s = between(power.usec, execution.impact_usec);
+                view.since_impact_s = between(execution.impact_usec, time_usec).max(0.0);
                 view.reticle_m = execution.strike_m.unwrap_or(Vec2::ZERO);
                 view.timing_error_s = execution.timing_error_s;
                 view.timed_out = execution.timed_out;
             } else {
                 view.phase = Phase::Downswing;
-                view.since_power_s = seconds(time_usec - power.usec);
+                view.since_power_s = between(power.usec, time_usec);
                 view.reticle_m = self.reticle(time_usec, Some(power)).unwrap_or(Vec2::ZERO);
             }
         } else {
@@ -164,7 +164,7 @@ impl SwingSession {
     }
 
     fn meter_at(&self, time_usec: i64) -> Real {
-        let elapsed_s = seconds(time_usec - self.start_usec);
+        let elapsed_s = between(self.start_usec, time_usec);
         clampf(
             elapsed_s * self.spec.meter_rate_per_s,
             0.0,
@@ -173,7 +173,10 @@ impl SwingSession {
     }
 
     fn power_press(&self) -> Option<(PowerPress, Option<i64>)> {
-        let cap_usec = self.start_usec + micros(self.spec.power_cap / self.spec.meter_rate_per_s);
+        let cap_usec = after(
+            self.start_usec,
+            self.spec.power_cap / self.spec.meter_rate_per_s,
+        );
         let (usec, meter, next_press) = match self.presses.as_slice() {
             [first, rest @ ..] if *first < cap_usec => {
                 (*first, self.meter_at(*first), rest.first().copied())
@@ -183,7 +186,7 @@ impl SwingSession {
             }
             _ => return None,
         };
-        let backswing_s = seconds(usec - self.start_usec);
+        let backswing_s = between(self.start_usec, usec);
         let ring_s = self.spec.ring_for_backswing(backswing_s);
         Some((
             PowerPress {
@@ -196,7 +199,7 @@ impl SwingSession {
     }
 
     fn impact(&self, power: PowerPress, press: Option<i64>) -> Option<(i64, bool)> {
-        let timeout_usec = power.close_usec() + micros(self.spec.timeout_after_s);
+        let timeout_usec = after(power.close_usec(), self.spec.timeout_after_s);
         if let Some(press) = press.filter(|&stamp| stamp < timeout_usec) {
             Some((press, false))
         } else {
@@ -206,7 +209,7 @@ impl SwingSession {
 
     fn judge(&self, power: PowerPress, press: Option<i64>) -> Option<Execution> {
         let (impact_usec, timed_out) = self.impact(power, press)?;
-        let timing_error_s = seconds(impact_usec - power.close_usec());
+        let timing_error_s = between(power.close_usec(), impact_usec);
         let window_s = if timing_error_s > 0.0 {
             self.spec.window_late_s
         } else {
@@ -219,7 +222,7 @@ impl SwingSession {
             timed_out,
             strike_m: self.reticle(impact_usec, Some(power)),
             impact_usec,
-            backswing_s: seconds(power.usec - self.start_usec),
+            backswing_s: between(self.start_usec, power.usec),
             ring_s: power.ring_s,
         })
     }
@@ -228,12 +231,12 @@ impl SwingSession {
         if self.spec.strike_mode == StrikeMode::None {
             return None;
         }
-        let elapsed_s = seconds(time_usec - self.start_usec).max(0.0);
+        let elapsed_s = between(self.start_usec, time_usec).max(0.0);
         let mut slide_s = elapsed_s;
         if let Some(power) = power.filter(|power| time_usec > power.usec) {
-            let backswing_s = seconds(power.usec - self.start_usec);
+            let backswing_s = between(self.start_usec, power.usec);
             let into_s =
-                seconds(time_usec - power.usec).min(power.ring_s + self.spec.timeout_after_s);
+                between(power.usec, time_usec).min(power.ring_s + self.spec.timeout_after_s);
             slide_s = backswing_s
                 + into_s
                 + (self.spec.downswing_slide_gain - 1.0) * into_s * into_s / (2.0 * power.ring_s);
@@ -254,10 +257,18 @@ impl SwingSession {
     }
 }
 
-fn seconds(usec: i64) -> Real {
-    usec as Real / 1_000_000.0
+const USEC_PER_S: Real = 1_000_000.0;
+
+// The clock saturates at the ends of its range, so no duration a spec or a caller gives can
+// overflow a stamp.
+pub(crate) fn micros(seconds: Real) -> i64 {
+    roundi(seconds * USEC_PER_S)
 }
 
-fn micros(seconds: Real) -> i64 {
-    roundi(seconds * 1_000_000.0)
+pub(crate) fn after(usec: i64, seconds: Real) -> i64 {
+    usec.saturating_add(micros(seconds))
+}
+
+fn between(from_usec: i64, to_usec: i64) -> Real {
+    to_usec.saturating_sub(from_usec) as Real / USEC_PER_S
 }

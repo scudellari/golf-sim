@@ -170,6 +170,19 @@ pub(super) fn real(value: &Variant) -> Read<Real> {
     }
 }
 
+/// A number from `min` to `max`, for a value whose size sets how long a replay runs.
+pub(super) fn real_within(value: &Variant, min: Real, max: Real) -> Read<Real> {
+    let n = real(value)?;
+    if (min..=max).contains(&n) {
+        Ok(n)
+    } else {
+        Err(FieldError::new(
+            "",
+            format!("expected a number from {min} to {max}, found {n}"),
+        ))
+    }
+}
+
 pub(super) fn vec2(value: &Variant) -> Read<Vec2> {
     match value {
         Variant::Vector2(v) => {
@@ -267,6 +280,10 @@ pub(super) fn integer_at(dict: &Dict, key: &str) -> Read<i64> {
 
 pub(super) fn real_at(dict: &Dict, key: &str) -> Read<Real> {
     at(dict, key, real)
+}
+
+pub(super) fn real_within_at(dict: &Dict, key: &str, min: Real, max: Real) -> Read<Real> {
+    at(dict, key, |value| real_within(value, min, max))
 }
 
 pub(super) fn vec2_at(dict: &Dict, key: &str) -> Read<Vec2> {

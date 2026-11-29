@@ -1158,9 +1158,59 @@ mod malformed_cases {
         }
     }
 
+    #[derive(Clone, Copy)]
+    struct Probe<'a> {
+        key: &'a str,
+        call: &'a str,
+        nth: usize,
+        path: &'a [&'a str],
+        replace: &'a dyn Fn(&Variant) -> Variant,
+        field: &'a str,
+    }
+
+    /// Edits each probe's recorded case and checks that the case fails, naming the field.
+    fn fail_each(probes: &[Probe<'_>]) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        fn edit(value: &mut Variant, path: &[&str], replace: &dyn Fn(&Variant) -> Variant) {
+            let Variant::Dict(dict) = value else {
+                panic!("expected a dictionary above {path:?}")
+            };
+            let slot = dict.get_mut(path[0]).unwrap();
+            if path.len() == 1 {
+                *slot = replace(slot);
+            } else {
+                edit(slot, &path[1..], replace);
+            }
+        }
+        for &Probe {
+            key,
+            call,
+            nth,
+            path,
+            replace,
+            field,
+        } in probes
+        {
+            let fixture = root.join(key).join("fixture.bin");
+            let Variant::Dict(header) = corpus::read(&fixture).unwrap() else {
+                unreachable!()
+            };
+            let mut case = Variant::Dict(
+                projection::rows(&header)
+                    .filter(|case| case.get("call").and_then(Variant::as_str) == Some(call))
+                    .nth(nth)
+                    .unwrap()
+                    .clone(),
+            );
+            edit(&mut case, path, replace);
+            let report = run(&fixture, &header, vec![case]).unwrap();
+            assert_eq!(report.failure_count(), 1, "{key} {call} {field}: {report}");
+            assert!(report.to_string().contains(field), "{key} {call}: {report}");
+        }
+    }
+
     #[test]
     fn values_that_would_not_end_a_loop_fail_their_case() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
         let huge = |_: &Variant| Variant::from(1e300);
         let far = |_: &Variant| {
             Variant::Vector3(golf_sim_base::variant::Components {
@@ -1169,14 +1219,6 @@ mod malformed_cases {
             })
         };
         let bigger = |radius: &Variant| Variant::from(read::real(radius).unwrap() + 100.0);
-        struct Probe<'a> {
-            key: &'a str,
-            call: &'a str,
-            nth: usize,
-            path: &'a [&'a str],
-            replace: &'a dyn Fn(&Variant) -> Variant,
-            field: &'a str,
-        }
         let infinite = |_: &Variant| Variant::from(Real::INFINITY);
         let tiny = |_: &Variant| Variant::from(1e-300);
         let lowest = |_: &Variant| Variant::from(-9.2e18);
@@ -1260,42 +1302,88 @@ mod malformed_cases {
                 field: "input.ball.radius_m",
             },
         ];
-        fn edit(value: &mut Variant, path: &[&str], replace: &dyn Fn(&Variant) -> Variant) {
-            let Variant::Dict(dict) = value else {
-                panic!("expected a dictionary above {path:?}")
-            };
-            let slot = dict.get_mut(path[0]).unwrap();
-            if path.len() == 1 {
-                *slot = replace(slot);
-            } else {
-                edit(slot, &path[1..], replace);
-            }
-        }
-        for Probe {
-            key,
-            call,
-            nth,
-            path,
-            replace,
-            field,
-        } in probes
-        {
-            let fixture = root.join(key).join("fixture.bin");
-            let Variant::Dict(header) = corpus::read(&fixture).unwrap() else {
-                unreachable!()
-            };
-            let mut case = Variant::Dict(
-                projection::rows(&header)
-                    .filter(|case| case.get("call").and_then(Variant::as_str) == Some(call))
-                    .nth(nth)
-                    .unwrap()
-                    .clone(),
-            );
-            edit(&mut case, path, replace);
-            let report = run(&fixture, &header, vec![case]).unwrap();
-            assert_eq!(report.failure_count(), 1, "{key} {call} {field}: {report}");
-            assert!(report.to_string().contains(field), "{key} {call}: {report}");
-        }
+        fail_each(&probes);
+    }
+
+    #[test]
+    fn swing_timings_beyond_the_swing_clock_fail_their_case() {
+        let huge = |_: &Variant| Variant::from(1e300);
+        let infinite = |_: &Variant| Variant::from(Real::INFINITY);
+        let tiny = |_: &Variant| Variant::from(1e-300);
+        fail_each(&[
+            Probe {
+                key: "swing/streams",
+                call: "session",
+                nth: 0,
+                path: &["input", "spec", "power_cap"],
+                replace: &infinite,
+                field: "input.spec.power_cap",
+            },
+            Probe {
+                key: "swing/streams",
+                call: "session",
+                nth: 0,
+                path: &["input", "spec", "power_cap"],
+                replace: &huge,
+                field: "input.spec.power_cap",
+            },
+            Probe {
+                key: "swing/streams",
+                call: "session",
+                nth: 0,
+                path: &["input", "spec", "meter_rate_per_s"],
+                replace: &tiny,
+                field: "input.spec.meter_rate_per_s",
+            },
+            Probe {
+                key: "swing/streams",
+                call: "session",
+                nth: 0,
+                path: &["input", "spec", "ring_min_s"],
+                replace: &infinite,
+                field: "input.spec.ring_min_s",
+            },
+            Probe {
+                key: "swing/streams",
+                call: "session",
+                nth: 0,
+                path: &["input", "spec", "ring_min_s"],
+                replace: &huge,
+                field: "input.spec.ring_min_s",
+            },
+            Probe {
+                key: "swing/streams",
+                call: "session",
+                nth: 0,
+                path: &["input", "spec", "timeout_after_s"],
+                replace: &infinite,
+                field: "input.spec.timeout_after_s",
+            },
+            Probe {
+                key: "swing/streams",
+                call: "session",
+                nth: 0,
+                path: &["input", "spec", "timeout_after_s"],
+                replace: &huge,
+                field: "input.spec.timeout_after_s",
+            },
+            Probe {
+                key: "stroke/facade",
+                call: "stroke.preview",
+                nth: 1,
+                path: &["input", "input", "address", "swing_length"],
+                replace: &huge,
+                field: "input.input.address.swing_length",
+            },
+            Probe {
+                key: "stroke/facade",
+                call: "stroke.preview",
+                nth: 2,
+                path: &["input", "stock_address", "swing_length"],
+                replace: &huge,
+                field: "input.stock_address.swing_length",
+            },
+        ]);
     }
 
     #[test]
