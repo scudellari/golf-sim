@@ -11,45 +11,7 @@ use golf_sim_physics::{
     values::{BallSpec, Launch},
 };
 
-fn dict(value: &Variant) -> &Dict {
-    #[allow(
-        clippy::expect_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    value.as_dict().expect("expected dictionary")
-}
-
-fn field<'a>(record: &'a Dict, key: &str) -> &'a Variant {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    record.get(key).unwrap_or_else(|| panic!("missing {key}"))
-}
-
-fn number(record: &Dict, key: &str) -> Real {
-    match field(record, key) {
-        Variant::Float(value) => value.value(),
-        Variant::Int(value) => value.value() as Real,
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        _ => panic!("expected number at {key}"),
-    }
-}
-
-fn vec3(record: &Dict, key: &str) -> Vec3 {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::Vector3(v) = field(record, key) else {
-        panic!("expected Vector3 at {key}");
-    };
-    let [x, y, z] = v.values;
-    Vec3::new(x, y, z)
-}
+use crate::corpus::read::{self, FieldError, Read};
 
 fn vector(v: Vec3) -> Variant {
     Variant::Vector3(Components {
@@ -64,45 +26,60 @@ macro_rules! record {
     };
 }
 
-fn air_sample(value: &Variant) -> AirSample {
-    let d = dict(value);
-    AirSample {
-        temperature_c: number(d, "temperature_c"),
-        pressure_pa: number(d, "pressure_pa"),
-        relative_humidity: number(d, "relative_humidity"),
-        mean_wind_mps: vec3(d, "mean_wind_mps"),
-        gust_mps: vec3(d, "gust_mps"),
-        wind_reference_height_m: number(d, "wind_reference_height_m"),
-        roughness_length_m: number(d, "roughness_length_m"),
-    }
+fn air_sample(value: &Variant) -> Read<AirSample> {
+    let d = read::dict(value)?;
+    let number = |key| read::real_at(d, key);
+    Ok(AirSample {
+        temperature_c: number("temperature_c")?,
+        pressure_pa: number("pressure_pa")?,
+        relative_humidity: number("relative_humidity")?,
+        mean_wind_mps: read::vec3_at(d, "mean_wind_mps")?,
+        gust_mps: read::vec3_at(d, "gust_mps")?,
+        wind_reference_height_m: number("wind_reference_height_m")?,
+        roughness_length_m: number("roughness_length_m")?,
+    })
 }
 
-fn flight_air(d: &Dict) -> FlightAir {
-    FlightAir {
-        density_kg_m3: number(d, "density"),
-        viscosity_pa_s: number(d, "viscosity"),
-        wind_mps: vec3(d, "wind"),
-        canopy_density: number(d, "canopy"),
-    }
+fn flight_air(value: &Variant) -> Read<FlightAir> {
+    let d = read::dict(value)?;
+    Ok(FlightAir {
+        density_kg_m3: read::real_at(d, "density")?,
+        viscosity_pa_s: read::real_at(d, "viscosity")?,
+        wind_mps: read::vec3_at(d, "wind")?,
+        canopy_density: read::real_at(d, "canopy")?,
+    })
 }
 
-fn replay_air_update(input: &Dict) -> Result<Variant, String> {
-    let before = field(input, "self");
-    let before_dict = dict(before);
+fn ball(value: &Variant) -> Read<BallSpec> {
+    let d = read::dict(value)?;
+    Ok(BallSpec {
+        mass_kg: read::real_at(d, "mass_kg")?,
+        radius_m: read::real_at(d, "radius_m")?,
+        inertia_factor: read::real_at(d, "inertia_factor")?,
+    })
+}
+
+fn replay_air_update(input: &Dict) -> Read<Variant> {
+    let before = read::field(input, "self")?;
+    let before_dict = read::dict_at(input, "self")?;
+    let cached = |key| read::real_at(before_dict, key).map_err(|error| error.within("self"));
     let previous = AirSample {
-        temperature_c: number(before_dict, "temperature"),
-        pressure_pa: number(before_dict, "pressure"),
-        relative_humidity: number(before_dict, "humidity"),
+        temperature_c: cached("temperature")?,
+        pressure_pa: cached("pressure")?,
+        relative_humidity: cached("humidity")?,
         ..AirSample::default()
     };
-    let sample = air_sample(field(input, "sample"));
+    let sample = read::at(input, "sample", air_sample)?;
     let mut atmosphere = Atmosphere::default();
     // Seed the cache from the recorded inputs when it had already been initialized.
     if previous.temperature_c.is_finite() && atmosphere.sample(&previous, 0.0, 0.0).is_none() {
-        return Err("input.self: invalid cached atmosphere".into());
+        return Err(FieldError::new("self", "invalid cached atmosphere"));
     }
-    let Some(air) = atmosphere.sample(&sample, number(input, "height"), number(input, "foliage"))
-    else {
+    let Some(air) = atmosphere.sample(
+        &sample,
+        read::real_at(input, "height")?,
+        read::real_at(input, "foliage")?,
+    ) else {
         return Ok(record! { valid: Variant::Bool(false), air: before.clone() });
     };
     Ok(record! {
@@ -112,7 +89,7 @@ fn replay_air_update(input: &Dict) -> Result<Variant, String> {
             viscosity: air.viscosity_pa_s,
             wind: vector(air.wind_mps),
             canopy: air.canopy_density,
-            half_area_per_mass: number(before_dict, "half_area_per_mass"),
+            half_area_per_mass: cached("half_area_per_mass")?,
             temperature: sample.temperature_c,
             pressure: sample.pressure_pa,
             humidity: sample.relative_humidity,
@@ -121,29 +98,32 @@ fn replay_air_update(input: &Dict) -> Result<Variant, String> {
 }
 
 pub(in crate::corpus) fn replay(case: &Dict) -> Result<Variant, String> {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let call = field(case, "call").as_str().unwrap();
-    let input = dict(field(case, "input"));
-    let real = |key| number(input, key);
-    let sample = || air_sample(field(input, "air"));
+    let call = read::text_at(case, "call")?;
+    let input = read::dict_at(case, "input")?;
+    replay_call(call, input)
+        .map_err(|error| error.within("input"))?
+        .ok_or_else(|| format!("unknown flight call {call:?}"))
+}
+
+fn replay_call(call: &str, input: &Dict) -> Read<Option<Variant>> {
+    let real = |key| read::real_at(input, key);
+    let point = |key| read::vec3_at(input, key);
+    let sample = || read::at(input, "air", air_sample);
     let result = match call {
-        "atmosphere.valid" => {
-            Variant::Bool(!matches!(field(input, "air"), Variant::Nil) && air::valid(&sample()))
-        }
+        "atmosphere.valid" => Variant::Bool(
+            !matches!(read::field(input, "air")?, Variant::Nil) && air::valid(&sample()?),
+        ),
         "atmosphere.saturation_vapor_pressure_pa" => {
-            air::saturation_vapor_pressure_pa(real("temperature_c")).into()
+            air::saturation_vapor_pressure_pa(real("temperature_c")?).into()
         }
-        "atmosphere.density" => air::density(&sample()).into(),
-        "atmosphere.viscosity" => air::viscosity(&sample()).into(),
-        "atmosphere.wind_at" => vector(air::wind_at(&sample(), real("height_m"))),
-        "atmosphere.isa_pressure_pa" => air::isa_pressure_pa(real("altitude_m")).into(),
-        "aero.drag" => flight::drag(real("re"), real("s")).into(),
-        "aero.lift" => flight::lift(real("s")).into(),
+        "atmosphere.density" => air::density(&sample()?).into(),
+        "atmosphere.viscosity" => air::viscosity(&sample()?).into(),
+        "atmosphere.wind_at" => vector(air::wind_at(&sample()?, real("height_m")?)),
+        "atmosphere.isa_pressure_pa" => air::isa_pressure_pa(real("altitude_m")?).into(),
+        "aero.drag" => flight::drag(real("re")?, real("s")?).into(),
+        "aero.lift" => flight::lift(real("s")?).into(),
         "aero.coefficients" => {
-            let (cd, cl) = flight::coefficients(real("re"), real("s"));
+            let (cd, cl) = flight::coefficients(real("re")?, real("s")?);
             Variant::Vector2(Components {
                 values: [cd, cl],
                 width: FloatWidth::Double,
@@ -151,39 +131,30 @@ pub(in crate::corpus) fn replay(case: &Dict) -> Result<Variant, String> {
         }
         "ball_flight.Air.update" => replay_air_update(input)?,
         "ball_flight.acceleration" | "ball_flight.step" | "ball_flight.decay_spin" => {
-            let recorded_air = dict(field(input, "air"));
-            let air = flight_air(recorded_air);
-            let recorded_ball = dict(field(input, "ball"));
-            let ball = BallSpec {
-                mass_kg: number(recorded_ball, "mass_kg"),
-                radius_m: number(recorded_ball, "radius_m"),
-                inertia_factor: number(recorded_ball, "inertia_factor"),
-            };
-            let spin = vec3(input, "spin");
+            let air = read::at(input, "air", flight_air)?;
+            let ball = read::at(input, "ball", ball)?;
+            let spin = point("spin")?;
             match call {
-                "ball_flight.acceleration" => vector(flight::acceleration(
-                    vec3(input, "velocity"),
-                    spin,
-                    &air,
-                    &ball,
-                )),
+                "ball_flight.acceleration" => {
+                    vector(flight::acceleration(point("velocity")?, spin, &air, &ball))
+                }
                 "ball_flight.step" => {
-                    let step = flight::step(vec3(input, "velocity"), spin, &air, &ball, real("dt"));
+                    let step = flight::step(point("velocity")?, spin, &air, &ball, real("dt")?);
                     record! { travel: vector(step.travel), velocity: vector(step.velocity) }
                 }
                 _ => vector(flight::decay_spin(
                     spin,
-                    vec3(input, "before"),
-                    vec3(input, "after"),
+                    point("before")?,
+                    point("after")?,
                     &air,
                     &ball,
-                    real("dt"),
+                    real("dt")?,
                 )),
             }
         }
-        _ => return Err(format!("unknown flight call {call:?}")),
+        _ => return Ok(None),
     };
-    Ok(result)
+    Ok(Some(result))
 }
 
 #[derive(Clone, Copy)]
@@ -200,19 +171,14 @@ fn descending_crossing(
 ) -> Option<Real> {
     let height = |point: FlightPoint| point.at.y + offset * point.height_error;
     points.windows(2).find_map(|pair| {
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "field validation bounds the recorded enum code before replay"
-        )]
-        let (a, b) = (height(pair[0]), height(pair[1]));
+        let &[first, second] = pair else {
+            return None;
+        };
+        let (a, b) = (height(first), height(second));
         if a <= level || b > level {
             return None;
         }
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "field validation bounds the recorded enum code before replay"
-        )]
-        let to_crossing = pair[0].at.lerp(pair[1].at, (a - level) / (a - b)) - origin;
+        let to_crossing = first.at.lerp(second.at, (a - level) / (a - b)) - origin;
         Some(Vec2::new(to_crossing.x, to_crossing.z).length())
     })
 }

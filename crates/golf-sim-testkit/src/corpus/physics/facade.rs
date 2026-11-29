@@ -952,17 +952,13 @@ fn compare_trajectory(
     result: &ShotResult,
     context: super::trajectory::FlightContext<'_>,
     drift: bool,
-) -> Variant {
+) -> Result<Variant, String> {
     let mut output = shot_snapshot(result);
-    #[allow(
-        clippy::unreachable,
-        reason = "the replay constructs this snapshot and its fields"
-    )]
     let Variant::Dict(actual) = &mut output else {
-        unreachable!()
+        return Err("computed shot snapshot is not a Dictionary".into());
     };
-    super::trajectory::compare(case, actual, context, drift);
-    output
+    super::trajectory::compare(case, actual, context, drift)?;
+    Ok(output)
 }
 
 pub(in crate::corpus) fn verify_delivery(
@@ -1052,7 +1048,7 @@ pub(in crate::corpus) fn replay_checkpoint(
         t0: options.time_s,
         dt: golf_sim_physics::tunables::FLIGHT_DT * options.step_scale,
     };
-    Ok(compare_trajectory(case, &shot, context, false))
+    compare_trajectory(case, &shot, context, false)
 }
 
 pub(in crate::corpus) fn replay(
@@ -1157,7 +1153,7 @@ pub(in crate::corpus) fn replay_with_launch(
                         t0: request.time_s,
                         dt: golf_sim_physics::tunables::FLIGHT_DT,
                     };
-                    let mut shot = compare_trajectory(case, &result, context, drift);
+                    let mut shot = compare_trajectory(case, &result, context, drift)?;
                     if recorded.is_none()
                         && let Variant::Dict(actual) = &mut shot
                     {
@@ -1193,7 +1189,7 @@ pub(in crate::corpus) fn replay_with_launch(
                         t0: time,
                         dt: golf_sim_physics::tunables::FLIGHT_DT,
                     };
-                    compare_trajectory(case, &result, context, drift)
+                    compare_trajectory(case, &result, context, drift)?
                 }
                 "simulate_drop" => shot_snapshot(&sim::simulate_drop(
                     &ball(arg("ball")),
@@ -1322,7 +1318,7 @@ pub(in crate::corpus) fn strokes(
                     t0: options.time_s,
                     dt: golf_sim_physics::tunables::FLIGHT_DT * options.step_scale,
                 };
-                Ok(compare_trajectory(case, &result, context, drift))
+                compare_trajectory(case, &result, context, drift)
             })
         }
         call => Err(format!("unknown integrator call {call:?}")),

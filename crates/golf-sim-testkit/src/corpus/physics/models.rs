@@ -20,24 +20,20 @@ const EVENT_TIME_S: Real = 1e-3;
 #[derive(Clone, Copy)]
 pub(in crate::corpus) struct Versions {
     recorded: Option<Version>,
-    current: Version,
+    current: Option<Version>,
 }
 
 impl Versions {
     pub(in crate::corpus) fn for_fixture(header: &Dict) -> Self {
         Self {
             recorded: recorded_tunables(header).and_then(version),
-            #[allow(
-                clippy::expect_used,
-                reason = "the built-in model version is a fixed numeric version string"
-            )]
-            current: version(tunables::VERSION).expect("physics model version"),
+            current: version(tunables::VERSION),
         }
     }
 
     fn applies(self, model: Version) -> bool {
         // These three responses are exclusive to golf-sim.
-        self.recorded.is_some() && model <= self.current
+        self.recorded.is_some() && self.current.is_some_and(|current| model <= current)
     }
 
     pub(in crate::corpus) fn run(
@@ -112,46 +108,13 @@ impl AffectedEvent {
         let output = output.as_dict()?;
         if let Some(Variant::Dict(shot)) = output.get("playback") {
             let (playback, touches, pitches) = self.shot_prefix(shot)?;
-            return Some(transform(output, &[], |key, value| match key {
-                "playback" => playback.clone(),
-                "outcome" => {
-                    #[allow(
-                        clippy::expect_used,
-                        reason = "the immediately preceding validation checked this playback value"
-                    )]
-                    let fields = value.as_dict().expect("stroke outcome");
-                    let mut ignored = vec![
-                        "end",
-                        "rest",
-                        "rest_surface",
-                        "total_m",
-                        "embedded",
-                        "penalty_entry",
-                    ];
-                    if touches == 0 {
-                        ignored.push("carry_m");
-                    }
-                    transform(fields, &ignored, |key, value| {
-                        if let ("marks", Variant::Array(marks)) = (key, value) {
-                            let divot_count = marks
-                                .items
-                                .first()
-                                .and_then(Variant::as_dict)
-                                .and_then(|mark| int(mark, "kind"))
-                                .is_some_and(|kind| kind == 0);
-                            Variant::Array(Array::new(
-                                marks
-                                    .items
-                                    .iter()
-                                    .take(usize::from(divot_count) + pitches)
-                                    .cloned()
-                                    .collect(),
-                            ))
-                        } else {
-                            value.clone()
-                        }
-                    })
-                }
+            let outcome = match output.get("outcome") {
+                Some(outcome) => Some(outcome_prefix(outcome.as_dict()?, touches, pitches)),
+                None => None,
+            };
+            return Some(transform(output, &[], |key, value| match (key, &outcome) {
+                ("playback", _) => playback.clone(),
+                ("outcome", Some(outcome)) => outcome.clone(),
                 _ => value.clone(),
             }));
         }
@@ -186,21 +149,13 @@ impl AffectedEvent {
         if (cutoff - self.time).abs() > 1e-3 {
             return None;
         }
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "the validated sample lengths and preceding range checks bound the indexes"
-        )]
-        let first_response = events.items[index].as_dict()?;
+        let first_response = events.items.get(index)?.as_dict()?;
         let changed: &[&str] = match self.response {
             Response::Flagstick => &["velocity", "spin"],
             Response::SlopeCapture => &[],
             Response::GreenBounce => &["kind", "velocity", "spin"],
         };
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "the validated sample lengths and preceding range checks bound the indexes"
-        )]
-        let mut prefix_events = events.items[..index].to_vec();
+        let mut prefix_events = events.items.get(..index)?.to_vec();
         prefix_events.push(transform(first_response, changed, |_, value| value.clone()));
         let prefix_contacts: Vec<_> = touchdowns
             .items
@@ -223,6 +178,7 @@ impl AffectedEvent {
             .count();
         let count = prefix_contacts.len();
         let prefix_samples = times.partition_point(|&t| t < cutoff);
+        let prefix_times = times.get(..prefix_samples)?;
         let mut positions = positions.clone();
         positions.values.truncate(prefix_samples);
         let prefix = transform(
@@ -231,11 +187,7 @@ impl AffectedEvent {
             |key, value| match key {
                 "events" => Variant::Array(Array::new(prefix_events.clone())),
                 "touchdowns" => Variant::Array(Array::new(prefix_contacts.clone())),
-                #[allow(
-                    clippy::indexing_slicing,
-                    reason = "the validated sample lengths and preceding range checks bound the indexes"
-                )]
-                "times" => Variant::PackedFloat64Array(times[..prefix_samples].to_vec()),
+                "times" => Variant::PackedFloat64Array(prefix_times.to_vec()),
                 "positions" => Variant::PackedVector3Array(positions.clone()),
                 _ => value.clone(),
             },
@@ -244,8 +196,43 @@ impl AffectedEvent {
     }
 }
 
+fn outcome_prefix(outcome: &Dict, touches: usize, pitches: usize) -> Variant {
+    let mut ignored = vec![
+        "end",
+        "rest",
+        "rest_surface",
+        "total_m",
+        "embedded",
+        "penalty_entry",
+    ];
+    if touches == 0 {
+        ignored.push("carry_m");
+    }
+    transform(outcome, &ignored, |key, value| {
+        if let ("marks", Variant::Array(marks)) = (key, value) {
+            let divot_count = marks
+                .items
+                .first()
+                .and_then(Variant::as_dict)
+                .and_then(|mark| int(mark, "kind"))
+                .is_some_and(|kind| kind == 0);
+            Variant::Array(Array::new(
+                marks
+                    .items
+                    .iter()
+                    .take(usize::from(divot_count) + pitches)
+                    .cloned()
+                    .collect(),
+            ))
+        } else {
+            value.clone()
+        }
+    })
+}
+
 struct PlaybackSamples<'a> {
     times: &'a [Real],
+    finish: Real,
     positions: &'a golf_sim_base::variant::Components<Vec<[Real; 3]>>,
     events: &'a Array,
 }
@@ -255,15 +242,16 @@ impl<'a> PlaybackSamples<'a> {
         let Some(Variant::PackedFloat64Array(times)) = playback.get("times") else {
             return Err("times: expected PackedFloat64Array".into());
         };
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "the validated sample lengths and preceding range checks bound the indexes"
-        )]
-        if times.is_empty()
-            || times.iter().any(|time| !time.is_finite())
-            || times.windows(2).any(|pair| pair[0] >= pair[1])
+        let increasing = "times: expected increasing finite playback times";
+        let Some(&finish) = times.last() else {
+            return Err(increasing.into());
+        };
+        if times.iter().any(|time| !time.is_finite())
+            || times
+                .windows(2)
+                .any(|pair| matches!(pair, &[before, after] if before >= after))
         {
-            return Err("times: expected increasing finite playback times".into());
+            return Err(increasing.into());
         }
         let Some(Variant::PackedVector3Array(positions)) = playback.get("positions") else {
             return Err("positions: expected PackedVector3Array".into());
@@ -284,35 +272,31 @@ impl<'a> PlaybackSamples<'a> {
         };
         Ok(Self {
             times,
+            finish,
             positions,
             events,
         })
     }
 
-    fn point(&self, index: usize) -> Vec3 {
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "the validated sample lengths and preceding range checks bound the indexes"
-        )]
-        let [x, y, z] = self.positions.values[index];
-        Vec3::new(x, y, z)
+    fn point(&self, index: usize) -> Option<Vec3> {
+        let &[x, y, z] = self.positions.values.get(index)?;
+        Some(Vec3::new(x, y, z))
     }
 
     fn event_position(&self, time: Real, kind: i64) -> Option<Vec3> {
         let i = self.times.partition_point(|&t| t < time);
         if self.times.get(i) == Some(&time) {
-            return Some(self.point(i));
+            return self.point(i);
         }
         // Apex is estimated inside a flight step and does not emit a playback sample.
-        (kind == EventKind::Apex as i64 && i > 0 && i < self.times.len()).then(|| {
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "the validated sample lengths and preceding range checks bound the indexes"
-            )]
-            let (before, after) = (self.times[i - 1], self.times[i]);
-            self.point(i - 1)
-                .lerp(self.point(i), (time - before) / (after - before))
-        })
+        if kind != EventKind::Apex as i64 || i == 0 {
+            return None;
+        }
+        let (&before, &after) = (self.times.get(i - 1)?, self.times.get(i)?);
+        Some(
+            self.point(i - 1)?
+                .lerp(self.point(i)?, (time - before) / (after - before)),
+        )
     }
 }
 
@@ -336,30 +320,26 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
     let samples = PlaybackSamples::read(playback)?;
     let rest = point(playback, "rest_position").ok_or("rest_position: expected finite Vector3")?;
     let end = int(playback, "end_reason").ok_or("end_reason: expected integer")?;
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "the validated sample lengths and preceding range checks bound the indexes"
-    )]
-    let finish = samples.times[samples.times.len() - 1];
+    let finish = samples.finish;
+    let final_index = samples.times.len() - 1;
     if finish > tunables::MAX_SHOT_TIME_S + EVENT_TIME_S {
         return Err(format!(
-            "times[{}]: exceeds the recorded shot time limit",
-            samples.times.len() - 1
+            "times[{final_index}]: exceeds the recorded shot time limit"
         ));
     }
-    let last = samples.point(samples.times.len() - 1);
+    let missing = |index: usize| format!("positions[{index}]: missing playback position");
+    let last = samples
+        .point(final_index)
+        .ok_or_else(|| missing(final_index))?;
     let launch = playback
         .get("launch")
         .and_then(Variant::as_dict)
         .ok_or("launch: expected dictionary")?;
-    let first_sample = samples.point(0);
+    let first_sample = samples.point(0).ok_or_else(|| missing(0))?;
     let launch_position =
         point(launch, "position").ok_or("launch.position: expected finite Vector3")?;
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "the validated sample lengths and preceding range checks bound the indexes"
-    )]
-    if samples.times[0] != 0.0 || (launch_position - first_sample).length() > POSITION_M {
+    if samples.times.first() != Some(&0.0) || (launch_position - first_sample).length() > POSITION_M
+    {
         return Err("launch.position differs from initial playback sample at times[0]".into());
     }
     // A timeout projects the rest down to the ground below the final ball centre.
@@ -385,20 +365,17 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
                 .as_dict()
                 .ok_or_else(|| format!("{path}: expected dictionary"))?;
             let time = number(row, "time_s")
-                .filter(|&t| {
-                    #[allow(clippy::indexing_slicing, reason = "the validated sample lengths and preceding range checks bound the indexes")]
-let value = t.is_finite() && t >= previous && t <= samples.times[samples.times.len() - 1];
-value
-                })
+                .filter(|&t| t.is_finite() && t >= previous && t <= finish)
                 .ok_or_else(|| format!("{path}.time_s: expected ordered finite playback time"))?;
             previous = time;
             int(row, "surface")
                 .filter(|&n| (0..Surface::ALL.len() as i64).contains(&n))
                 .ok_or_else(|| format!("{path}.surface: unknown surface"))?;
-            for field in ["position", "velocity"] {
-                point(row, field)
-                    .ok_or_else(|| format!("{path}.{field}: expected finite Vector3"))?;
-            }
+            let finite = |field| {
+                point(row, field).ok_or_else(|| format!("{path}.{field}: expected finite Vector3"))
+            };
+            let position = finite("position")?;
+            let velocity = finite("velocity")?;
             let fields: &[&str] = if name == "events" {
                 let kind = int(row, "kind")
                     .filter(|&kind| (0..=EventKind::CupEntry as i64).contains(&kind))
@@ -406,17 +383,9 @@ value
                 int(row, "zone")
                     .filter(|&zone| (0..=Zone::OutOfBounds as i64).contains(&zone))
                     .ok_or_else(|| format!("{path}.zone: unknown zone"))?;
-                let spin = point(row, "spin")
-                    .ok_or_else(|| format!("{path}.spin: expected finite Vector3"))?;
+                let spin = finite("spin")?;
                 if kind == EventKind::Rest as i64 {
-                    #[allow(
-                        clippy::unwrap_used,
-                        reason = "the immediately preceding validation checked this playback value"
-                    )]
-                    for (field, value) in [
-                        ("velocity", point(row, "velocity").unwrap()),
-                        ("spin", spin),
-                    ] {
+                    for (field, value) in [("velocity", velocity), ("spin", spin)] {
                         if value != Vec3::ZERO {
                             return Err(format!("{path}.{field}: Rest must have zero {field}"));
                         }
@@ -441,21 +410,12 @@ value
                 let sample = samples
                     .event_position(time, kind)
                     .ok_or_else(|| format!("{path}.time_s: no matching playback sample"))?;
-                #[allow(
-                    clippy::unwrap_used,
-                    reason = "the immediately preceding validation checked this playback value"
-                )]
-                if (point(row, "position").unwrap() - sample).length() > POSITION_M {
+                if (position - sample).length() > POSITION_M {
                     return Err(format!("{path}.position differs from playback sample"));
                 }
-                #[allow(
-                    clippy::indexing_slicing,
-                    clippy::unwrap_used,
-                    reason = "the validated sample lengths and preceding range checks bound the indexes"
-                )]
-                if time == samples.times[samples.times.len() - 1]
+                if time == finish
                     && matches!(end, n if (0..=EndReason::Water as i64).contains(&n))
-                    && (point(row, "position").unwrap() - rest).length() > POSITION_M
+                    && (position - rest).length() > POSITION_M
                 {
                     return Err(format!("{path}.position differs from rest_position"));
                 }
@@ -512,8 +472,7 @@ value
                     "kind", "time_s", "position", "velocity", "spin", "surface", "zone",
                 ]
             } else {
-                point(row, "contact_point")
-                    .ok_or_else(|| format!("{path}.contact_point: expected finite Vector3"))?;
+                finite("contact_point")?;
                 number(row, "depth_m")
                     .filter(|n| n.is_finite() && *n >= 0.0)
                     .ok_or_else(|| format!("{path}.depth_m: expected finite nonnegative number"))?;
@@ -572,12 +531,10 @@ pub(in crate::corpus) fn visit_fields(
         } else {
             format!("{parent}.{key}")
         };
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "the entry index comes from enumerating the same dictionary"
-        )]
-        if dict.entries()[..i]
+        if dict
+            .entries()
             .iter()
+            .take(i)
             .any(|(previous, _)| previous.as_str() == Some(key))
         {
             return Err(format!("{path}: duplicate field"));
@@ -752,7 +709,7 @@ mod tests {
         let run = |recorded, flagstick_in| {
             Versions {
                 recorded: Some(recorded),
-                current: (0, 11, 0),
+                current: Some((0, 11, 0)),
             }
             .run(|probe| {
                 integrator::run(
@@ -848,7 +805,7 @@ mod tests {
         let run = |recorded, green| {
             Versions {
                 recorded,
-                current: (0, 11, 0),
+                current: Some((0, 11, 0)),
             }
             .run(|probe| {
                 probe.begin_phase(Phase::Bounce);
