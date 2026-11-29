@@ -372,6 +372,22 @@ impl QueryErrors {
 }
 
 /// A recorded `ray_hit` query, with its direction normalized.
+/// The longest ray a case may march. Both marches step at least a quarter metre and run until
+/// the limit, so a longer or non-finite limit would not end; a course is a few kilometres across.
+const MAX_RAY_M: Real = 100_000.0;
+
+fn ray_limit(input: &Dict) -> Read<Real> {
+    let limit = read::input_at(input, "max_m", read::real)?;
+    if limit.is_finite() && limit <= MAX_RAY_M {
+        Ok(limit)
+    } else {
+        Err(FieldError::new(
+            "input.max_m",
+            format!("{limit:?} m is beyond the {MAX_RAY_M} m a ray may march"),
+        ))
+    }
+}
+
 struct Ray {
     origin: Vec3,
     direction: Vec3,
@@ -383,7 +399,7 @@ impl Ray {
         Ok(Self {
             origin: read::input_at(input, "origin", read::vec3)?,
             direction: read::input_at(input, "direction", read::vec3)?.normalized(),
-            max_m: read::input_at(input, "max_m", read::real)?,
+            max_m: ray_limit(input)?,
         })
     }
 }
@@ -1182,7 +1198,7 @@ impl<'a> Queries<'a> {
             )),
             "ray_hit" => vector3(
                 self.obstacles
-                    .ray_hit(point("origin")?, point("direction")?, number("max_m")?)
+                    .ray_hit(point("origin")?, point("direction")?, ray_limit(input)?)
                     .unwrap_or(NO_RAY_HIT),
             ),
             _ => return Err(format!("unknown query {call:?}")),

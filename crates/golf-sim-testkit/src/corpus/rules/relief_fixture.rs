@@ -8,7 +8,7 @@ use golf_sim_rules::relief::{self, AbnormalCondition};
 use super::{
     NO_POINT, condition_value, double, legal_course, outline_value, point_value,
     read::{self, Read},
-    read_condition, read_kind, read_relief, replay,
+    read_condition, read_kind, read_relief, relief_origin, replay,
 };
 
 fn run(call: &str, input: &Dict) -> Read<Option<Variant>> {
@@ -65,11 +65,8 @@ fn run(call: &str, input: &Dict) -> Read<Option<Variant>> {
         )
         .into(),
         "complete_relief.nearest" => {
-            let spot = relief::nearest(
-                read::vec3_at(input, "origin")?,
-                &read::at(input, "area", read_relief)?,
-                &course()?.legal(),
-            );
+            let area = read::at(input, "area", read_relief)?;
+            let spot = relief::nearest(relief_origin(input, &area)?, &area, &course()?.legal());
             position(point_value(spot.unwrap_or(NO_POINT)))
         }
         "rules.after_drop" | "rules.place" => return replay(call, input),

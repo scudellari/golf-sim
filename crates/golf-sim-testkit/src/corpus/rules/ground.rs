@@ -17,7 +17,7 @@ use golf_sim_rules::relief::{
 use super::{
     array, double, outline_value, point_value,
     read::{self, FieldError, Read},
-    read_condition, read_relief,
+    read_condition, read_relief, relief_origin,
 };
 
 pub(super) fn replay_world(
@@ -147,7 +147,7 @@ fn cart_path_answer(
                 return Ok(None);
             }
             let no_point = Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY);
-            let nearest = relief::nearest(read::vec3_at(input, "origin")?, &area, legal);
+            let nearest = relief::nearest(relief_origin(input, &area)?, &area, legal);
             Answer::Spot(nearest.unwrap_or(no_point))
         }
         "relief_area.allows" | "relief_area.accepts_first" | "relief_area.accepts_rest" => {

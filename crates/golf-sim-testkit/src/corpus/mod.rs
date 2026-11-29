@@ -1159,6 +1159,114 @@ mod malformed_cases {
     }
 
     #[test]
+    fn values_that_would_not_end_a_loop_fail_their_case() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        let huge = |_: &Variant| Variant::from(1e300);
+        let far = |_: &Variant| {
+            Variant::Vector3(golf_sim_base::variant::Components {
+                values: [1e300, 0.0, 1e300],
+                width: golf_sim_base::variant::FloatWidth::Double,
+            })
+        };
+        let bigger = |radius: &Variant| Variant::from(read::real(radius).unwrap() + 100.0);
+        struct Probe<'a> {
+            key: &'a str,
+            call: &'a str,
+            nth: usize,
+            path: &'a [&'a str],
+            replace: &'a dyn Fn(&Variant) -> Variant,
+            field: &'a str,
+        }
+        let infinite = |_: &Variant| Variant::from(Real::INFINITY);
+        let probes = [
+            Probe {
+                key: "course/queries",
+                call: "ray_hit",
+                nth: 0,
+                path: &["input", "max_m"],
+                replace: &infinite,
+                field: "input.max_m",
+            },
+            Probe {
+                key: "course/queries",
+                call: "ray_hit",
+                nth: 0,
+                path: &["input", "max_m"],
+                replace: &huge,
+                field: "input.max_m",
+            },
+            Probe {
+                key: "rules/relief",
+                call: "complete_relief.nearest",
+                nth: 0,
+                path: &["input", "origin"],
+                replace: &far,
+                field: "input.origin",
+            },
+            Probe {
+                key: "physics/strokes",
+                call: "shot_integrator.run",
+                nth: 156,
+                path: &["input", "step_scale"],
+                replace: &huge,
+                field: "input.step_scale",
+            },
+            Probe {
+                key: "physics/strokes",
+                call: "shot_integrator.run",
+                nth: 156,
+                path: &["input", "ball", "radius_m"],
+                replace: &bigger,
+                field: "input.ball.radius_m",
+            },
+            Probe {
+                key: "physics/facade",
+                call: "golf_sim.simulate_launch",
+                nth: 134,
+                path: &["input", "ball", "radius_m"],
+                replace: &bigger,
+                field: "input.ball.radius_m",
+            },
+        ];
+        fn edit(value: &mut Variant, path: &[&str], replace: &dyn Fn(&Variant) -> Variant) {
+            let Variant::Dict(dict) = value else {
+                panic!("expected a dictionary above {path:?}")
+            };
+            let slot = dict.get_mut(path[0]).unwrap();
+            if path.len() == 1 {
+                *slot = replace(slot);
+            } else {
+                edit(slot, &path[1..], replace);
+            }
+        }
+        for Probe {
+            key,
+            call,
+            nth,
+            path,
+            replace,
+            field,
+        } in probes
+        {
+            let fixture = root.join(key).join("fixture.bin");
+            let Variant::Dict(header) = corpus::read(&fixture).unwrap() else {
+                unreachable!()
+            };
+            let mut case = Variant::Dict(
+                projection::rows(&header)
+                    .filter(|case| case.get("call").and_then(Variant::as_str) == Some(call))
+                    .nth(nth)
+                    .unwrap()
+                    .clone(),
+            );
+            edit(&mut case, path, replace);
+            let report = run(&fixture, &header, vec![case]).unwrap();
+            assert_eq!(report.failure_count(), 1, "{key} {call} {field}: {report}");
+            assert!(report.to_string().contains(field), "{key} {call}: {report}");
+        }
+    }
+
+    #[test]
     fn malformed_fields_fail_without_panics_in_all_corpus_runners() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
         let mut calls = 0;

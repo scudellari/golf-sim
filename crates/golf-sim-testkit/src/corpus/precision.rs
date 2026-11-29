@@ -359,6 +359,12 @@ mod fields {
 
     use crate::corpus::case_fields::Fields;
 
+    // The integrator splits each step into terrain sweeps of fixed length and tests the ball's
+    // clearance along them, so a far larger step or ball makes one stroke run for hours. The
+    // reference records step scales from 0.25 to 1 and a 21 mm ball.
+    const MAX_STEP_SCALE: golf_sim_base::Real = 4.0;
+    const MAX_BALL_RADIUS_M: golf_sim_base::Real = 0.1;
+
     pub(in crate::corpus) fn validate_case(runner: Runner, case: &Dict) -> Result {
         let case = Fields::root(case);
         let call = case.string("call")?;
@@ -385,10 +391,13 @@ mod fields {
                     }
                     "shot_integrator.run" => {
                         let scale = input.number("step_scale")?;
-                        if !scale.is_finite() || scale <= 0.0 {
-                            return Err(
-                                input.error("step_scale", "expected positive finite step scale")
-                            );
+                        if !(scale > 0.0 && scale <= MAX_STEP_SCALE) {
+                            return Err(input.error(
+                                "step_scale",
+                                &format!(
+                                    "expected a step scale above 0 and up to {MAX_STEP_SCALE}"
+                                ),
+                            ));
                         }
                         input.boolean("drop")?;
                         input.boolean("playback")?;
@@ -588,7 +597,14 @@ mod fields {
     }
 
     fn ball(input: &Fields<'_>) -> Result {
-        input.numbers(&["mass_kg", "radius_m", "inertia_factor"])
+        let radius = input.number("radius_m")?;
+        if !(radius > 0.0 && radius <= MAX_BALL_RADIUS_M) {
+            return Err(input.error(
+                "radius_m",
+                &format!("expected a ball radius above 0 and up to {MAX_BALL_RADIUS_M} m"),
+            ));
+        }
+        input.numbers(&["mass_kg", "inertia_factor"])
     }
 
     fn club(input: &Fields<'_>) -> Result {

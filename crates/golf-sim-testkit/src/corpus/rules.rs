@@ -778,6 +778,29 @@ fn optional_point(value: &Variant) -> Read<Option<Vec3>> {
     Ok((point != NO_POINT).then_some(point))
 }
 
+/// The farthest a complete-relief search may reach. It walks 72 rays in 10 cm steps out to the
+/// condition's far edge, so an origin far from its condition would not end.
+const MAX_RELIEF_REACH_M: Real = 1000.0;
+
+/// Reads the origin of a complete-relief search and checks that the search can end.
+pub(super) fn relief_origin(input: &Dict, area: &ReliefArea) -> Read<Vec3> {
+    let origin = read::vec3_at(input, "origin")?;
+    let reach = area.condition.as_ref().map_or(0.0, |condition| {
+        relief::extent_limit(&condition.outline, relief::flat(origin), Vec2::ZERO)
+    });
+    // The search returns at once for an origin that is not finite.
+    if !origin.is_finite() || reach <= MAX_RELIEF_REACH_M {
+        Ok(origin)
+    } else {
+        Err(FieldError::new(
+            "origin",
+            format!(
+                "{reach:?} m from its condition, beyond the {MAX_RELIEF_REACH_M} m a search may reach"
+            ),
+        ))
+    }
+}
+
 /// Reads a wire enum code as its value in the reference implementation's table.
 pub(super) fn choice<T: Copy>(choices: &[T], value: &Variant) -> Read<T> {
     let code = read::integer(value)?;
