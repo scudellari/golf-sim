@@ -159,7 +159,9 @@ pub(super) fn index(value: &Variant) -> Read<usize> {
 pub(super) fn real(value: &Variant) -> Read<Real> {
     match value {
         Variant::Float(n) => Ok(n.value()),
-        Variant::Int(n) if n.value().abs() <= EXACT_INTEGER => Ok(n.value() as Real),
+        Variant::Int(n) if n.value().unsigned_abs() <= EXACT_INTEGER.unsigned_abs() => {
+            Ok(n.value() as Real)
+        }
         Variant::Int(n) => Err(FieldError::new(
             "",
             format!("integer {} has no exact float value", n.value()),
@@ -288,6 +290,7 @@ mod tests {
                 Variant::Dict(Dict::new(vec![("mass".into(), "heavy".into())])),
             ),
             ("huge".into(), (EXACT_INTEGER + 1).into()),
+            ("lowest".into(), i64::MIN.into()),
         ])
     }
 
@@ -303,6 +306,7 @@ mod tests {
             real_at(&case, "huge").unwrap_err().to_string(),
             "huge: integer 9007199254740993 has no exact float value"
         );
+        assert!(real_at(&case, "lowest").is_err());
     }
 
     #[test]

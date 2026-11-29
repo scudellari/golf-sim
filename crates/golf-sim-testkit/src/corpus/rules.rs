@@ -785,8 +785,12 @@ const MAX_RELIEF_REACH_M: Real = 1000.0;
 /// Reads the origin of a complete-relief search and checks that the search can end.
 pub(super) fn relief_origin(input: &Dict, area: &ReliefArea) -> Read<Vec3> {
     let origin = read::vec3_at(input, "origin")?;
+    // The core's search extent also shifts the outline by each footprint offset.
     let reach = area.condition.as_ref().map_or(0.0, |condition| {
-        relief::extent_limit(&condition.outline, relief::flat(origin), Vec2::ZERO)
+        std::iter::once(Vec2::ZERO)
+            .chain(area.footprint.iter().copied())
+            .map(|offset| relief::extent_limit(&condition.outline, relief::flat(origin), offset))
+            .fold(0.0, Real::max)
     });
     // The search returns at once for an origin that is not finite.
     if !origin.is_finite() || reach <= MAX_RELIEF_REACH_M {

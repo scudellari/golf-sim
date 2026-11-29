@@ -1178,7 +1178,39 @@ mod malformed_cases {
             field: &'a str,
         }
         let infinite = |_: &Variant| Variant::from(Real::INFINITY);
+        let tiny = |_: &Variant| Variant::from(1e-300);
+        let lowest = |_: &Variant| Variant::from(-9.2e18);
+        let far_footprint = |_: &Variant| {
+            Variant::PackedVector2Array(golf_sim_base::variant::Components {
+                values: vec![[-1e5, 0.0]],
+                width: golf_sim_base::variant::FloatWidth::Double,
+            })
+        };
         let probes = [
+            Probe {
+                key: "physics/strokes",
+                call: "shot_integrator.run",
+                nth: 156,
+                path: &["input", "step_scale"],
+                replace: &tiny,
+                field: "input.step_scale",
+            },
+            Probe {
+                key: "stroke/facade",
+                call: "stroke.preview",
+                nth: 0,
+                path: &["input", "input", "address", "grip_down_m"],
+                replace: &lowest,
+                field: "stroke.preview",
+            },
+            Probe {
+                key: "rules/relief",
+                call: "complete_relief.nearest",
+                nth: 0,
+                path: &["input", "area", "footprint"],
+                replace: &far_footprint,
+                field: "input.origin",
+            },
             Probe {
                 key: "course/queries",
                 call: "ray_hit",

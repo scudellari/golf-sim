@@ -359,9 +359,10 @@ mod fields {
 
     use crate::corpus::case_fields::Fields;
 
-    // The integrator splits each step into terrain sweeps of fixed length and tests the ball's
-    // clearance along them, so a far larger step or ball makes one stroke run for hours. The
-    // reference records step scales from 0.25 to 1 and a 21 mm ball.
+    // A stroke runs to its time limit in steps of this scale, and each step sweeps the terrain
+    // along its travel, so a far smaller or larger step, or a far larger ball, makes one stroke
+    // run for hours. The reference records step scales from 0.25 to 1 and a 21 mm ball.
+    const MIN_STEP_SCALE: golf_sim_base::Real = 0.0625;
     const MAX_STEP_SCALE: golf_sim_base::Real = 4.0;
     const MAX_BALL_RADIUS_M: golf_sim_base::Real = 0.1;
 
@@ -391,11 +392,11 @@ mod fields {
                     }
                     "shot_integrator.run" => {
                         let scale = input.number("step_scale")?;
-                        if !(scale > 0.0 && scale <= MAX_STEP_SCALE) {
+                        if !(MIN_STEP_SCALE..=MAX_STEP_SCALE).contains(&scale) {
                             return Err(input.error(
                                 "step_scale",
                                 &format!(
-                                    "expected a step scale above 0 and up to {MAX_STEP_SCALE}"
+                                    "expected a step scale from {MIN_STEP_SCALE} to {MAX_STEP_SCALE}"
                                 ),
                             ));
                         }
