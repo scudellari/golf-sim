@@ -3,7 +3,7 @@ use golf_sim_base::{
     variant::{Dict, Variant},
 };
 
-use super::Runner;
+use super::{Runner, read};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -13,7 +13,6 @@ enum Field<'a> {
     Boolean(&'a str),
     Dictionary(&'a str),
     Float32Array(&'a str),
-    Float(&'a str),
     Integer(&'a str),
     NullableDictionary(&'a str),
     NullableVector2(&'a str),
@@ -37,7 +36,6 @@ fn check(dict: &Dict, prefix: &str, fields: &[Field<'_>]) -> Result {
             Array(name) => (name, "array", false),
             Boolean(name) => (name, "boolean", false),
             Dictionary(name) => (name, "dictionary", false),
-            Float(name) => (name, "float", false),
             Float32Array(name) => (name, "packed float array", false),
             Integer(name) => (name, "integer", false),
             NullableVector2(name) => (name, "Vector2 or Nil", false),
@@ -60,20 +58,19 @@ fn check(dict: &Dict, prefix: &str, fields: &[Field<'_>]) -> Result {
             return Err(format!("{prefix}{name}: missing"));
         };
         let valid = match field {
-            Array(_) | OptionalArray(_) => matches!(value, Variant::Array(_)),
-            Boolean(_) => matches!(value, Variant::Bool(_)),
-            Dictionary(_) | OptionalDictionary(_) => matches!(value, Variant::Dict(_)),
-            Float(_) => matches!(value, Variant::Float(_)),
+            Array(_) | OptionalArray(_) => read::items(value).is_ok(),
+            Boolean(_) => read::boolean(value).is_ok(),
+            Dictionary(_) | OptionalDictionary(_) => read::dict(value).is_ok(),
             Float32Array(_) => matches!(value, Variant::PackedFloat32Array(_)),
-            Integer(_) => matches!(value, Variant::Int(_)),
-            NullableVector2(_) => matches!(value, Variant::Vector2(_) | Variant::Nil),
-            NullableDictionary(_) => matches!(value, Variant::Dict(_) | Variant::Nil),
-            Number(_) | OptionalNumber(_) => matches!(value, Variant::Float(_) | Variant::Int(_)),
-            Polygon(_) => matches!(value, Variant::PackedVector2Array(_)),
-            Text(_) | OptionalString(_) => value.as_str().is_some(),
-            Vector2(_) => matches!(value, Variant::Vector2(_)),
-            Vector3(_) => matches!(value, Variant::Vector3(_)),
-            Vector4(_) => matches!(value, Variant::Vector4(_)),
+            Integer(_) => read::integer(value).is_ok(),
+            NullableVector2(_) => read::nullable(value, read::vec2).is_ok(),
+            NullableDictionary(_) => read::nullable(value, read::dict).is_ok(),
+            Number(_) | OptionalNumber(_) => read::real(value).is_ok(),
+            Polygon(_) => read::outline(value).is_ok(),
+            Text(_) | OptionalString(_) => read::text(value).is_ok(),
+            Vector2(_) => read::vec2(value).is_ok(),
+            Vector3(_) => read::vec3(value).is_ok(),
+            Vector4(_) => read::vec4(value).is_ok(),
         };
         if !valid {
             return Err(format!("{prefix}{name}: expected {kind}"));
@@ -124,10 +121,10 @@ pub(super) fn validate(runner: Runner, case: &Dict) -> Result {
         }
         (Runner::CourseQueries, "legal.penalty_at") => &[Vector3("point"), Number("radius_m")],
         (Runner::CourseQueries, "obstacle_hit") => {
-            &[Vector3("from"), Float("radius"), Vector3("to")]
+            &[Vector3("from"), Number("radius"), Vector3("to")]
         }
         (Runner::CourseQueries, "ray_hit") => {
-            &[Vector3("direction"), Float("max_m"), Vector3("origin")]
+            &[Vector3("direction"), Number("max_m"), Vector3("origin")]
         }
         (Runner::CourseQueries, "stance.centre_m") => &[
             Vector2("club_entry_m"),
@@ -530,13 +527,13 @@ pub(super) fn validate(runner: Runner, case: &Dict) -> Result {
             &[Integer("seed_value"), Vector3("spot"), Dictionary("world")]
         }
         (Runner::WorldConstant, "world.wind_at_heights") => &[
-            Float("gust_time_s"),
+            Number("gust_time_s"),
             Float32Array("heights_m"),
             Vector3("spot"),
             Dictionary("world"),
         ],
         (Runner::WorldConstant, "world.wind_readout") => {
-            &[Float("gust_time_s"), Vector3("spot"), Dictionary("world")]
+            &[Number("gust_time_s"), Vector3("spot"), Dictionary("world")]
         }
         _ => return Err(format!("call: unknown call {call:?}")),
     };
@@ -567,13 +564,13 @@ pub(super) fn foundation(runner: Runner, case: &Dict) -> Result {
         .ok_or("op: expected string")?;
     let fields: &[Field<'_>] = match (runner, op) {
         (Runner::MathPrims, op) if op.starts_with("f_") => {
-            &[Float("a"), Float("b"), Float("c"), Float("out")]
+            &[Number("a"), Number("b"), Number("c"), Number("out")]
         }
-        (Runner::MathPrims, "v4_dot") => &[Vector4("a"), Vector4("b"), Float("out")],
+        (Runner::MathPrims, "v4_dot") => &[Vector4("a"), Vector4("b"), Number("out")],
         (Runner::MathPrims, op) if op.starts_with("v2_") => {
-            &[Vector2("a"), Vector2("b"), Float("s"), Vector2("out")]
+            &[Vector2("a"), Vector2("b"), Number("s"), Vector2("out")]
         }
-        (Runner::MathPrims, _) => &[Vector3("a"), Vector3("b"), Float("s"), Vector3("out")],
+        (Runner::MathPrims, _) => &[Vector3("a"), Vector3("b"), Number("s"), Vector3("out")],
         (Runner::SeedStreams, "derive") => &[Integer("parent"), Text("label"), Integer("out")],
         (Runner::SeedStreams, "stream") => &[Integer("seed"), Array("calls"), Array("out")],
         (Runner::GeometryCases, "is_point_in_polygon") => &[
@@ -609,7 +606,7 @@ fn check_output(runner: Runner, call: &str, output: &Variant) -> Result {
             Integer("kind"),
             Vector3("point"),
             Vector3("normal"),
-            Float("fraction"),
+            Number("fraction"),
         ],
         (Runner::CourseQueries, "ray_hit") => {
             return matches!(output, Variant::Vector3(_))
@@ -626,7 +623,7 @@ fn check_output(runner: Runner, call: &str, output: &Variant) -> Result {
         (Runner::PhysicsImpact, "club_impact.strike") => &[Number("spin_loft_rad")],
         (Runner::WorldConstant, "world.wind_readout") => &[],
         (Runner::WorldConstant, "world.address_lie") => {
-            &[Float("slope_along_rad"), Float("slope_across_rad")]
+            &[Number("slope_along_rad"), Number("slope_across_rad")]
         }
         (Runner::SwingStreams, "session") => &[
             Array("views"),
@@ -727,10 +724,7 @@ impl<'a> Fields<'a> {
     }
 
     pub(super) fn integer(&self, key: &str) -> Result<i64> {
-        self.read(key, "expected integer", |value| match value {
-            Variant::Int(value) => Some(value.value()),
-            _ => None,
-        })
+        read::integer(self.get(key)?).map_err(|error| error.within(&self.path(key)).to_string())
     }
 
     pub(super) fn code(&self, key: &str, choices: usize) -> Result {
@@ -741,17 +735,13 @@ impl<'a> Fields<'a> {
         }
     }
 
-    pub(super) fn number(&self, key: &str, accepts_integer: bool) -> Result<Real> {
-        self.read(key, "expected number", |value| match value {
-            Variant::Float(value) => Some(value.value()),
-            Variant::Int(value) if accepts_integer => Some(value.value() as Real),
-            _ => None,
-        })
+    pub(super) fn number(&self, key: &str) -> Result<Real> {
+        read::real(self.get(key)?).map_err(|error| error.within(&self.path(key)).to_string())
     }
 
-    pub(super) fn numbers(&self, keys: &[&str], accepts_integer: bool) -> Result {
+    pub(super) fn numbers(&self, keys: &[&str]) -> Result {
         for key in keys {
-            self.number(key, accepts_integer)?;
+            self.number(key)?;
         }
         Ok(())
     }
@@ -875,7 +865,7 @@ fn stroke_outcome(input: &Fields<'_>) -> Result {
         input.vector(key, false)?;
     }
     input.boolean("embedded")?;
-    input.numbers(&["ball_radius_m", "carry_m", "total_m"], false)
+    input.numbers(&["ball_radius_m", "carry_m", "total_m"])
 }
 
 fn drop_result(input: &Fields<'_>) -> Result {
@@ -897,7 +887,7 @@ fn relief_area(input: &Fields<'_>) -> Result {
         input.code("required_area", super::rules::AREAS.len())?;
     }
     input.boolean("green_placement")?;
-    input.numbers(&["club_length_m", "ball_radius_m"], false)
+    input.numbers(&["club_length_m", "ball_radius_m"])
 }
 
 fn polygon(input: &Fields<'_>, key: &str) -> Result {
@@ -959,21 +949,18 @@ fn swing_inputs(input: &Fields<'_>, output: &Fields<'_>) -> Result {
     ] {
         spec.vector2(key)?;
     }
-    spec.numbers(
-        &[
-            "target_power",
-            "power_cap",
-            "meter_rate_per_s",
-            "tempo_ratio",
-            "ring_min_s",
-            "ring_max_s",
-            "window_early_s",
-            "window_late_s",
-            "timeout_after_s",
-            "downswing_slide_gain",
-        ],
-        true,
-    )?;
+    spec.numbers(&[
+        "target_power",
+        "power_cap",
+        "meter_rate_per_s",
+        "tempo_ratio",
+        "ring_min_s",
+        "ring_max_s",
+        "window_early_s",
+        "window_late_s",
+        "timeout_after_s",
+        "downswing_slide_gain",
+    ])?;
     let time = |fields: &Fields<'_>, key| {
         let stamp = fields.integer(key)?;
         if !(0..=i64::MAX / 2).contains(&stamp) {
@@ -1000,7 +987,7 @@ fn swing_inputs(input: &Fields<'_>, output: &Fields<'_>) -> Result {
     })?;
     output.nullable("execution", |execution| {
         execution.integer("impact_usec")?;
-        execution.number("timing_fault", true)?;
+        execution.number("timing_fault")?;
         Ok(())
     })
 }
@@ -1017,14 +1004,14 @@ fn world_inputs(call: &str, input: &Fields<'_>) -> Result {
         wear.rows("divots", |divot| {
             divot.integer("hole")?;
             divot.vector("position", true)?;
-            divot.numbers(&["bearing_rad", "length_m", "width_m", "depth_m"], false)?;
+            divot.numbers(&["bearing_rad", "length_m", "width_m", "depth_m"])?;
             divot.code("state", 3)?;
             divot.boolean("own")
         })?;
         wear.rows("ball_marks", |mark| {
             mark.integer("hole")?;
             mark.vector("position", true)?;
-            mark.number("depth_m", false)?;
+            mark.number("depth_m")?;
             mark.boolean("own")
         })?;
     }
@@ -1034,7 +1021,7 @@ fn world_inputs(call: &str, input: &Fields<'_>) -> Result {
             mark.surface("surface")?;
             mark.vector("start", true)?;
             mark.vector("end", true)?;
-            mark.number("depth_m", false)?;
+            mark.number("depth_m")?;
             Ok(())
         })?;
     }
@@ -1059,7 +1046,7 @@ fn contact_inputs(call: &str, input: &Fields<'_>) -> Result {
     if input.dict.get("air").is_some() {
         input
             .dict("air")?
-            .numbers(&["density", "viscosity", "half_area_per_mass"], true)?;
+            .numbers(&["density", "viscosity", "half_area_per_mass"])?;
     }
     if call == "ground_roll.step" {
         let state = input.dict("s")?;
@@ -1077,15 +1064,12 @@ fn flight_inputs(call: &str, input: &Fields<'_>) -> Result {
     match call {
         "ball_flight.Air.update" => {
             let before = input.dict("self")?;
-            before.numbers(
-                &["temperature", "pressure", "humidity", "half_area_per_mass"],
-                true,
-            )?;
+            before.numbers(&["temperature", "pressure", "humidity", "half_area_per_mass"])?;
             super::precision::validate_air_sample(&input.dict("sample")?)
         }
         "ball_flight.acceleration" | "ball_flight.step" | "ball_flight.decay_spin" => {
             let air = input.dict("air")?;
-            air.numbers(&["density", "viscosity", "canopy"], true)?;
+            air.numbers(&["density", "viscosity", "canopy"])?;
             air.vector("wind", true)?;
             super::precision::validate_ball(&input.dict("ball")?)
         }
@@ -1158,7 +1142,7 @@ fn relief_fields(call: &str, input: &Fields<'_>, output: &Variant) -> Result {
         let course = world.dict("course")?;
         course.string("id")?;
         course.string("revision")?;
-        world.number("clock_s", true)?;
+        world.number("clock_s")?;
         match world.string("kind")? {
             "standard" => (),
             "generated" => {

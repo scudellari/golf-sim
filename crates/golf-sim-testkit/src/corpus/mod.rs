@@ -2,14 +2,14 @@
 
 #![cfg_attr(
     not(test),
-    deny(
+    forbid(
         clippy::unwrap_used,
         clippy::expect_used,
         clippy::panic,
-        clippy::indexing_slicing,
         clippy::unreachable,
         clippy::todo
-    )
+    ),
+    deny(clippy::indexing_slicing)
 )]
 
 mod case_fields;

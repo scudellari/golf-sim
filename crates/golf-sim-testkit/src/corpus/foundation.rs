@@ -156,7 +156,7 @@ fn seed(case: &Dict, op: &str, expected: &Variant, drift: bool) -> Result<Pair> 
             "next_int" => stream.next_int().into(),
             "next_float" => stream.next_float().into(),
             "next_range" => stream
-                .next_range(args.number("low", false)?, args.number("high", false)?)
+                .next_range(args.number("low")?, args.number("high")?)
                 .into(),
             "next_gaussian" => stream.next_gaussian().into(),
             _ => return Err(format!("{}: unknown stream operation {op}", id(case)).into()),

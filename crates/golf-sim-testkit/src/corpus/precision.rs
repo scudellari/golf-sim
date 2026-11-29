@@ -374,17 +374,17 @@ mod fields {
             Runner::PhysicsStrokes => {
                 launch(&input.dict("launch")?)?;
                 ball(&input.dict("ball")?)?;
-                conditions(&input.dict("conditions")?, true)?;
+                conditions(&input.dict("conditions")?)?;
                 ground(&input.dict("ground")?, true)?;
-                input.number("t0", true)?;
+                input.number("t0")?;
                 match call {
                     "shot_integrator.carry_to_height" => {
-                        input.number("height_m", true)?;
-                        case.number("output", true)?;
+                        input.number("height_m")?;
+                        case.number("output")?;
                         Ok(())
                     }
                     "shot_integrator.run" => {
-                        let scale = input.number("step_scale", true)?;
+                        let scale = input.number("step_scale")?;
                         if !scale.is_finite() || scale <= 0.0 {
                             return Err(
                                 input.error("step_scale", "expected positive finite step scale")
@@ -415,8 +415,8 @@ mod fields {
             physics_lie(&request.dict("lie")?)?;
             request.vector("position", true)?;
             request.vector("aim", true)?;
-            request.number("ball_temperature_c", true)?;
-            input.dict("air")?.number("temperature_c", true)?;
+            request.number("ball_temperature_c")?;
+            input.dict("air")?.number("temperature_c")?;
         } else {
             club(&input.dict("club")?)?;
             delivery(&input.dict("d")?)?;
@@ -434,20 +434,16 @@ mod fields {
             let ground = input.dict("ground")?;
             match ground.string("kind")? {
                 "plane" => {
-                    sample_ground(&ground.dict("base")?, true)?;
+                    sample_ground(&ground.dict("base")?)?;
                     ground.vector("origin", true)?;
                     ground.rows("patches", |patch| {
                         patch.vector2("min")?;
                         patch.vector2("max")?;
-                        sample_ground(&patch.dict("sample")?, true)
+                        sample_ground(&patch.dict("sample")?)
                     })?;
                 }
-                "course_ground" => {
-                    ground.numbers(&["firmness", "moisture", "green_speed_m"], true)?
-                }
-                "test_sampler" => ground
-                    .dict("parameters")?
-                    .numbers(&["depth", "back"], true)?,
+                "course_ground" => ground.numbers(&["firmness", "moisture", "green_speed_m"])?,
+                "test_sampler" => ground.dict("parameters")?.numbers(&["depth", "back"])?,
                 kind => return Err(ground.error("kind", &format!("unknown ground {kind:?}"))),
             }
         }
@@ -457,21 +453,21 @@ mod fields {
     fn physics_facade(call: &str, input: &Fields<'_>, case: &Fields<'_>) -> Result {
         match call {
             "golf_sim.air_density" | "golf_sim.wind_at_height" => {
-                air_sample(&input.dict("air")?, true)?;
+                air_sample(&input.dict("air")?)?;
                 if call == "golf_sim.wind_at_height" {
-                    input.number("height_m", true)?;
+                    input.number("height_m")?;
                     case.vector("output", false)
                 } else {
-                    case.number("output", true)?;
+                    case.number("output")?;
                     Ok(())
                 }
             }
             "golf_sim.pressure_at_altitude" => {
-                input.number("altitude_m", true)?;
-                case.number("output", true)?;
+                input.number("altitude_m")?;
+                case.number("output")?;
                 Ok(())
             }
-            "golf_sim.standard_air" => air_sample(&case.dict("output")?, true),
+            "golf_sim.standard_air" => air_sample(&case.dict("output")?),
             "golf_sim.standard_ball" => ball(&case.dict("output")?),
             "golf_sim.standard_club" => {
                 input.club_id("id")?;
@@ -487,8 +483,8 @@ mod fields {
                 ball(&input.dict("ball")?)?;
                 delivery(&input.dict("delivery")?)?;
                 physics_lie(&input.dict("lie")?)?;
-                input.number("strike_up_m", true)?;
-                case.number("output", true)?;
+                input.number("strike_up_m")?;
+                case.number("output")?;
                 Ok(())
             }
             "golf_sim.strike"
@@ -496,7 +492,7 @@ mod fields {
             | "golf_sim.simulate_launch"
             | "golf_sim.simulate_drop"
             | "golf_sim.carry_to_height" => {
-                conditions(&input.dict("conditions")?, true)?;
+                conditions(&input.dict("conditions")?)?;
                 ground(&input.dict("ground")?, true)?;
                 match call {
                     "golf_sim.strike" => {
@@ -511,7 +507,7 @@ mod fields {
                     "golf_sim.simulate_launch" => {
                         launch(&input.dict("launch")?)?;
                         ball(&input.dict("ball")?)?;
-                        input.number("time_s", true)?;
+                        input.number("time_s")?;
                         input.nullable("cup", cup)?;
                         input.boolean("playback")?;
                         shot(&case.dict("output")?)
@@ -519,15 +515,15 @@ mod fields {
                     "golf_sim.simulate_drop" => {
                         ball(&input.dict("ball")?)?;
                         input.vector("release_point", false)?;
-                        input.number("time_s", true)?;
+                        input.number("time_s")?;
                         input.boolean("playback")?;
                         shot(&case.dict("output")?)
                     }
                     _ => {
                         launch(&input.dict("launch")?)?;
                         ball(&input.dict("ball")?)?;
-                        input.numbers(&["time_s", "height_m"], true)?;
-                        case.number("output", true)?;
+                        input.numbers(&["time_s", "height_m"])?;
+                        case.number("output")?;
                         Ok(())
                     }
                 }
@@ -543,7 +539,7 @@ mod fields {
         physics_lie(&input.dict("lie")?)?;
         input.vector("position", false)?;
         input.vector("aim", false)?;
-        input.numbers(&["time_s", "ball_temperature_c"], true)?;
+        input.numbers(&["time_s", "ball_temperature_c"])?;
         input.nullable("cup", cup)
     }
 
@@ -565,101 +561,89 @@ mod fields {
         }
         input.boolean("valid")?;
         input.code("contact", 6)?;
-        input.numbers(
-            &[
-                "ball_speed_mps",
-                "launch_angle_rad",
-                "launch_direction_rad",
-                "spin_rate_rad_s",
-                "spin_axis_rad",
-                "club_speed_mps",
-                "club_speed_at_ball_mps",
-                "smash_factor",
-                "club_path_rad",
-                "attack_angle_rad",
-                "face_angle_rad",
-                "dynamic_loft_rad",
-                "face_to_path_rad",
-                "spin_loft_rad",
-                "strike_toe_m",
-                "strike_up_m",
-                "low_point_ahead_m",
-                "low_point_height_m",
-                "turf_entry_behind_m",
-                "turf_contact_depth_m",
-                "interference",
-                "ball_temperature_c",
-            ],
-            true,
-        )
+        input.numbers(&[
+            "ball_speed_mps",
+            "launch_angle_rad",
+            "launch_direction_rad",
+            "spin_rate_rad_s",
+            "spin_axis_rad",
+            "club_speed_mps",
+            "club_speed_at_ball_mps",
+            "smash_factor",
+            "club_path_rad",
+            "attack_angle_rad",
+            "face_angle_rad",
+            "dynamic_loft_rad",
+            "face_to_path_rad",
+            "spin_loft_rad",
+            "strike_toe_m",
+            "strike_up_m",
+            "low_point_ahead_m",
+            "low_point_height_m",
+            "turf_entry_behind_m",
+            "turf_contact_depth_m",
+            "interference",
+            "ball_temperature_c",
+        ])
     }
 
     fn ball(input: &Fields<'_>) -> Result {
-        input.numbers(&["mass_kg", "radius_m", "inertia_factor"], true)
+        input.numbers(&["mass_kg", "radius_m", "inertia_factor"])
     }
 
     fn club(input: &Fields<'_>) -> Result {
         input.string("id")?;
         input.code("category", 6)?;
-        input.numbers(
-            &[
-                "loft_rad",
-                "length_m",
-                "head_mass_kg",
-                "cor",
-                "cor_speed_slope_delta",
-                "cor_falloff_toe",
-                "cor_falloff_up",
-                "cg_depth_m",
-                "cg_up_m",
-                "cg_toe_m",
-                "moi_vertical",
-                "moi_heel_toe",
-                "moi_forward",
-                "bulge_radius_m",
-                "roll_radius_m",
-                "face_center_height_m",
-                "face_height_m",
-                "face_half_width_m",
-                "face_friction",
-                "tangential_restitution_up",
-                "tangential_restitution_toe",
-                "tangential_restitution_speed_slope",
-                "arc_radius_m",
-                "sole_width_m",
-                "sole_bounce_rad",
-            ],
-            true,
-        )
+        input.numbers(&[
+            "loft_rad",
+            "length_m",
+            "head_mass_kg",
+            "cor",
+            "cor_speed_slope_delta",
+            "cor_falloff_toe",
+            "cor_falloff_up",
+            "cg_depth_m",
+            "cg_up_m",
+            "cg_toe_m",
+            "moi_vertical",
+            "moi_heel_toe",
+            "moi_forward",
+            "bulge_radius_m",
+            "roll_radius_m",
+            "face_center_height_m",
+            "face_height_m",
+            "face_half_width_m",
+            "face_friction",
+            "tangential_restitution_up",
+            "tangential_restitution_toe",
+            "tangential_restitution_speed_slope",
+            "arc_radius_m",
+            "sole_width_m",
+            "sole_bounce_rad",
+        ])
     }
 
     fn delivery(input: &Fields<'_>) -> Result {
-        input.numbers(
-            &[
-                "club_speed_mps",
-                "path_rad",
-                "attack_rad",
-                "face_rad",
-                "dynamic_loft_rad",
-                "dynamic_lie_rad",
-                "strike_toe_m",
-                "sole_height_m",
-            ],
-            true,
-        )
+        input.numbers(&[
+            "club_speed_mps",
+            "path_rad",
+            "attack_rad",
+            "face_rad",
+            "dynamic_loft_rad",
+            "dynamic_lie_rad",
+            "strike_toe_m",
+            "sole_height_m",
+        ])
     }
 
     fn physics_lie(input: &Fields<'_>) -> Result {
         input.surface("surface")?;
-        input.numbers(
-            &[
-                "ball_height_m",
-                "grass_height_m",
-                "grass_density",
-                "sand_firmness",
-            ],
-            true,
-        )
+        input.numbers(&[
+            "ball_height_m",
+            "grass_height_m",
+            "grass_density",
+            "sand_firmness",
+        ])
     }
 
     fn ball_lie(input: &Fields<'_>) -> Result {
@@ -667,15 +651,12 @@ mod fields {
         input.surface("surface")?;
         input.code("sit", 3)?;
         input.code("divot", 4)?;
-        input.numbers(
-            &[
-                "ball_height_m",
-                "grass_height_m",
-                "grass_density",
-                "sand_firmness",
-            ],
-            false,
-        )
+        input.numbers(&[
+            "ball_height_m",
+            "grass_height_m",
+            "grass_density",
+            "sand_firmness",
+        ])
     }
 
     fn course(input: &Fields<'_>) -> Result {
@@ -685,96 +666,90 @@ mod fields {
         Ok(())
     }
 
-    fn conditions(input: &Fields<'_>, accepts_integer: bool) -> Result {
+    fn conditions(input: &Fields<'_>) -> Result {
         let kind = input.string("kind")?;
         if kind != "constant_air" {
             return Err(input.error("kind", &format!("unknown conditions {kind:?}")));
         }
-        air_sample(&input.dict("air")?, accepts_integer)?;
+        air_sample(&input.dict("air")?)?;
         input.rows("gusts", |gust| {
-            gust.numbers(&["start", "end"], accepts_integer)?;
+            gust.numbers(&["start", "end"])?;
             gust.vector("gust", true)
         })
     }
 
-    fn air_sample(input: &Fields<'_>, accepts_integer: bool) -> Result {
-        input.numbers(
-            &[
-                "temperature_c",
-                "pressure_pa",
-                "relative_humidity",
-                "wind_reference_height_m",
-                "roughness_length_m",
-            ],
-            accepts_integer,
-        )?;
+    fn air_sample(input: &Fields<'_>) -> Result {
+        input.numbers(&[
+            "temperature_c",
+            "pressure_pa",
+            "relative_humidity",
+            "wind_reference_height_m",
+            "roughness_length_m",
+        ])?;
         input.vector("mean_wind_mps", true)?;
         input.vector("gust_mps", true)
     }
 
-    fn ground(input: &Fields<'_>, accepts_integer: bool) -> Result {
+    fn ground(input: &Fields<'_>, unwrap_mown: bool) -> Result {
         let mut current = Fields {
             dict: input.dict,
             path: input.path.clone(),
         };
-        while accepts_integer && current.string("kind")? == "mown_ground" {
+        while unwrap_mown && current.string("kind")? == "mown_ground" {
             current = current.dict("ground")?;
         }
         let input = &current;
         match input.string("kind")? {
-            "plane" => plane(input, accepts_integer),
+            "plane" => plane(input),
             "practice_ground" => {
-                plane(&input.dict("plane")?, accepts_integer)?;
+                plane(&input.dict("plane")?)?;
                 input.vector("pad_centre", true)?;
                 input.vector2("pad_gradient")?;
-                input.numbers(&["flat_radius_m", "blend_radius_m"], accepts_integer)
+                input.numbers(&["flat_radius_m", "blend_radius_m"])
             }
             "course_ground" => {
                 if input.dict.get("course").is_some() {
                     course(&input.dict("course")?)?;
                 }
-                input.numbers(&["firmness", "moisture", "green_speed_m"], accepts_integer)
+                input.numbers(&["firmness", "moisture", "green_speed_m"])
             }
             kind => Err(input.error("kind", &format!("unknown ground {kind:?}"))),
         }
     }
 
-    fn plane(input: &Fields<'_>, accepts_integer: bool) -> Result {
+    fn plane(input: &Fields<'_>) -> Result {
         if input.string("kind")? != "plane" {
             return Err(input.error("kind", "expected plane"));
         }
-        sample_ground(&input.dict("base")?, accepts_integer)?;
+        sample_ground(&input.dict("base")?)?;
         input.vector("origin", true)?;
         input.rows("patches", |patch| {
             patch.vector2("min")?;
             patch.vector2("max")?;
-            sample_ground(&patch.dict("sample")?, accepts_integer)
+            sample_ground(&patch.dict("sample")?)
         })?;
         input.rows("trunks", |trunk| {
             trunk.vector2("c")?;
-            trunk.numbers(&["r", "h"], accepts_integer)
+            trunk.numbers(&["r", "h"])
         })?;
         input.rows("canopies", |canopy| {
             canopy.vector("c", true)?;
-            canopy.numbers(&["r", "d"], accepts_integer)
+            canopy.numbers(&["r", "d"])
         })?;
         input.nullable("zones", zones)
     }
 
-    fn sample_ground(input: &Fields<'_>, accepts_integer: bool) -> Result {
+    fn sample_ground(input: &Fields<'_>) -> Result {
         input.surface("surface")?;
         input.vector("normal", true)?;
-        input.numbers(
-            &[
-                "height_m",
-                "firmness",
-                "moisture",
-                "green_speed_m",
-                "grass_height_m",
-                "grass_density",
-            ],
-            accepts_integer,
-        )
+        input.numbers(&[
+            "height_m",
+            "firmness",
+            "moisture",
+            "green_speed_m",
+            "grass_height_m",
+            "grass_density",
+        ])
     }
 
     fn zones(input: &Fields<'_>) -> Result {
@@ -822,14 +797,14 @@ mod fields {
         input.rows("events", |event| {
             event.code("kind", EventKind::CupEntry as usize + 1)?;
             event.code("zone", Zone::OutOfBounds as usize + 1)?;
-            event.number("time_s", false)?;
+            event.number("time_s")?;
             for key in ["position", "velocity", "spin"] {
                 event.vector(key, false)?;
             }
             event.surface("surface")
         })?;
         input.rows("touchdowns", |touchdown| {
-            touchdown.numbers(&["time_s", "depth_m"], false)?;
+            touchdown.numbers(&["time_s", "depth_m"])?;
             for key in ["position", "contact_point", "velocity"] {
                 touchdown.vector(key, false)?;
             }
@@ -838,19 +813,19 @@ mod fields {
     }
 
     pub(in crate::corpus) fn validate_plane(input: &Fields<'_>) -> Result {
-        plane(input, true)
+        plane(input)
     }
 
     pub(in crate::corpus) fn validate_air(input: &Fields<'_>) -> Result {
-        conditions(input, true)
+        conditions(input)
     }
 
     pub(in crate::corpus) fn validate_air_sample(input: &Fields<'_>) -> Result {
-        air_sample(input, true)
+        air_sample(input)
     }
 
     pub(in crate::corpus) fn validate_ground_sample(input: &Fields<'_>) -> Result {
-        sample_ground(input, true)
+        sample_ground(input)
     }
 
     pub(in crate::corpus) fn validate_ball(input: &Fields<'_>) -> Result {
@@ -877,14 +852,11 @@ mod fields {
         input.integer("attempt_seed")?;
         let lie = input.dict("lie")?;
         ball_lie(&lie.dict("ball")?)?;
-        lie.numbers(
-            &[
-                "slope_along_rad",
-                "slope_across_rad",
-                "ball_slope_along_rad",
-            ],
-            true,
-        )?;
+        lie.numbers(&[
+            "slope_along_rad",
+            "slope_across_rad",
+            "ball_slope_along_rad",
+        ])?;
         for key in [
             "lead_foot_surface",
             "trail_foot_surface",
@@ -901,9 +873,9 @@ mod fields {
         if ground_fields.string("kind")? != "course_ground" {
             input.nullable("lie", ball_lie)?;
         }
-        conditions(&input.dict("air")?, false)?;
+        conditions(&input.dict("air")?)?;
         input.vector("cup", false)?;
-        input.number("clock_s", false)?;
+        input.number("clock_s")?;
         if input.dict.get("course").is_some() {
             course(&input.dict("course")?)?;
         }
@@ -913,7 +885,7 @@ mod fields {
     fn address(input: &Fields<'_>) -> Result {
         for setting in Setting::ALL {
             let key = setting.key();
-            if input.dict.get(key).is_some() && !input.number(key, true)?.is_finite() {
+            if input.dict.get(key).is_some() && !input.number(key)?.is_finite() {
                 return Err(input.error(key, "expected finite setting"));
             }
         }
@@ -925,14 +897,11 @@ mod fields {
         address(&input.dict("address")?)?;
         let lie = input.dict("lie")?;
         ball_lie(&lie.dict("ball")?)?;
-        lie.numbers(
-            &[
-                "slope_along_rad",
-                "slope_across_rad",
-                "ball_slope_along_rad",
-            ],
-            true,
-        )?;
+        lie.numbers(&[
+            "slope_along_rad",
+            "slope_across_rad",
+            "ball_slope_along_rad",
+        ])?;
         for key in [
             "lead_foot_surface",
             "trail_foot_surface",
@@ -942,12 +911,12 @@ mod fields {
         }
         input.integer("attempt_seed")?;
         input.vector("aim", false)?;
-        input.number("gust_time_s", true)?;
+        input.number("gust_time_s")?;
         input.boolean("flagstick_in")
     }
 
     fn execution(input: &Fields<'_>) -> Result {
-        input.numbers(&["power", "timing_fault"], true)?;
+        input.numbers(&["power", "timing_fault"])?;
         input.boolean("timed_out")?;
         input.boolean("has_strike")?;
         if matches!(input.get("has_strike")?, Variant::Bool(true)) {
@@ -961,7 +930,7 @@ mod fields {
         match call {
             "stroke.drop" => {
                 input.vector("spot", false)?;
-                input.number("knee_height_m", true)?;
+                input.number("knee_height_m")?;
                 output.vector("first", false)?;
                 output.vector("rest", false)
             }
@@ -983,40 +952,37 @@ mod fields {
                 outcome.vector("penalty_entry", false)?;
                 outcome.code("end", 4)?;
                 outcome.surface("rest_surface")?;
-                outcome.numbers(&["total_m", "carry_m", "ball_radius_m"], true)?;
+                outcome.numbers(&["total_m", "carry_m", "ball_radius_m"])?;
                 outcome.boolean("embedded")?;
                 outcome.rows("marks", |mark| {
                     mark.vector("start", false)?;
                     mark.vector("end", false)?;
                     mark.code("kind", 2)?;
                     mark.surface("surface")?;
-                    mark.number("depth_m", true)?;
+                    mark.number("depth_m")?;
                     Ok(())
                 })?;
-                output.number("fault", true)?;
+                output.number("fault")?;
                 output.integer("quality")?;
                 output.boolean("fat")
             }
             "stroke.swing_spec" => {
                 stroke_input(&input.dict("input")?)?;
                 let assists = input.dict("assists")?;
-                assists.number("window_scale", true)?;
+                assists.number("window_scale")?;
                 assists.code("strike_mode", 2)?;
-                output.numbers(
-                    &[
-                        "target_power",
-                        "power_cap",
-                        "meter_rate_per_s",
-                        "tempo_ratio",
-                        "ring_min_s",
-                        "ring_max_s",
-                        "window_early_s",
-                        "window_late_s",
-                        "timeout_after_s",
-                        "downswing_slide_gain",
-                    ],
-                    true,
-                )?;
+                output.numbers(&[
+                    "target_power",
+                    "power_cap",
+                    "meter_rate_per_s",
+                    "tempo_ratio",
+                    "ring_min_s",
+                    "ring_max_s",
+                    "window_early_s",
+                    "window_late_s",
+                    "timeout_after_s",
+                    "downswing_slide_gain",
+                ])?;
                 for name in [
                     "drift_bias_m",
                     "drift_start_sd_m",
@@ -1039,19 +1005,16 @@ mod fields {
     }
 
     fn preview(output: &Fields<'_>) -> Result {
-        output.numbers(
-            &[
-                "carry_m",
-                "carry_to_target_m",
-                "roll_m",
-                "target_distance_m",
-                "plays_like_m",
-                "hint_carry_m",
-                "hint_apex_m",
-                "hint_offline_m",
-            ],
-            true,
-        )?;
+        output.numbers(&[
+            "carry_m",
+            "carry_to_target_m",
+            "roll_m",
+            "target_distance_m",
+            "plays_like_m",
+            "hint_carry_m",
+            "hint_apex_m",
+            "hint_offline_m",
+        ])?;
         output.vector("wind_aloft_mps", false)?;
         output.vector("wind_here_mps", false)?;
         output.integer("aloft")?;
@@ -1067,7 +1030,7 @@ mod fields {
         operands.nullable("launch", launch)?;
         for key in ["carry_m", "carry_to_target_m", "carry_standard_m"] {
             if operands.dict.get(key).is_some() {
-                operands.number(key, true)?;
+                operands.number(key)?;
             }
         }
         for key in ["roll", "mine", "theirs"] {
@@ -1077,7 +1040,7 @@ mod fields {
                 if key == "roll" {
                     operand.vector("rest_position", false)?;
                 } else {
-                    operand.numbers(&["carry_m", "apex_height_m", "total_side_m"], true)?;
+                    operand.numbers(&["carry_m", "apex_height_m", "total_side_m"])?;
                 }
             }
         }
