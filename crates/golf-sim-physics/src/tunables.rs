@@ -3,7 +3,7 @@
 use crate::values::{BallSpec, ClubCategory, ClubSpec, ObstacleKind};
 use golf_sim_base::{ClubId, Real, Surface, num::deg_to_rad};
 
-pub const VERSION: &str = "0.13.0";
+pub const VERSION: &str = "0.14.0";
 
 // Constants
 
@@ -102,6 +102,7 @@ pub const HARD_SOLE_IMPULSE_DEPTH_M: Real = 0.003;
 pub const TURF_BLOCK_LOOKBACK_M: Real = 0.06;
 pub const TURF_FULL_BLOCK_DEPTH_M: Real = 0.010;
 pub const SAND_FULL_BLOCK_DEPTH_M: Real = 0.007;
+// Energy per cubic metre of grass swept by the sole at the reference speed, at density 1.
 pub const GRASS_CUT_ENERGY: Real = 3.5e4;
 pub const GRASS_ABOVE_HEAD_SHARE: Real = 0.2;
 pub const GRASS_FACE_CLOSE_DEG_PER_J: Real = 0.1;

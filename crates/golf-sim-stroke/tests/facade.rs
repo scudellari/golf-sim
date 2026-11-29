@@ -10,9 +10,10 @@ use golf_sim_physics::{
     facade as sim,
     plane::{ConstantAir, PlaneGround},
     samplers::{AirSample, GroundSample},
-    values::units,
+    values::{ShotResult, units},
 };
 use golf_sim_stroke::{
+    address::{Address, Setting},
     delivery::DeliveryInput,
     stroke::{self, StrokeInput},
 };
@@ -48,6 +49,10 @@ fn every_recorded_stroke_call_matches() {
 struct StockModel;
 
 fn stock_carry(club: ClubId, lie: BallLie) -> Real {
+    shot(club, stroke::stock(club), lie).carry_m()
+}
+
+fn shot(club: ClubId, address: Address, lie: BallLie) -> ShotResult {
     let sample = GroundSample {
         surface: lie.surface,
         ..GroundSample::default()
@@ -60,7 +65,6 @@ fn stock_carry(club: ClubId, lie: BallLie) -> Real {
         0.0,
     );
     let aim = Vec3::new(0.0, 0.0, -1.0);
-    let address = stroke::stock(club);
     let ball = stroke::place(Vec3::ZERO, &world, Seed(0), &mut NoProbe);
     let lie = world.address_lie(ball, &stroke::footprint(club, &address), aim);
     let input = StrokeInput::new(
@@ -72,11 +76,48 @@ fn stock_carry(club: ClubId, lie: BallLie) -> Real {
         },
         aim,
     );
-    stroke::nominal_shot(&input, &world).carry_m()
+    stroke::nominal_shot(&input, &world)
 }
 
 fn fairway_carry(club: ClubId) -> Real {
     stock_carry(club, BallLie::on(Surface::Fairway, Sit::Normal, Vec3::ZERO))
+}
+
+#[test]
+fn a_soft_wedge_from_first_cut_or_rough_pops_the_ball_out() {
+    use ClubId::{GapWedge, LobWedge, PitchingWedge, SandWedge};
+
+    // A chip loses more to the slow sole's static share than a full swing does, so the 60% floor
+    // is an estimate. Ball speed still rises with the length of the swing.
+    let lengths = [0.02, 0.05, 0.10, 0.25];
+    let speed = |club, length, lie| {
+        let address = stroke::stock(club).with_value(Setting::SwingLength, length);
+        let shot = shot(club, address, lie);
+        (shot.launch.unwrap().readout.ball_speed_mps, shot.total_m())
+    };
+    for club in [PitchingWedge, GapWedge, SandWedge, LobWedge] {
+        let fairway = BallLie::on(Surface::Fairway, Sit::Normal, Vec3::ZERO);
+        let fairway = lengths.map(|length| speed(club, length, fairway).0);
+        for surface in [Surface::FirstCut, Surface::Rough] {
+            for sit in [Sit::Up, Sit::Normal, Sit::Down] {
+                let lie = BallLie::on(surface, sit, Vec3::ZERO);
+                let mut previous = 0.0;
+                for (length, fairway) in lengths.into_iter().zip(fairway) {
+                    let (ball, total) = speed(club, length, lie);
+                    let label = format!("{club:?} {surface:?} {sit:?} at {length}");
+                    println!(
+                        "{label}: {:.1} mph, {:.0}% of the fairway's, {total:.1} m",
+                        units::to_mph(ball),
+                        100.0 * ball / fairway
+                    );
+                    assert!(ball >= 0.6 * fairway, "{label}");
+                    assert!(total > 1.0, "{label}");
+                    assert!(ball > previous, "{label}");
+                    previous = ball;
+                }
+            }
+        }
+    }
 }
 
 #[test]

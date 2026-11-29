@@ -113,7 +113,7 @@ pub fn before_ball(
     let depth_keep = 1.0 - t::SOLE_BOUNCE_DEPTH_RELIEF * fm::sin(sole_bounce);
     let head_height = club.face_height_m * fm::cos(d.dynamic_loft_rad);
     let mut soil_area = 0.0;
-    let mut grass_area = 0.0;
+    let mut grass_work = 0.0;
     let mut sand_area = 0.0;
     let mut previous_depth = 0.0;
     let mut previous_grass = 0.0;
@@ -199,7 +199,16 @@ pub fn before_ball(
                     - static_energy)
                     .max(0.0);
             }
-            grass_area += 0.5 * (grass + previous_grass) * dx;
+            // Grass pays the soil's law: a slow sole bends the stand aside, where a fast one must
+            // also throw its mass clear, so a soft swing still reaches the ball.
+            let grass_at_reference =
+                t::GRASS_CUT_ENERGY * club.sole_width_m * 0.5 * (grass + previous_grass) * dx;
+            let before_grass = energy;
+            energy = ((energy + static_energy)
+                * fm::exp(-grass_at_reference / (reference_energy + static_energy))
+                - static_energy)
+                .max(0.0);
+            grass_work += before_grass - energy;
             if sand && x <= t::SAND_TRANSFER_LENGTH_M {
                 sand_area += slice;
             }
@@ -212,8 +221,7 @@ pub fn before_ball(
     }
     contact.sole_height_m = sole_height + sole_lift;
     energy *= (1.0 - hard_loss) * (1.0 - hard_loss);
-    let grass_work = t::GRASS_CUT_ENERGY * club.sole_width_m * grass_area;
-    contact.club_speed_mps = fm::sqrt(2.0 * (energy - grass_work).max(0.0) / mass);
+    contact.club_speed_mps = fm::sqrt(2.0 * energy / mass);
     contact.face_close_rad = deg_to_rad(t::GRASS_FACE_CLOSE_MAX_DEG).min(
         grass_work
             * deg_to_rad(t::GRASS_FACE_CLOSE_DEG_PER_J)

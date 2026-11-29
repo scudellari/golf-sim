@@ -8,8 +8,8 @@ use golf_sim_base::{
 };
 use golf_sim_physics::{
     air::Atmosphere,
-    flight, impact,
-    plane::PlaneGround,
+    facade, flight, impact,
+    plane::{ConstantAir, PlaneGround},
     roll,
     samplers::{AirSample, GroundSample, GroundSampler},
     tunables as t,
@@ -498,8 +498,55 @@ fn mown_rough_lowers_iron_launch_and_taller_rough_cuts_spin() {
 }
 
 #[test]
-fn short_lies_match_physics_0_11_1_bits() {
-    // Launch velocity and spin from 0.11.1, including cover and a nonzero film
+fn a_tiny_swing_moves_the_ball_less_from_the_marsh_than_from_rough() {
+    // A real stand of sedge holds a slow club. The grass's static share still stops a 20 mph sand
+    // wedge within a metre, where the same swing from mown rough carries a few metres.
+    let totals = [(Surface::DeepRough, 0.50), (Surface::Rough, 0.055)].map(|(surface, height)| {
+        let lie = Lie {
+            surface,
+            ball_height_m: 0.008,
+            grass_height_m: height,
+            grass_density: 0.55,
+            ..Lie::default()
+        };
+        let club = t::standard_club(ClubId::SandWedge);
+        let ball = t::standard_ball();
+        let mut delivery = Delivery {
+            club_speed_mps: units::mph(20.0),
+            attack_rad: deg_to_rad(-4.0),
+            dynamic_loft_rad: deg_to_rad(46.0),
+            ..Delivery::default()
+        };
+        delivery.sole_height_m =
+            impact::sole_height_for_strike(&club, &ball, &delivery, &lie, -0.005).max(0.0);
+        let request = ShotRequest::new(club, ball, delivery, lie);
+        let ground = PlaneGround::new(
+            GroundSample {
+                surface,
+                ..GroundSample::default()
+            },
+            Vec3::ZERO,
+        );
+        facade::simulate_shot(
+            &request,
+            &ConstantAir::new(AirSample::default()),
+            &ground,
+            false,
+            &mut NoProbe,
+        )
+        .total_along_m()
+    });
+    let [marsh, rough] = totals;
+    println!(
+        "a 20 mph sand wedge moves the ball {marsh:.2} m in the marsh, {rough:.2} m from rough"
+    );
+    assert!(marsh < 1.0);
+    assert!(rough > 2.0 * marsh + 2.0);
+}
+
+#[test]
+fn short_lies_match_physics_0_14_0_bits() {
+    // Launch velocity and spin from 0.14.0, including cover and a nonzero film
     // in the tall stands so the old friction and restitution both get exercised.
     let cases = [
         (
@@ -508,12 +555,12 @@ fn short_lies_match_physics_0_11_1_bits() {
             0.012,
             0.3,
             [
-                0xbf97_2a6f_cb8c_fe91,
-                0x402c_4721_c51b_3b66,
-                0xc048_c28d_63da_6024,
-                0x4084_f919_22d5_fc56,
-                0x3fea_f00a_1405_b98b,
-                0xbfb0_f5f4_8acb_a904,
+                0xbf95_a69b_091e_b759,
+                0x402c_477b_998c_942d,
+                0xc048_c2e0_c99d_0438,
+                0x4084_f969_617d_153d,
+                0x3fe9_2d1f_b37c_90fc,
+                0xbfaf_b412_a27b_225a,
             ],
         ),
         (
@@ -536,12 +583,12 @@ fn short_lies_match_physics_0_11_1_bits() {
             0.085,
             0.3,
             [
-                0xbfe2_dd86_78a5_957e,
-                0x4029_7cc2_eac6_d4b1,
-                0xc045_daee_1b49_3434,
-                0x4081_93f0_a2c1_30f2,
-                0x4034_6b34_e896_faa8,
-                0xbffa_22f7_3e96_ae28,
+                0xbfe1_5256_a8df_59f7,
+                0x4029_895a_476e_a014,
+                0xc045_e660_017f_8a0e,
+                0x4081_9e34_ccc6_69eb,
+                0x4032_c120_2e05_45c0,
+                0xbff8_0115_62c7_98df,
             ],
         ),
         (
@@ -550,12 +597,12 @@ fn short_lies_match_physics_0_11_1_bits() {
             0.085,
             0.3,
             [
-                0xbfe2_7a92_18eb_cc2b,
-                0x4029_e3a9_d7e5_c05d,
-                0xc046_3373_00dd_01de,
-                0x4081_db97_d740_8281,
-                0x4034_00da_7029_93b2,
-                0xbff9_9a9b_e70e_bc3b,
+                0xbfe0_fa3c_fda6_348b,
+                0x4029_efde_3b08_7c1b,
+                0xc046_3e8a_ba90_1f54,
+                0x4081_e58d_01fd_c60b,
+                0x4032_625b_f1fb_01cd,
+                0xbff7_879b_0c63_ccac,
             ],
         ),
         // Dense stands make the film's cover factor affect launch through face friction.
@@ -565,12 +612,12 @@ fn short_lies_match_physics_0_11_1_bits() {
             0.075,
             0.55,
             [
-                0xbfee_cb98_6a6e_4c82,
-                0x4028_e508_d488_c271,
-                0xc044_fca3_046e_13f5,
-                0x4080_243f_e342_983f,
-                0x403f_5a1e_3699_bf22,
-                0xc004_5ccc_c1a9_f048,
+                0xbfeb_f27b_8430_b840,
+                0x4028_fdf1_1d1b_2968,
+                0xc045_12e2_c6a7_cb90,
+                0x4080_371b_4e88_ceb6,
+                0x403c_7873_d9df_8fa0,
+                0xc002_7cfa_f828_d676,
             ],
         ),
         (
@@ -579,12 +626,12 @@ fn short_lies_match_physics_0_11_1_bits() {
             0.065,
             0.60,
             [
-                0xbff0_45a6_849d_68bc,
-                0x402b_861c_531a_ccd0,
-                0xc045_cd92_fd4a_493a,
-                0x407b_9a61_806c_82d9,
-                0x403b_9891_d9a4_fe1f,
-                0xbff9_7572_ccff_4bbb,
+                0xbfed_8d96_8597_73b2,
+                0x402b_a16a_da7a_5af9,
+                0xc045_e418_1322_f583,
+                0x407b_b8fc_ceab_b41c,
+                0x4039_1209_1310_9c08,
+                0xbff7_20fc_4b8f_560d,
             ],
         ),
     ];
