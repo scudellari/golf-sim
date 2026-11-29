@@ -746,7 +746,7 @@ impl FixtureRun {
             .and_then(Variant::as_dict)
             .and_then(|shot| child(shot, "launch"))
             .map(physics::recorded_launch)
-            .ok_or("missing recorded launch")?;
+            .ok_or("missing recorded launch")??;
         let compared = |outcome| match outcome {
             CaseOutcome::Compared { actual, .. } => Ok(actual),
             _ => Err("recorded-launch replay reached a changed model response".into()),

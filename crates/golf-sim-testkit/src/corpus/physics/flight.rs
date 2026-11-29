@@ -26,7 +26,7 @@ macro_rules! record {
     };
 }
 
-fn air_sample(value: &Variant) -> Read<AirSample> {
+pub(super) fn air_sample(value: &Variant) -> Read<AirSample> {
     let d = read::dict(value)?;
     let number = |key| read::real_at(d, key);
     Ok(AirSample {

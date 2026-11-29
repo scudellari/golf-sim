@@ -137,7 +137,7 @@ impl ShotAt<'_> {
         matches_record: impl FnOnce(&ShotResult, Real) -> bool,
     ) -> Option<&'static str> {
         let reference = reference.as_dict()?;
-        let replay = self.fly(&physics::recorded_launch(reference));
+        let replay = self.fly(&physics::recorded_launch(reference).ok()?);
         let recorded = physics::shot_snapshot(&replay);
         let computed = physics::shot_snapshot(actual);
         let launch = launch_snapshot(actual.launch?);

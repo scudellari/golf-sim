@@ -12,12 +12,22 @@ use golf_sim_physics::{
     plane::{ConstantAir, PlaneGround},
     samplers::{AirSample, GroundSample, GroundSampler, ZoneCrossing, is_long_grass},
     values::{
-        BallSpec, ClubCategory, ClubSpec, Contact, Cup, Delivery, Launch, LaunchReadout, Lie,
-        ObstacleHit, ObstacleKind, ShotRequest, ShotResult, Zone,
+        BallSpec, ClubSpec, Contact, Cup, Launch, LaunchReadout, ObstacleHit, ObstacleKind,
+        ShotRequest, ShotResult, Zone,
     },
 };
 
+use super::{
+    flight::air_sample,
+    impact::{ball, club, delivery, ground_sample, lie},
+};
+use crate::corpus::{
+    read::{self, FieldError, Read},
+    rules::choice,
+};
+
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+const ZONES: [Zone; 3] = [Zone::InPlay, Zone::PenaltyArea, Zone::OutOfBounds];
 
 fn vector(point: Vec3) -> Variant {
     Variant::Vector3(Components {
@@ -165,12 +175,9 @@ impl GroundSampler for CourseGround<'_> {
             moisture: self.moisture,
             ..GroundSample::default()
         };
-        if let Some((_, grid)) = self.course.surface_at(point) {
-            #[allow(
-                clippy::indexing_slicing,
-                reason = "preflight bounds the recorded enum codes and checks the row shape"
-            )]
-            let material = &self.course.data().materials[usize::from(grid.material_at(point).0)];
+        if let Some((_, grid)) = self.course.surface_at(point)
+            && let Some(material) = self.course.material_at(Vec3::new(x, 0.0, z))
+        {
             sample.surface = material.kind;
             if is_long_grass(material.kind) {
                 sample.grass_height_m = material.grass_height_m * grid.stand_at(point);
@@ -203,13 +210,12 @@ impl GroundSampler for CourseGround<'_> {
             .iter()
             .filter_map(|tree| hit_tree(tree, from, to, radius))
             .chain(course.walls.iter().flat_map(|wall| {
-                wall.base.windows(2).filter_map(move |segment| {
-                    #[allow(
-                        clippy::indexing_slicing,
-                        reason = "preflight bounds the recorded enum codes and checks the row shape"
-                    )]
-                    hit_wall(wall, segment[0], segment[1], from, to, radius)
-                })
+                wall.base
+                    .windows(2)
+                    .filter_map(move |segment| match *segment {
+                        [a, b] => hit_wall(wall, a, b, from, to, radius),
+                        _ => None,
+                    })
             }))
             .min_by(|a, b| a.fraction.total_cmp(&b.fraction))
     }
@@ -281,7 +287,7 @@ impl GroundSampler for CourseGround<'_> {
             let next = remaining.partition_point(|&f| f - at < merge);
             #[allow(
                 clippy::indexing_slicing,
-                reason = "preflight bounds the recorded enum codes and checks the row shape"
+                reason = "partition_point on the line above returns at most remaining.len()"
             )]
             let () = remaining = &remaining[next..];
             let distance = (remaining.first().copied().unwrap_or(1.0) - at) * 0.5;
@@ -397,93 +403,9 @@ fn hit_wall(
     })
 }
 
-fn dict(value: &Variant) -> &Dict {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    value.as_dict().unwrap()
-}
-fn field<'a>(input: &'a Dict, name: &str) -> &'a Variant {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    input.get(name).unwrap_or_else(|| panic!("missing {name}"))
-}
-fn number(input: &Dict, name: &str) -> Real {
-    match field(input, name) {
-        Variant::Float(value) => value.value(),
-        Variant::Int(value) => value.value() as Real,
-        #[allow(
-            clippy::panic,
-            reason = "precision preflight checks the required fields before replay"
-        )]
-        _ => panic!("expected a number at {name}"),
-    }
-}
-fn integer(value: &Variant) -> i64 {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let Variant::Int(value) = value else {
-        panic!("expected integer")
-    };
-    value.value()
-}
-fn bool_field(input: &Dict, name: &str) -> bool {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let Variant::Bool(value) = field(input, name) else {
-        panic!("expected boolean at {name}")
-    };
-    *value
-}
-fn vec2(value: &Variant) -> Vec2 {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let Variant::Vector2(value) = value else {
-        panic!("expected Vector2")
-    };
-    Vec2::new(value.values[0], value.values[1])
-}
-fn vec3(value: &Variant) -> Vec3 {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let Variant::Vector3(value) = value else {
-        panic!("expected Vector3")
-    };
-    let [x, y, z] = value.values;
-    Vec3::new(x, y, z)
-}
-fn entries(value: &Variant) -> &[Variant] {
-    #[allow(
-        clippy::panic,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let Variant::Array(value) = value else {
-        panic!("expected array")
-    };
-    &value.items
-}
-fn code(value: &Variant) -> usize {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    usize::try_from(integer(value)).unwrap()
-}
-
-pub(in crate::corpus) fn launch(input: &Dict) -> Launch {
-    let n = |name| number(input, name);
-    let v = |name| vec3(field(input, name));
+pub(in crate::corpus) fn launch(input: &Dict) -> Read<Launch> {
+    let n = |name| read::real_at(input, name);
+    let v = |name| read::vec3_at(input, name);
     let contact = [
         Contact::Face,
         Contact::LeadingEdge,
@@ -492,144 +414,130 @@ pub(in crate::corpus) fn launch(input: &Dict) -> Launch {
         Contact::SideEdge,
         Contact::Miss,
     ];
-    Launch {
-        position: v("position"),
-        velocity: v("velocity"),
-        spin: v("spin"),
-        aim: v("aim"),
+    Ok(Launch {
+        position: v("position")?,
+        velocity: v("velocity")?,
+        spin: v("spin")?,
+        aim: v("aim")?,
         readout: LaunchReadout {
-            ball_speed_mps: n("ball_speed_mps"),
-            launch_angle_rad: n("launch_angle_rad"),
-            launch_direction_rad: n("launch_direction_rad"),
-            spin_rate_rad_s: n("spin_rate_rad_s"),
-            spin_axis_rad: n("spin_axis_rad"),
+            ball_speed_mps: n("ball_speed_mps")?,
+            launch_angle_rad: n("launch_angle_rad")?,
+            launch_direction_rad: n("launch_direction_rad")?,
+            spin_rate_rad_s: n("spin_rate_rad_s")?,
+            spin_axis_rad: n("spin_axis_rad")?,
         },
-        club_speed_mps: n("club_speed_mps"),
-        club_speed_at_ball_mps: n("club_speed_at_ball_mps"),
-        smash_factor: n("smash_factor"),
-        club_path_rad: n("club_path_rad"),
-        attack_angle_rad: n("attack_angle_rad"),
-        face_angle_rad: n("face_angle_rad"),
-        dynamic_loft_rad: n("dynamic_loft_rad"),
-        face_to_path_rad: n("face_to_path_rad"),
-        spin_loft_rad: n("spin_loft_rad"),
-        valid: bool_field(input, "valid"),
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "preflight bounds the recorded enum codes and checks the row shape"
-        )]
-        contact: contact[code(field(input, "contact"))],
-        strike_toe_m: n("strike_toe_m"),
-        strike_up_m: n("strike_up_m"),
-        low_point_ahead_m: n("low_point_ahead_m"),
-        low_point_height_m: n("low_point_height_m"),
-        turf_entry_behind_m: n("turf_entry_behind_m"),
-        turf_contact_start: Some(v("turf_contact_start")).filter(|point| point.is_finite()),
-        turf_contact_end: Some(v("turf_contact_end")).filter(|point| point.is_finite()),
-        turf_contact_depth_m: n("turf_contact_depth_m"),
-        interference: n("interference"),
-        ball_temperature_c: n("ball_temperature_c"),
-    }
+        club_speed_mps: n("club_speed_mps")?,
+        club_speed_at_ball_mps: n("club_speed_at_ball_mps")?,
+        smash_factor: n("smash_factor")?,
+        club_path_rad: n("club_path_rad")?,
+        attack_angle_rad: n("attack_angle_rad")?,
+        face_angle_rad: n("face_angle_rad")?,
+        dynamic_loft_rad: n("dynamic_loft_rad")?,
+        face_to_path_rad: n("face_to_path_rad")?,
+        spin_loft_rad: n("spin_loft_rad")?,
+        valid: read::boolean_at(input, "valid")?,
+        contact: read::at(input, "contact", |code| choice(&contact, code))?,
+        strike_toe_m: n("strike_toe_m")?,
+        strike_up_m: n("strike_up_m")?,
+        low_point_ahead_m: n("low_point_ahead_m")?,
+        low_point_height_m: n("low_point_height_m")?,
+        turf_entry_behind_m: n("turf_entry_behind_m")?,
+        turf_contact_start: Some(v("turf_contact_start")?).filter(|point| point.is_finite()),
+        turf_contact_end: Some(v("turf_contact_end")?).filter(|point| point.is_finite()),
+        turf_contact_depth_m: n("turf_contact_depth_m")?,
+        interference: n("interference")?,
+        ball_temperature_c: n("ball_temperature_c")?,
+    })
 }
 
-fn ground_sample(input: &Dict) -> GroundSample {
-    GroundSample {
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "preflight bounds the recorded enum codes and checks the row shape"
-        )]
-        surface: Surface::ALL[code(field(input, "surface"))],
-        height_m: number(input, "height_m"),
-        normal: vec3(field(input, "normal")),
-        firmness: number(input, "firmness"),
-        moisture: number(input, "moisture"),
-        green_speed_m: number(input, "green_speed_m"),
-        grass_height_m: number(input, "grass_height_m"),
-        grass_density: number(input, "grass_density"),
-    }
-}
-
-fn plane(input: &Dict) -> PlaneGround {
+fn plane(value: &Variant) -> Read<PlaneGround> {
+    let input = read::dict(value)?;
     let mut ground = PlaneGround::new(
-        ground_sample(dict(field(input, "base"))),
-        vec3(field(input, "origin")),
+        read::at(input, "base", ground_sample)?,
+        read::vec3_at(input, "origin")?,
     );
-    for patch in entries(field(input, "patches")).iter().map(dict) {
-        ground.add_patch(
-            vec2(field(patch, "min")),
-            vec2(field(patch, "max")),
-            ground_sample(dict(field(patch, "sample"))),
-        );
+    let patches = read::list_at(input, "patches", |patch| {
+        let patch = read::dict(patch)?;
+        Ok((
+            read::vec2_at(patch, "min")?,
+            read::vec2_at(patch, "max")?,
+            read::at(patch, "sample", ground_sample)?,
+        ))
+    })?;
+    for (min, max, sample) in patches {
+        ground.add_patch(min, max, sample);
     }
-    for trunk in entries(field(input, "trunks")).iter().map(dict) {
-        ground.add_trunk(
-            vec2(field(trunk, "c")),
-            number(trunk, "r"),
-            number(trunk, "h"),
-        );
+    let trunks = read::list_at(input, "trunks", |trunk| {
+        let trunk = read::dict(trunk)?;
+        Ok((
+            read::vec2_at(trunk, "c")?,
+            read::real_at(trunk, "r")?,
+            read::real_at(trunk, "h")?,
+        ))
+    })?;
+    for (centre, radius, height) in trunks {
+        ground.add_trunk(centre, radius, height);
     }
-    for canopy in entries(field(input, "canopies")).iter().map(dict) {
-        ground.add_canopy(
-            vec3(field(canopy, "c")),
-            number(canopy, "r"),
-            number(canopy, "d"),
-        );
+    let canopies = read::list_at(input, "canopies", |canopy| {
+        let canopy = read::dict(canopy)?;
+        Ok((
+            read::vec3_at(canopy, "c")?,
+            read::real_at(canopy, "r")?,
+            read::real_at(canopy, "d")?,
+        ))
+    })?;
+    for (centre, radius, density) in canopies {
+        ground.add_canopy(centre, radius, density);
     }
-    if let Some(zones) = field(input, "zones").as_dict() {
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "preflight bounds the recorded enum codes and checks the row shape"
-        )]
-        let decode_zone = |code| [Zone::InPlay, Zone::PenaltyArea, Zone::OutOfBounds][code];
-        ground.set_outside_zone(decode_zone(code(field(zones, "outside"))));
-        #[allow(
-            clippy::panic,
-            reason = "precision preflight checks the required fields before replay"
-        )]
-        let Variant::PackedInt32Array(kinds) = field(zones, "kinds") else {
-            panic!("expected zone kinds")
-        };
-        let polygons = entries(field(zones, "polygons"));
-
-        for (&kind, polygon) in kinds.iter().zip(polygons) {
-            #[allow(
-                clippy::panic,
-                reason = "precision preflight checks the required fields before replay"
-            )]
-            let Variant::PackedVector2Array(points) = polygon else {
-                panic!("expected polygon")
-            };
-            #[allow(
-                clippy::panic,
-                reason = "precision preflight checks the required fields before replay"
-            )]
-            let &[min, _, max, _] = points.values.as_slice() else {
-                panic!("expected rectangle")
-            };
-            #[allow(
-                clippy::unwrap_used,
-                reason = "precision preflight checks the required fields before replay"
-            )]
-            ground.add_zone(
-                Vec2::new(min[0], min[1]),
-                Vec2::new(max[0], max[1]),
-                decode_zone(usize::try_from(kind).unwrap()),
-            );
-        }
+    if let Some(zones) = read::field(input, "zones")?.as_dict() {
+        add_zones(&mut ground, zones).map_err(|error| error.within("zones"))?;
     }
-    ground
+    Ok(ground)
 }
 
-fn conditions(input: &Dict) -> ConstantAir {
-    let mut conditions = ConstantAir::new(air_sample(dict(field(input, "air"))));
-    for gust in entries(field(input, "gusts")).iter().map(dict) {
-        conditions.add_gust(
-            number(gust, "start"),
-            number(gust, "end"),
-            vec3(field(gust, "gust")),
-        );
+fn add_zones(ground: &mut PlaneGround, zones: &Dict) -> Read<()> {
+    ground.set_outside_zone(read::at(zones, "outside", |code| choice(&ZONES, code))?);
+    let Variant::PackedInt32Array(kinds) = read::field(zones, "kinds")? else {
+        return Err(FieldError::new("kinds", "expected PackedInt32Array"));
+    };
+    let polygons = read::items_at(zones, "polygons")?;
+    for (index, (&kind, polygon)) in kinds.iter().zip(polygons).enumerate() {
+        let polygon_error = |message| FieldError::new(format!("polygons[{index}]"), message);
+        let Variant::PackedVector2Array(points) = polygon else {
+            return Err(polygon_error("expected PackedVector2Array"));
+        };
+        let &[min, _, max, _] = points.values.as_slice() else {
+            return Err(polygon_error("expected a rectangular zone"));
+        };
+        let zone = usize::try_from(kind)
+            .ok()
+            .and_then(|code| ZONES.get(code))
+            .ok_or_else(|| {
+                FieldError::new(
+                    format!("kinds[{index}]"),
+                    format!("unknown enum value {kind}"),
+                )
+            })?;
+        ground.add_zone(Vec2::new(min[0], min[1]), Vec2::new(max[0], max[1]), *zone);
     }
-    conditions
+    Ok(())
+}
+
+fn conditions(value: &Variant) -> Read<ConstantAir> {
+    let input = read::dict(value)?;
+    let mut conditions = ConstantAir::new(read::at(input, "air", air_sample)?);
+    let gusts = read::list_at(input, "gusts", |gust| {
+        let gust = read::dict(gust)?;
+        Ok((
+            read::real_at(gust, "start")?,
+            read::real_at(gust, "end")?,
+            read::vec3_at(gust, "gust")?,
+        ))
+    })?;
+    for (start, end, gust) in gusts {
+        conditions.add_gust(start, end, gust);
+    }
+    Ok(conditions)
 }
 
 struct PracticeGround {
@@ -702,137 +610,39 @@ impl GroundSampler for MownGround<'_> {
     }
 }
 
-fn ground<'a>(
-    input: &Dict,
-    course: Option<&'a Course>,
-) -> Result<Box<dyn GroundSampler + 'a>, String> {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    Ok(match field(input, "kind").as_str().unwrap() {
-        "plane" => Box::new(plane(input)),
-        "mown_ground" => Box::new(MownGround(ground(dict(field(input, "ground")), course)?)),
+fn ground<'a>(value: &Variant, course: Option<&'a Course>) -> Read<Box<dyn GroundSampler + 'a>> {
+    let input = read::dict(value)?;
+    let number = |key| read::real_at(input, key);
+    Ok(match read::text_at(input, "kind")? {
+        "plane" => Box::new(plane(value)?),
+        "mown_ground" => Box::new(MownGround(read::at(input, "ground", |inner| {
+            ground(inner, course)
+        })?)),
         "practice_ground" => Box::new(PracticeGround {
-            plane: plane(dict(field(input, "plane"))),
-            centre: vec3(field(input, "pad_centre")),
-            gradient: vec2(field(input, "pad_gradient")),
-            inner: number(input, "flat_radius_m"),
-            outer: number(input, "blend_radius_m"),
+            plane: read::at(input, "plane", plane)?,
+            centre: read::vec3_at(input, "pad_centre")?,
+            gradient: read::vec2_at(input, "pad_gradient")?,
+            inner: number("flat_radius_m")?,
+            outer: number("blend_radius_m")?,
         }),
         "course_ground" => {
-            let course = course.ok_or("input.ground.course: missing course")?;
+            let course = course.ok_or_else(|| FieldError::new("course", "missing course"))?;
             Box::new(CourseGround::new(
                 course,
-                number(input, "firmness"),
-                number(input, "moisture"),
-                number(input, "green_speed_m"),
+                number("firmness")?,
+                number("moisture")?,
+                number("green_speed_m")?,
             ))
         }
-        kind => return Err(format!("input.ground.kind: unknown ground {kind:?}")),
+        kind => {
+            return Err(FieldError::new("kind", format!("unknown ground {kind:?}")));
+        }
     })
 }
 
-macro_rules! read_fields {
-    ($record:expr, $type:ident, $($key:ident),+ $(,)?) => {
-        $type { $($key: number($record, stringify!($key))),+ }
-    };
-    ($record:expr, $type:ident { $($name:ident: $other:expr),+ }, $($key:ident),+ $(,)?) => {
-        $type { $($name: $other,)+ $($key: number($record, stringify!($key))),+ }
-    };
-}
-
-fn club(input: &Dict) -> ClubSpec {
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "preflight bounds the recorded enum codes and checks the row shape"
-    )]
-    let category = [
-        ClubCategory::Driver,
-        ClubCategory::Wood,
-        ClubCategory::Hybrid,
-        ClubCategory::Iron,
-        ClubCategory::Wedge,
-        ClubCategory::Putter,
-    ][code(field(input, "category"))];
-    #[allow(
-        clippy::unwrap_used,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let fail = || {
-        read_fields!(
-            input,
-            ClubSpec {
-                id: field(input, "id").as_str().unwrap().to_owned(),
-                category: category
-            },
-            loft_rad,
-            length_m,
-            head_mass_kg,
-            cor,
-            cor_speed_slope_delta,
-            cor_falloff_toe,
-            cor_falloff_up,
-            cg_depth_m,
-            cg_up_m,
-            cg_toe_m,
-            moi_vertical,
-            moi_heel_toe,
-            moi_forward,
-            bulge_radius_m,
-            roll_radius_m,
-            face_center_height_m,
-            face_height_m,
-            face_half_width_m,
-            face_friction,
-            tangential_restitution_up,
-            tangential_restitution_toe,
-            tangential_restitution_speed_slope,
-            arc_radius_m,
-            sole_width_m,
-            sole_bounce_rad,
-        )
-    };
-    fail()
-}
-
-fn delivery(input: &Dict) -> Delivery {
-    read_fields!(
-        input,
-        Delivery,
-        club_speed_mps,
-        path_rad,
-        attack_rad,
-        face_rad,
-        dynamic_loft_rad,
-        dynamic_lie_rad,
-        strike_toe_m,
-        sole_height_m,
-    )
-}
-
-fn ball(input: &Dict) -> BallSpec {
-    read_fields!(input, BallSpec, mass_kg, radius_m, inertia_factor)
-}
-
-fn lie(input: &Dict) -> Lie {
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "preflight bounds the recorded enum codes and checks the row shape"
-    )]
-    let fail = || {
-        read_fields!(
-            input,
-            Lie {
-                surface: Surface::ALL[code(field(input, "surface"))]
-            },
-            ball_height_m,
-            grass_height_m,
-            grass_density,
-            sand_firmness,
-        )
-    };
-    fail()
+/// Reads `input.ground` into its sampler.
+fn input_ground<'a>(input: &Dict, course: Option<&'a Course>) -> Read<Box<dyn GroundSampler + 'a>> {
+    read::input_at(input, "ground", |value| ground(value, course))
 }
 
 fn ball_output(ball: BallSpec) -> Variant {
@@ -875,18 +685,6 @@ fn club_output(club: ClubSpec) -> Variant {
     }
 }
 
-fn air_sample(input: &Dict) -> AirSample {
-    AirSample {
-        temperature_c: number(input, "temperature_c"),
-        pressure_pa: number(input, "pressure_pa"),
-        relative_humidity: number(input, "relative_humidity"),
-        mean_wind_mps: vec3(field(input, "mean_wind_mps")),
-        gust_mps: vec3(field(input, "gust_mps")),
-        wind_reference_height_m: number(input, "wind_reference_height_m"),
-        roughness_length_m: number(input, "roughness_length_m"),
-    }
-}
-
 fn air_output(air: AirSample) -> Variant {
     record! {
         temperature_c: air.temperature_c,
@@ -899,31 +697,42 @@ fn air_output(air: AirSample) -> Variant {
     }
 }
 
-fn cup(value: &Variant) -> Option<Cup> {
-    value.as_dict().map(|input| Cup {
-        position: vec3(field(input, "position")),
-        flagstick_in: bool_field(input, "flagstick_in"),
+fn cup(value: &Variant) -> Read<Option<Cup>> {
+    value
+        .as_dict()
+        .map(|input| {
+            Ok(Cup {
+                position: read::vec3_at(input, "position")?,
+                flagstick_in: read::boolean_at(input, "flagstick_in")?,
+            })
+        })
+        .transpose()
+}
+
+fn request(value: &Variant) -> Read<ShotRequest> {
+    let input = read::dict(value)?;
+    let temperature = read::real_at(input, "ball_temperature_c")?;
+    Ok(ShotRequest {
+        club: read::at(input, "club", club)?,
+        ball: read::at(input, "ball", ball)?,
+        delivery: read::at(input, "delivery", delivery)?,
+        lie: read::at(input, "lie", lie)?,
+        position: read::vec3_at(input, "position")?,
+        aim: read::vec3_at(input, "aim")?,
+        time_s: read::real_at(input, "time_s")?,
+        ball_temperature_c: (!temperature.is_nan()).then_some(temperature),
+        cup: read::at(input, "cup", cup)?,
     })
 }
 
-fn request(input: &Dict) -> ShotRequest {
-    let temperature = number(input, "ball_temperature_c");
-    ShotRequest {
-        club: club(dict(field(input, "club"))),
-        ball: ball(dict(field(input, "ball"))),
-        delivery: delivery(dict(field(input, "delivery"))),
-        lie: lie(dict(field(input, "lie"))),
-        position: vec3(field(input, "position")),
-        aim: vec3(field(input, "aim")),
-        time_s: number(input, "time_s"),
-        ball_temperature_c: (!temperature.is_nan()).then_some(temperature),
-        cup: cup(field(input, "cup")),
-    }
-}
-
-fn check_carry(case: &Dict, carry: Real, bound: impl FnOnce() -> Real, drift: bool) -> Variant {
+fn check_carry(
+    case: &Dict,
+    carry: Real,
+    bound: impl FnOnce() -> Real,
+    drift: bool,
+) -> Read<Variant> {
     let Some(Variant::Float(reference)) = case.get("output") else {
-        return carry.into();
+        return Ok(carry.into());
     };
     let reference = reference.value();
     let error = (carry - reference).abs();
@@ -931,20 +740,16 @@ fn check_carry(case: &Dict, carry: Real, bound: impl FnOnce() -> Real, drift: bo
     if error.is_finite() && error > super::impact::EIGHT_SINGLE_PRECISION_STEPS * scale {
         let bound = bound();
         if error <= bound {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "precision preflight checks the required fields before replay"
-            )]
-            let id = field(case, "id").as_str().unwrap();
+            let id = read::text_at(case, "id")?;
             crate::corpus::precision::diagnostic(format_args!(
                 "case {id}: carry {error:.3e} m within {bound:.3e} m from accumulated reference height rounding"
             ));
             if !drift {
-                return reference.into();
+                return Ok(reference.into());
             }
         }
     }
-    carry.into()
+    Ok(carry.into())
 }
 
 fn compare_trajectory(
@@ -967,15 +772,23 @@ pub(in crate::corpus) fn verify_delivery(
     course: Option<&Course>,
     limits: &crate::tolerance::Layer,
 ) -> Result<(), String> {
-    let input = dict(field(case, "input"));
-    let request = request(dict(field(input, "request")));
-    let ground = ground(dict(field(input, "ground")), course)?;
-    let expected = field(dict(field(case, "output")), "launch");
-    let mut actual = dict(field(dict(actual), "launch")).clone();
-    super::impact::verify_strike_rounding(dict(expected), &actual, &request, &*ground)?;
+    let input = read::dict_at(case, "input")?;
+    let request = read::input_at(input, "request", request)?;
+    let ground = input_ground(input, course)?;
+    let expected = read::at(case, "output", |output| {
+        read::at(read::dict(output)?, "launch", |launch| {
+            read::dict(launch).map(|fields| (launch, fields))
+        })
+    })?;
+    let (expected, expected_fields) = expected;
+    let mut actual = read::dict(actual)
+        .and_then(|actual| read::dict_at(actual, "launch"))
+        .map_err(|error| error.within("computed"))?
+        .clone();
+    super::impact::verify_strike_rounding(expected_fields, &actual, &request, &*ground)?;
     super::impact::compare_launch_rounding(
         case,
-        dict(expected),
+        expected_fields,
         &mut actual,
         &request,
         &*ground,
@@ -996,21 +809,17 @@ pub(in crate::corpus) fn replay_checkpoint(
 ) -> Result<Variant, String> {
     use golf_sim_physics::integrator::{self, Options};
 
-    let input = dict(field(case, "input"));
-    let arg = |key| dict(field(input, key));
-    let air = conditions(arg("conditions"));
-    let ground = ground(arg("ground"), course)?;
+    let input = read::dict_at(case, "input")?;
+    let real = |key| read::input_at(input, key, read::real);
+    let air = read::input_at(input, "conditions", conditions)?;
+    let ground = input_ground(input, course)?;
     let mut options = Options {
-        playback: bool_field(input, "playback"),
+        playback: read::input_at(input, "playback", read::boolean)?,
         ..Options::default()
     };
-    #[allow(
-        clippy::unwrap_used,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let (launch, ball, cup) = match field(case, "call").as_str().unwrap() {
+    let (launch, ball, cup) = match read::text_at(case, "call")? {
         "golf_sim.simulate_shot" => {
-            let request = request(arg("request"));
+            let request = read::input_at(input, "request", request)?;
             options.time_s = request.time_s;
             (
                 *recorded.ok_or("missing recorded launch")?,
@@ -1019,21 +828,21 @@ pub(in crate::corpus) fn replay_checkpoint(
             )
         }
         "golf_sim.simulate_launch" => {
-            options.time_s = number(input, "time_s");
+            options.time_s = real("time_s")?;
             (
-                launch(arg("launch")),
-                ball(arg("ball")),
-                cup(field(input, "cup")),
+                read::input_at(input, "launch", |value| launch(read::dict(value)?))?,
+                read::input_at(input, "ball", ball)?,
+                read::input_at(input, "cup", cup)?,
             )
         }
         "shot_integrator.run" => {
-            options.time_s = number(input, "t0");
-            options.release = bool_field(input, "drop");
-            options.step_scale = number(input, "step_scale");
+            options.time_s = real("t0")?;
+            options.release = read::input_at(input, "drop", read::boolean)?;
+            options.step_scale = real("step_scale")?;
             (
-                launch(arg("launch")),
-                ball(arg("ball")),
-                cup(field(input, "cup")),
+                read::input_at(input, "launch", |value| launch(read::dict(value)?))?,
+                read::input_at(input, "ball", ball)?,
+                read::input_at(input, "cup", cup)?,
             )
         }
         _ => return Err("case does not integrate a shot".into()),
@@ -1067,33 +876,30 @@ pub(in crate::corpus) fn replay_with_launch(
     drift: bool,
     recorded: Option<&Launch>,
 ) -> Result<Variant, String> {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    let call = field(case, "call")
-        .as_str()
-        .unwrap()
-        .strip_prefix("golf_sim.")
-        .unwrap();
-    let input = dict(field(case, "input"));
-    let arg = |key| dict(field(input, key));
+    let call = read::text_at(case, "call")?;
+    let call = call.strip_prefix("golf_sim.").ok_or_else(|| {
+        FieldError::new("call", format!("expected a golf_sim call, found {call:?}"))
+    })?;
+    let input = read::dict_at(case, "input")?;
+    let real = |key| read::input_at(input, key, read::real);
+    let flag = |key| read::input_at(input, key, read::boolean);
+    let recorded_launch = |key| read::input_at(input, key, |value| launch(read::dict(value)?));
     Ok(match call {
-        "air_density" => sim::air_density(&air_sample(arg("air"))).into(),
+        "air_density" => sim::air_density(&read::input_at(input, "air", air_sample)?).into(),
         "wind_at_height" => vector(sim::wind_at_height(
-            &air_sample(arg("air")),
-            number(input, "height_m"),
+            &read::input_at(input, "air", air_sample)?,
+            real("height_m")?,
         )),
-        "pressure_at_altitude" => sim::pressure_at_altitude(number(input, "altitude_m")).into(),
+        "pressure_at_altitude" => sim::pressure_at_altitude(real("altitude_m")?).into(),
         "standard_air" => air_output(sim::standard_air()),
         "standard_ball" => ball_output(sim::standard_ball()),
-        #[allow(
-            clippy::unwrap_used,
-            reason = "precision preflight checks the required fields before replay"
-        )]
-        "standard_club" => club_output(sim::standard_club(
-            ClubId::from_name(field(input, "id").as_str().unwrap()).unwrap(),
-        )),
+        "standard_club" => {
+            let name = read::input_at(input, "id", read::text)?;
+            let id = ClubId::from_name(name).ok_or_else(|| {
+                FieldError::new("id", format!("unknown club {name:?}")).within("input")
+            })?;
+            club_output(sim::standard_club(id))
+        }
         "standard_club_ids" => Variant::PackedStringArray(
             sim::standard_club_ids()
                 .iter()
@@ -1101,25 +907,25 @@ pub(in crate::corpus) fn replay_with_launch(
                 .collect(),
         ),
         "sole_height_for_strike" => sim::sole_height_for_strike(
-            &club(arg("club")),
-            &ball(arg("ball")),
-            &delivery(arg("delivery")),
-            &lie(arg("lie")),
-            number(input, "strike_up_m"),
+            &read::input_at(input, "club", club)?,
+            &read::input_at(input, "ball", ball)?,
+            &read::input_at(input, "delivery", delivery)?,
+            &read::input_at(input, "lie", lie)?,
+            real("strike_up_m")?,
         )
         .into(),
         _ => {
-            let conditions = conditions(arg("conditions"));
-            let ground = ground(arg("ground"), course)?;
+            let conditions = read::input_at(input, "conditions", conditions)?;
+            let ground = input_ground(input, course)?;
             match call {
                 "strike" => {
-                    let request = request(arg("request"));
+                    let request = read::input_at(input, "request", request)?;
                     let mut actual =
                         launch_snapshot(sim::strike(&request, &conditions, &*ground, probe));
                     if let Variant::Dict(output) = &mut actual {
                         super::impact::compare_launch_rounding(
                             case,
-                            dict(field(case, "output")),
+                            read::dict_at(case, "output")?,
                             output,
                             &request,
                             &*ground,
@@ -1129,8 +935,8 @@ pub(in crate::corpus) fn replay_with_launch(
                     actual
                 }
                 "simulate_shot" => {
-                    let request = request(arg("request"));
-                    let playback = bool_field(input, "playback");
+                    let request = read::input_at(input, "request", request)?;
+                    let playback = flag("playback")?;
                     let result = match recorded {
                         Some(launch) => sim::simulate_launch(
                             launch,
@@ -1158,7 +964,7 @@ pub(in crate::corpus) fn replay_with_launch(
                         && let Variant::Dict(actual) = &mut shot
                     {
                         super::impact::compare_shot_launch(
-                            dict(field(case, "output")),
+                            read::dict_at(case, "output")?,
                             actual,
                             |expected, launch| {
                                 super::impact::compare_launch_rounding(
@@ -1170,16 +976,17 @@ pub(in crate::corpus) fn replay_with_launch(
                     shot
                 }
                 "simulate_launch" => {
-                    let ball = ball(arg("ball"));
-                    let time = number(input, "time_s");
+                    let launch = recorded_launch("launch")?;
+                    let ball = read::input_at(input, "ball", ball)?;
+                    let time = real("time_s")?;
                     let result = sim::simulate_launch(
-                        &launch(arg("launch")),
+                        &launch,
                         &ball,
                         time,
                         &conditions,
                         &*ground,
-                        cup(field(input, "cup")),
-                        bool_field(input, "playback"),
+                        read::input_at(input, "cup", cup)?,
+                        flag("playback")?,
                         probe,
                     );
                     let context = super::trajectory::FlightContext {
@@ -1192,19 +999,19 @@ pub(in crate::corpus) fn replay_with_launch(
                     compare_trajectory(case, &result, context, drift)?
                 }
                 "simulate_drop" => shot_snapshot(&sim::simulate_drop(
-                    &ball(arg("ball")),
-                    vec3(field(input, "release_point")),
-                    number(input, "time_s"),
+                    &read::input_at(input, "ball", ball)?,
+                    read::input_at(input, "release_point", read::vec3)?,
+                    real("time_s")?,
                     &conditions,
                     &*ground,
-                    bool_field(input, "playback"),
+                    flag("playback")?,
                     probe,
                 )),
                 "carry_to_height" => {
-                    let launch = launch(arg("launch"));
-                    let ball = ball(arg("ball"));
-                    let time = number(input, "time_s");
-                    let level = number(input, "height_m");
+                    let launch = recorded_launch("launch")?;
+                    let ball = read::input_at(input, "ball", ball)?;
+                    let time = real("time_s")?;
+                    let level = real("height_m")?;
                     let carry =
                         sim::carry_to_height(&launch, &ball, time, &conditions, &*ground, level);
                     check_carry(
@@ -1222,7 +1029,7 @@ pub(in crate::corpus) fn replay_with_launch(
                             )
                         },
                         drift,
-                    )
+                    )?
                 }
                 _ => return Err(format!("call: unknown facade call {call}")),
             }
@@ -1239,24 +1046,17 @@ pub(in crate::corpus) fn strokes(
     use golf_sim_base::variant;
     use golf_sim_physics::integrator::{self, Options};
 
-    let input = dict(field(case, "input"));
-    let launch = launch(dict(field(input, "launch")));
-    let b = dict(field(input, "ball"));
-    let ball = BallSpec {
-        mass_kg: number(b, "mass_kg"),
-        radius_m: number(b, "radius_m"),
-        inertia_factor: number(b, "inertia_factor"),
-    };
-    let conditions = conditions(dict(field(input, "conditions")));
-    let ground = ground(dict(field(input, "ground")), course)?;
-    #[allow(
-        clippy::unwrap_used,
-        reason = "precision preflight checks the required fields before replay"
-    )]
-    match field(case, "call").as_str().unwrap() {
+    let input = read::dict_at(case, "input")?;
+    let real = |key| read::input_at(input, key, read::real);
+    let flag = |key| read::input_at(input, key, read::boolean);
+    let launch = read::input_at(input, "launch", |value| launch(read::dict(value)?))?;
+    let ball = read::input_at(input, "ball", ball)?;
+    let conditions = read::input_at(input, "conditions", conditions)?;
+    let ground = input_ground(input, course)?;
+    match read::text_at(case, "call")? {
         "shot_integrator.carry_to_height" => {
-            let time = number(input, "t0");
-            let level = number(input, "height_m");
+            let time = real("t0")?;
+            let level = real("height_m")?;
             let carry =
                 integrator::carry_to_height(&launch, &ball, time, &conditions, &*ground, level);
             Ok(check_carry(
@@ -1274,23 +1074,16 @@ pub(in crate::corpus) fn strokes(
                     )
                 },
                 drift,
-            )
+            )?
             .into())
         }
-        #[allow(
-            clippy::unwrap_used,
-            reason = "precision preflight checks the required fields before replay"
-        )]
         "shot_integrator.run" => {
-            let cup = field(input, "cup").as_dict().map(|d| Cup {
-                position: vec3(field(d, "position")),
-                flagstick_in: bool_field(d, "flagstick_in"),
-            });
+            let cup = read::input_at(input, "cup", cup)?;
             let options = Options {
-                time_s: number(input, "t0"),
-                playback: bool_field(input, "playback"),
-                release: bool_field(input, "drop"),
-                step_scale: number(input, "step_scale"),
+                time_s: real("t0")?,
+                playback: flag("playback")?,
+                release: flag("drop")?,
+                step_scale: real("step_scale")?,
             };
             let result = integrator::run(
                 &launch,

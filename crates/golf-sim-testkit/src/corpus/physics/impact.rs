@@ -70,7 +70,7 @@ const CATEGORIES: [ClubCategory; 6] = [
     ClubCategory::Putter,
 ];
 
-fn club(value: &Variant) -> Read<ClubSpec> {
+pub(super) fn club(value: &Variant) -> Read<ClubSpec> {
     let input = read::dict(value)?;
     Ok(read_fields!(
         input,
@@ -106,7 +106,7 @@ fn club(value: &Variant) -> Read<ClubSpec> {
     ))
 }
 
-fn delivery(value: &Variant) -> Read<Delivery> {
+pub(super) fn delivery(value: &Variant) -> Read<Delivery> {
     let input = read::dict(value)?;
     Ok(read_fields!(
         input,
@@ -122,7 +122,7 @@ fn delivery(value: &Variant) -> Read<Delivery> {
     ))
 }
 
-fn ball(value: &Variant) -> Read<BallSpec> {
+pub(super) fn ball(value: &Variant) -> Read<BallSpec> {
     let input = read::dict(value)?;
     Ok(read_fields!(
         input,
@@ -133,7 +133,7 @@ fn ball(value: &Variant) -> Read<BallSpec> {
     ))
 }
 
-fn lie(value: &Variant) -> Read<Lie> {
+pub(super) fn lie(value: &Variant) -> Read<Lie> {
     let input = read::dict(value)?;
     Ok(read_fields!(
         input,
@@ -162,7 +162,7 @@ fn strike_request(value: &Variant) -> Read<ShotRequest> {
     Ok(request)
 }
 
-fn ground_sample(value: &Variant) -> Read<GroundSample> {
+pub(super) fn ground_sample(value: &Variant) -> Read<GroundSample> {
     let input = read::dict(value)?;
     let real = |name| read::real_at(input, name);
     Ok(GroundSample {
