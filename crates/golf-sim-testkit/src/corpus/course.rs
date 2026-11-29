@@ -19,15 +19,6 @@ const COURSE_STEPS: Real = 8.0;
 const RAY_TOLERANCE_M: Real = 0.002;
 const NO_RAY_HIT: Vec3 = Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY);
 
-/// Reads `input[key]` and names any failure from the case's `input`.
-fn input_at<'a, T>(
-    input: &'a Dict,
-    key: &str,
-    read: impl FnOnce(&'a Variant) -> Read<T>,
-) -> Read<T> {
-    read::at(input, key, read).map_err(|error| error.within("input"))
-}
-
 fn in_output(error: FieldError) -> FieldError {
     error.within("output")
 }
@@ -35,8 +26,8 @@ fn in_output(error: FieldError) -> FieldError {
 pub(super) fn grids(course: &Course, case: &Dict) -> Result<Variant, String> {
     let call = read::text_at(case, "call")?;
     let input = read::dict_at(case, "input")?;
-    let position = || input_at(input, "position", read::vec3);
-    let plan = || input_at(input, "p", read::vec2);
+    let position = || read::input_at(input, "position", read::vec3);
+    let plan = || read::input_at(input, "p", read::vec2);
 
     Ok(match call {
         "height_at" => course.height_at(position()?).into(),
@@ -92,8 +83,8 @@ pub(super) fn queries(
     let expected = read::field(case, "output")?;
     let id = read::text_at(case, "id")?;
     let input = read::dict_at(case, "input")?;
-    let point = |key| input_at(input, key, read::vec3);
-    let number = |key| input_at(input, key, read::real);
+    let point = |key| read::input_at(input, key, read::vec3);
+    let number = |key| read::input_at(input, key, read::real);
     let call = case.get("call").and_then(Variant::as_str);
     let raw = (drift && matches!(call, Some("obstacle_hit" | "ray_hit"))).then(|| actual.clone());
     let before = checks.failure_count();
@@ -390,9 +381,9 @@ struct Ray {
 impl Ray {
     fn read(input: &Dict) -> Read<Self> {
         Ok(Self {
-            origin: input_at(input, "origin", read::vec3)?,
-            direction: input_at(input, "direction", read::vec3)?.normalized(),
-            max_m: input_at(input, "max_m", read::real)?,
+            origin: read::input_at(input, "origin", read::vec3)?,
+            direction: read::input_at(input, "direction", read::vec3)?.normalized(),
+            max_m: read::input_at(input, "max_m", read::real)?,
         })
     }
 }
@@ -831,10 +822,12 @@ impl<'a> Queries<'a> {
     }
 
     fn rounded_penalty(&self, input: &Dict, expected: &Variant, actual: &Variant) -> Read<bool> {
-        let point = input_at(input, "point", read::vec3)?;
+        let point = read::input_at(input, "point", read::vec3)?;
         let plan = Vec2::new(point.x, point.z);
         let expected_area = if input.get("radius_m").is_some() {
-            if input_at(input, "radius_m", read::real)? != 0.0 || !matches!(actual, Variant::Nil) {
+            if read::input_at(input, "radius_m", read::real)? != 0.0
+                || !matches!(actual, Variant::Nil)
+            {
                 return Ok(false);
             }
             expected.as_dict()
@@ -846,7 +839,7 @@ impl<'a> Queries<'a> {
             let contains = |key| -> Read<bool> {
                 Ok(exact_polygon_contains(
                     plan,
-                    &input_at(input, key, read::outline)?,
+                    &read::input_at(input, key, read::outline)?,
                 ))
             };
             let bunker = self
@@ -905,8 +898,8 @@ impl<'a> Queries<'a> {
         {
             return Ok(false);
         }
-        let from = input_at(input, "from", read::vec3)?;
-        let to = input_at(input, "to", read::vec3)?;
+        let from = read::input_at(input, "from", read::vec3)?;
+        let to = read::input_at(input, "to", read::vec3)?;
         let polygons = self.zone_polygons();
         let plan = |v: Vec3| Vec2::new(v.x, v.z);
         let Some(Variant::Int(from_zone)) = input.get("from_zone") else {
@@ -939,9 +932,9 @@ impl<'a> Queries<'a> {
         {
             return Ok(false);
         }
-        let from = input_at(input, "from", read::vec3)?;
-        let to = input_at(input, "to", read::vec3)?;
-        let radius = input_at(input, "radius", read::real)?;
+        let from = read::input_at(input, "from", read::vec3)?;
+        let to = read::input_at(input, "to", read::vec3)?;
+        let radius = read::input_at(input, "radius", read::real)?;
         let fraction = read::real_at(hit, "fraction").map_err(in_output)?;
         let point = read::vec3_at(hit, "point").map_err(in_output)?;
         let plan = |p: Vec3| Vec2::new(p.x, p.z);
@@ -1097,10 +1090,10 @@ impl<'a> Queries<'a> {
     fn run(&self, case: &Dict) -> Result<Variant, String> {
         let call = read::text_at(case, "call")?;
         let input = read::dict_at(case, "input")?;
-        let plan = |key| input_at(input, key, read::vec2);
-        let point = |key| input_at(input, key, read::vec3);
-        let number = |key| input_at(input, key, read::real);
-        let outline = |key| input_at(input, key, read::outline);
+        let plan = |key| read::input_at(input, key, read::vec2);
+        let point = |key| read::input_at(input, key, read::vec3);
+        let number = |key| read::input_at(input, key, read::real);
+        let outline = |key| read::input_at(input, key, read::outline);
         Ok(match call {
             "ground_at" => vector3(self.course.ground_at(plan("p")?)),
             "zone_at" => (self.zones.zone_at(point("position")?) as i64).into(),
@@ -1117,7 +1110,7 @@ impl<'a> Queries<'a> {
                 }),
             "canopy_density" => self.obstacles.canopy_density(point("position")?).into(),
             "zone_map.crossings" => {
-                let zone = match input_at(input, "from_zone", read::integer)? {
+                let zone = match read::input_at(input, "from_zone", read::integer)? {
                     0 => Zone::InPlay,
                     1 => Zone::PenaltyArea,
                     2 => Zone::OutOfBounds,

@@ -39,8 +39,7 @@ pub(super) fn replay_world(
         ),
         "relief_ground._cart_path_outlines" => {
             let query = read::vec2_at(input, "point").map_err(|error| error.within("input"))?;
-            let mut expected =
-                outlines(recorded, read::outline).map_err(|error| error.within("output"))?;
+            let mut expected = read::list_at(case, "output", read::outline)?;
             let mut actual = relief_ground::cart_path_outlines(course, query);
             if expected.len() != actual.len() {
                 return Err(format!("{id}: output: cart-path outline count differs"));
@@ -55,8 +54,7 @@ pub(super) fn replay_world(
         }
         "relief_ground.conditions" => {
             let query = read::vec3_at(input, "point").map_err(|error| error.within("input"))?;
-            let mut expected =
-                outlines(recorded, read_condition).map_err(|error| error.within("output"))?;
+            let mut expected = read::list_at(case, "output", read_condition)?;
             let mut actual = relief_ground::conditions(course, query, start.marked());
             if expected.len() != actual.len() {
                 return Err(format!("{id}: output: condition count differs"));
@@ -168,13 +166,6 @@ fn cart_path_answer(
     }))
 }
 
-fn outlines<T>(recorded: &Variant, read: impl Fn(&Variant) -> Read<T>) -> Read<Vec<T>> {
-    let items = read::items(recorded)?;
-    (0..items.len())
-        .map(|index| read::item(items, index, &read))
-        .collect()
-}
-
 pub(super) struct FixtureWorld<'a> {
     setup: HoleSetup,
     world: World<'a>,
@@ -213,10 +204,8 @@ impl<'a> FixtureWorld<'a> {
         let world_field = |error: FieldError| error.within("world");
         let clock_s = read::real_at(world, "clock_s").map_err(world_field)?;
         let layers = |key| {
-            read::at(world, key, |marks| {
-                outlines(marks, |mark| {
-                    read::at(read::dict(mark)?, "outline", read::outline)
-                })
+            read::list_at(world, key, |mark| {
+                read::at(read::dict(mark)?, "outline", read::outline)
             })
             .map_err(world_field)
         };
