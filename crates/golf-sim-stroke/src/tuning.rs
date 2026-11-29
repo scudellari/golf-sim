@@ -276,7 +276,7 @@ pub const SETTINGS: [SettingTuning; Setting::ALL.len()] = [
     SettingTuning {
         step: 0.05,
         big_step: 5,
-        range: [0.25, 1.0],
+        range: [0.05, 1.0],
     },
     SettingTuning {
         step: 0.25 * INCH,

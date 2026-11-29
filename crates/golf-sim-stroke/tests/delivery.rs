@@ -108,7 +108,7 @@ fn recorded_seed_replays_every_draw_in_order() {
 #[test]
 fn intent_and_presets_use_the_clubs_address_ranges() {
     let stock = Address::stock(ClubId::Iron7);
-    let intent = Intent::new(3, -3, 0.15);
+    let intent = Intent::new(3, -3, 0.02);
     let shaped = Address::from_intent(ClubId::Iron7, intent, None);
     assert_eq!((intent.shape(), intent.height()), (2, -2));
     assert_eq!(shaped.stance_open_rad, deg_to_rad(6.0));
@@ -118,11 +118,11 @@ fn intent_and_presets_use_the_clubs_address_ranges() {
         stock.ball_forward_m - 2.0 * tuning::BALL_WIDTH_M
     );
     assert_eq!(shaped.hands_forward_rad, deg_to_rad(8.0));
-    assert_eq!(shaped.swing_length, 0.25);
+    assert_eq!(shaped.swing_length, 0.05);
     assert_eq!(shaped.clamped, [Setting::SwingLength]);
 
     let putter = Address::from_intent(ClubId::Putter, intent, None);
-    assert!(putter.same_as(&Address::stock(ClubId::Putter).with_value(Setting::SwingLength, 0.15)));
+    assert!(putter.same_as(&Address::stock(ClubId::Putter).with_value(Setting::SwingLength, 0.10)));
     let preset = Preset::new("Approach", Group::Irons, shaped);
     assert!(preset.address.clamped.is_empty());
     assert_eq!(Preset::from_dict(&preset.to_dict()), Some(preset));
