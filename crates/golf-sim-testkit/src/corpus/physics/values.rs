@@ -11,7 +11,13 @@ use golf_sim_physics::{
     },
 };
 
-use crate::tolerance::{CaseOutcome, FieldDeparture, FieldDepartureRule};
+use crate::{
+    corpus::{
+        read::{self, FieldError, Read},
+        rules::choice,
+    },
+    tolerance::{CaseOutcome, FieldDeparture, FieldDepartureRule},
+};
 
 pub(super) type Version = (u32, u32, u32);
 
@@ -71,12 +77,8 @@ impl TunableDepartures {
         drift: bool,
     ) -> super::super::Result<CaseOutcome> {
         let mut actual = run_case(case)?;
-        #[allow(
-            clippy::unwrap_used,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        let call = field(case, "call").as_str().unwrap();
-        let expected = field(case, "output");
+        let call = read::text_at(case, "call")?;
+        let expected = read::field(case, "output")?;
         let mut departures = Vec::new();
         match call {
             "tunables.constants" => {
@@ -89,12 +91,8 @@ impl TunableDepartures {
                     .filter(|version| super::values::version(version).is_some())
                     .ok_or("output.VERSION: expected version string")?;
                 let mut actual_fields = Vec::new();
-                for (key, value) in dict(&actual).entries() {
-                    #[allow(
-                        clippy::expect_used,
-                        reason = "tunable_snapshot constructs only string keys"
-                    )]
-                    let name = key.as_str().expect("named tunable");
+                for (key, value) in read::dict(&actual)?.entries() {
+                    let name = read::text(key)?;
                     let compared = match recorded.get(name) {
                         Some(recorded)
                             if golf_sim_base::corpus::first_difference(recorded, value)
@@ -109,7 +107,7 @@ impl TunableDepartures {
                                 recorded.is_none()
                             };
                             if let Some(rule) = self.rule(call, name).filter(|_| explained) {
-                                departures.push(self.note(case, name, rule));
+                                departures.push(self.note(case, name, rule)?);
                                 recorded
                             } else {
                                 Some(value)
@@ -134,7 +132,7 @@ impl TunableDepartures {
                     && Some(version) == self.recorded.as_deref()
                     && let Some(rule) = self.rule(call, "$")
                 {
-                    departures.push(self.note(case, "$", rule));
+                    departures.push(self.note(case, "$", rule)?);
                     if !drift {
                         actual = expected.clone();
                     }
@@ -152,93 +150,17 @@ impl TunableDepartures {
             .find(|rule| rule.call == call && rule.fields.iter().any(|name| name == field))
     }
 
-    fn note(&self, case: &Dict, field_name: &str, rule: &FieldDepartureRule) -> FieldDeparture {
-        FieldDeparture {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "the corpus preflight validates these required fields before replay"
-            )]
-            id: field(case, "id").as_str().unwrap().into(),
+    fn note(
+        &self,
+        case: &Dict,
+        field_name: &str,
+        rule: &FieldDepartureRule,
+    ) -> Read<FieldDeparture> {
+        Ok(FieldDeparture {
+            id: read::text_at(case, "id")?.into(),
             field: field_name.into(),
             change: rule.change.clone(),
-        }
-    }
-}
-
-fn dict(value: &Variant) -> &Dict {
-    #[allow(
-        clippy::expect_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    value.as_dict().expect("expected dictionary")
-}
-
-fn array(value: &Variant) -> &[Variant] {
-    match value {
-        Variant::Array(array) => &array.items,
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        _ => panic!("expected array"),
-    }
-}
-
-fn field<'a>(record: &'a Dict, key: &str) -> &'a Variant {
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    record
-        .get(key)
-        .unwrap_or_else(|| panic!("missing field {key}"))
-}
-
-fn number(record: &Dict, key: &str) -> Real {
-    match field(record, key) {
-        Variant::Float(value) => value.value(),
-        Variant::Int(value) => value.value() as Real,
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        _ => panic!("expected number at {key}"),
-    }
-}
-
-fn integer(value: &Variant) -> i64 {
-    match value {
-        Variant::Int(value) => value.value(),
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        _ => panic!("expected integer"),
-    }
-}
-
-fn vec2(value: &Variant) -> Vec2 {
-    match value {
-        Variant::Vector2(value) => Vec2::new(value.values[0], value.values[1]),
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        _ => panic!("expected Vector2"),
-    }
-}
-
-fn vec3(value: &Variant) -> Vec3 {
-    match value {
-        Variant::Vector3(value) => {
-            let [x, y, z] = value.values;
-            Vec3::new(x, y, z)
-        }
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        _ => panic!("expected Vector3"),
+        })
     }
 }
 
@@ -249,26 +171,10 @@ fn vector(value: Vec3) -> Variant {
     })
 }
 
-fn surface(code: i64) -> Surface {
-    #[allow(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        reason = "field validation bounds the recorded enum code before replay"
-    )]
-    Surface::ALL[usize::try_from(code).unwrap()]
-}
+const ZONES: [Zone; 3] = [Zone::InPlay, Zone::PenaltyArea, Zone::OutOfBounds];
 
-fn zone(code: i64) -> Zone {
-    match code {
-        0 => Zone::InPlay,
-        1 => Zone::PenaltyArea,
-        2 => Zone::OutOfBounds,
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
-        _ => panic!("unknown zone {code}"),
-    }
+fn surface(record: &Dict, key: &str) -> Read<Surface> {
+    read::at(record, key, |code| choice(Surface::ALL, code))
 }
 
 macro_rules! record {
@@ -277,13 +183,13 @@ macro_rules! record {
     };
 }
 
-fn ball_input(value: &Variant) -> BallSpec {
-    let value = dict(value);
-    BallSpec {
-        mass_kg: number(value, "mass_kg"),
-        radius_m: number(value, "radius_m"),
-        inertia_factor: number(value, "inertia_factor"),
-    }
+fn ball_input(value: &Variant) -> Read<BallSpec> {
+    let value = read::dict(value)?;
+    Ok(BallSpec {
+        mass_kg: read::real_at(value, "mass_kg")?,
+        radius_m: read::real_at(value, "radius_m")?,
+        inertia_factor: read::real_at(value, "inertia_factor")?,
+    })
 }
 
 fn ball_output(ball: BallSpec) -> Variant {
@@ -326,18 +232,19 @@ fn club_output(club: ClubSpec) -> Variant {
     }
 }
 
-fn ground_input(value: &Variant) -> GroundSample {
-    let d = dict(value);
-    GroundSample {
-        surface: surface(integer(field(d, "surface"))),
-        height_m: number(d, "height_m"),
-        normal: vec3(field(d, "normal")),
-        firmness: number(d, "firmness"),
-        moisture: number(d, "moisture"),
-        green_speed_m: number(d, "green_speed_m"),
-        grass_height_m: number(d, "grass_height_m"),
-        grass_density: number(d, "grass_density"),
-    }
+fn ground_input(value: &Variant) -> Read<GroundSample> {
+    let d = read::dict(value)?;
+    let number = |key| read::real_at(d, key);
+    Ok(GroundSample {
+        surface: surface(d, "surface")?,
+        height_m: number("height_m")?,
+        normal: read::vec3_at(d, "normal")?,
+        firmness: number("firmness")?,
+        moisture: number("moisture")?,
+        green_speed_m: number("green_speed_m")?,
+        grass_height_m: number("grass_height_m")?,
+        grass_density: number("grass_density")?,
+    })
 }
 
 fn ground_output(sample: GroundSample) -> Variant {
@@ -353,67 +260,77 @@ fn ground_output(sample: GroundSample) -> Variant {
     }
 }
 
-fn set_zones(plane: &mut PlaneGround, value: &Dict) {
-    plane.set_outside_zone(zone(integer(field(value, "outside"))));
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::PackedInt32Array(kinds) = field(value, "kinds") else {
-        panic!("expected zone kinds");
+fn set_zones(plane: &mut PlaneGround, value: &Dict) -> Read<()> {
+    plane.set_outside_zone(read::at(value, "outside", |code| choice(&ZONES, code))?);
+    let Variant::PackedInt32Array(kinds) = read::field(value, "kinds")? else {
+        return Err(FieldError::new("kinds", "expected PackedInt32Array"));
     };
-    let polygons = array(field(value, "polygons"));
-    for (&kind, polygon) in kinds.iter().zip(polygons) {
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
+    let polygons = read::items_at(value, "polygons")?;
+    for (index, (&kind, polygon)) in kinds.iter().zip(polygons).enumerate() {
+        let polygon_error = |message| FieldError::new(format!("polygons[{index}]"), message);
         let Variant::PackedVector2Array(points) = polygon else {
-            panic!("expected zone polygon");
+            return Err(polygon_error("expected PackedVector2Array"));
         };
-        #[allow(
-            clippy::panic,
-            reason = "the corpus preflight validates these required fields before replay"
-        )]
         let &[min, _, max, _] = points.values.as_slice() else {
-            panic!("expected rectangular zone");
+            return Err(polygon_error("expected a rectangular zone"));
         };
-        plane.add_zone(
-            Vec2::new(min[0], min[1]),
-            Vec2::new(max[0], max[1]),
-            zone(kind.into()),
-        );
+        let zone = usize::try_from(kind)
+            .ok()
+            .and_then(|code| ZONES.get(code))
+            .ok_or_else(|| {
+                FieldError::new(
+                    format!("kinds[{index}]"),
+                    format!("unknown enum value {kind}"),
+                )
+            })?;
+        plane.add_zone(Vec2::new(min[0], min[1]), Vec2::new(max[0], max[1]), *zone);
     }
+    Ok(())
 }
 
-fn plane_input(value: &Variant) -> PlaneGround {
-    let d = dict(value);
-    let mut plane = PlaneGround::new(ground_input(field(d, "base")), vec3(field(d, "origin")));
-    for patch in array(field(d, "patches")).iter().map(dict) {
-        plane.add_patch(
-            vec2(field(patch, "min")),
-            vec2(field(patch, "max")),
-            ground_input(field(patch, "sample")),
-        );
+fn plane_input(value: &Variant) -> Read<PlaneGround> {
+    let d = read::dict(value)?;
+    let mut plane = PlaneGround::new(
+        read::at(d, "base", ground_input)?,
+        read::vec3_at(d, "origin")?,
+    );
+    let patches = read::list_at(d, "patches", |patch| {
+        let patch = read::dict(patch)?;
+        Ok((
+            read::vec2_at(patch, "min")?,
+            read::vec2_at(patch, "max")?,
+            read::at(patch, "sample", ground_input)?,
+        ))
+    })?;
+    for (min, max, sample) in patches {
+        plane.add_patch(min, max, sample);
     }
-    for trunk in array(field(d, "trunks")).iter().map(dict) {
-        plane.add_trunk(
-            vec2(field(trunk, "c")),
-            number(trunk, "r"),
-            number(trunk, "h"),
-        );
+    let trunks = read::list_at(d, "trunks", |trunk| {
+        let trunk = read::dict(trunk)?;
+        Ok((
+            read::vec2_at(trunk, "c")?,
+            read::real_at(trunk, "r")?,
+            read::real_at(trunk, "h")?,
+        ))
+    })?;
+    for (centre, radius, height) in trunks {
+        plane.add_trunk(centre, radius, height);
     }
-    for canopy in array(field(d, "canopies")).iter().map(dict) {
-        plane.add_canopy(
-            vec3(field(canopy, "c")),
-            number(canopy, "r"),
-            number(canopy, "d"),
-        );
+    let canopies = read::list_at(d, "canopies", |canopy| {
+        let canopy = read::dict(canopy)?;
+        Ok((
+            read::vec3_at(canopy, "c")?,
+            read::real_at(canopy, "r")?,
+            read::real_at(canopy, "d")?,
+        ))
+    })?;
+    for (centre, radius, density) in canopies {
+        plane.add_canopy(centre, radius, density);
     }
-    if let Some(zones) = field(d, "zones").as_dict() {
-        set_zones(&mut plane, zones);
+    if let Some(zones) = read::field(d, "zones")?.as_dict() {
+        set_zones(&mut plane, zones).map_err(|error| error.within("zones"))?;
     }
-    plane
+    Ok(plane)
 }
 
 fn hit_output(hit: ObstacleHit) -> Variant {
@@ -425,26 +342,32 @@ fn hit_output(hit: ObstacleHit) -> Variant {
     }
 }
 
-fn air_input(value: &Variant) -> ConstantAir {
-    let d = dict(value);
-    let air = dict(field(d, "air"));
+fn air_input(value: &Variant) -> Read<ConstantAir> {
+    let d = read::dict(value)?;
+    let air = read::dict_at(d, "air")?;
+    let number = |key| read::real_at(air, key).map_err(|error| error.within("air"));
+    let wind = |key| read::vec3_at(air, key).map_err(|error| error.within("air"));
     let mut conditions = ConstantAir::new(AirSample {
-        temperature_c: number(air, "temperature_c"),
-        pressure_pa: number(air, "pressure_pa"),
-        relative_humidity: number(air, "relative_humidity"),
-        mean_wind_mps: vec3(field(air, "mean_wind_mps")),
-        gust_mps: vec3(field(air, "gust_mps")),
-        wind_reference_height_m: number(air, "wind_reference_height_m"),
-        roughness_length_m: number(air, "roughness_length_m"),
+        temperature_c: number("temperature_c")?,
+        pressure_pa: number("pressure_pa")?,
+        relative_humidity: number("relative_humidity")?,
+        mean_wind_mps: wind("mean_wind_mps")?,
+        gust_mps: wind("gust_mps")?,
+        wind_reference_height_m: number("wind_reference_height_m")?,
+        roughness_length_m: number("roughness_length_m")?,
     });
-    for gust in array(field(d, "gusts")).iter().map(dict) {
-        conditions.add_gust(
-            number(gust, "start"),
-            number(gust, "end"),
-            vec3(field(gust, "gust")),
-        );
+    let gusts = read::list_at(d, "gusts", |gust| {
+        let gust = read::dict(gust)?;
+        Ok((
+            read::real_at(gust, "start")?,
+            read::real_at(gust, "end")?,
+            read::vec3_at(gust, "gust")?,
+        ))
+    })?;
+    for (start, end, gust) in gusts {
+        conditions.add_gust(start, end, gust);
     }
-    conditions
+    Ok(conditions)
 }
 
 fn air_output(air: AirSample) -> Variant {
@@ -459,32 +382,24 @@ fn air_output(air: AirSample) -> Variant {
     }
 }
 
-fn shot_samples(value: &Variant) -> ShotResult {
-    let d = dict(value);
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::PackedFloat64Array(times) = field(d, "times") else {
-        panic!("expected playback times");
+fn shot_samples(value: &Variant) -> Read<ShotResult> {
+    let d = read::dict(value)?;
+    let Variant::PackedFloat64Array(times) = read::field(d, "times")? else {
+        return Err(FieldError::new("times", "expected PackedFloat64Array"));
     };
-    #[allow(
-        clippy::panic,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let Variant::PackedVector3Array(positions) = field(d, "positions") else {
-        panic!("expected playback positions");
+    let Variant::PackedVector3Array(positions) = read::field(d, "positions")? else {
+        return Err(FieldError::new("positions", "expected PackedVector3Array"));
     };
-    ShotResult {
+    Ok(ShotResult {
         times: times.clone(),
         positions: positions
             .values
             .iter()
             .map(|&[x, y, z]| Vec3::new(x, y, z))
             .collect(),
-        rest_position: vec3(field(d, "rest_position")),
+        rest_position: read::vec3_at(d, "rest_position")?,
         ..ShotResult::default()
-    }
+    })
 }
 
 fn launch_output(launch: Launch) -> Variant {
@@ -787,15 +702,16 @@ fn tunable_snapshot() -> Variant {
 }
 
 fn run_case(case: &Dict) -> Result<Variant, String> {
-    #[allow(
-        clippy::unwrap_used,
-        reason = "the corpus preflight validates these required fields before replay"
-    )]
-    let call = field(case, "call").as_str().unwrap();
-    let input = dict(field(case, "input"));
-    let instance = || field(input, "self");
-    let real = |key| number(input, key);
-    let point = |key| vec3(field(input, key));
+    let call = read::text_at(case, "call")?;
+    let input = read::dict_at(case, "input")?;
+    replay(call, input)
+        .map_err(|error| error.within("input"))?
+        .ok_or_else(|| format!("unknown physics values call {call:?}"))
+}
+
+fn replay(call: &str, input: &Dict) -> Read<Option<Variant>> {
+    let real = |key| read::real_at(input, key);
+    let point = |key| read::vec3_at(input, key);
     let result = match call {
         "tunables.constants" => tunable_snapshot(),
         "tunables.VERSION" => t::VERSION.into(),
@@ -807,79 +723,91 @@ fn run_case(case: &Dict) -> Result<Variant, String> {
                 .collect(),
         ),
         "tunables.standard_club" => {
-            #[allow(
-                clippy::unwrap_used,
-                reason = "the corpus preflight validates these required fields before replay"
-            )]
-            let id = ClubId::from_name(field(input, "id").as_str().unwrap()).unwrap();
+            let name = read::text_at(input, "id")?;
+            let id = ClubId::from_name(name)
+                .ok_or_else(|| FieldError::new("id", format!("unknown club {name:?}")))?;
             club_output(t::standard_club(id))
         }
-        "tunables.surface" => surface_output(*t::surface(surface(integer(field(input, "kind"))))),
-        "sim_ball_spec.area" => ball_input(instance()).area().into(),
-        "sim_ball_spec.moment_of_inertia" => ball_input(instance()).moment_of_inertia().into(),
-        "sim_plane_ground.is_planar" => Variant::Bool(plane_input(instance()).is_planar()),
-        "sim_plane_ground.is_uniform_flat" => {
-            Variant::Bool(plane_input(instance()).is_uniform_flat())
-        }
-        "sim_plane_ground.height_at" => plane_input(instance())
-            .height_at(real("x"), real("z"))
+        "tunables.surface" => surface_output(*t::surface(surface(input, "kind")?)),
+        "sim_ball_spec.area" => read::at(input, "self", ball_input)?.area().into(),
+        "sim_ball_spec.moment_of_inertia" => read::at(input, "self", ball_input)?
+            .moment_of_inertia()
             .into(),
-        "sim_plane_ground.obstacle_hit" => plane_input(instance())
-            .obstacle_hit(point("from"), point("to"), real("radius"))
+        "sim_plane_ground.is_planar" => {
+            Variant::Bool(read::at(input, "self", plane_input)?.is_planar())
+        }
+        "sim_plane_ground.is_uniform_flat" => {
+            Variant::Bool(read::at(input, "self", plane_input)?.is_uniform_flat())
+        }
+        "sim_plane_ground.height_at" => read::at(input, "self", plane_input)?
+            .height_at(real("x")?, real("z")?)
+            .into(),
+        "sim_plane_ground.obstacle_hit" => read::at(input, "self", plane_input)?
+            .obstacle_hit(point("from")?, point("to")?, real("radius")?)
             .map_or(Variant::Nil, hit_output),
-        "sim_plane_ground.canopy_density" => plane_input(instance())
-            .canopy_density(point("position"))
+        "sim_plane_ground.canopy_density" => read::at(input, "self", plane_input)?
+            .canopy_density(point("position")?)
             .into(),
         "sim_plane_ground.sample_ground" => {
-            let position = point("position");
-            ground_output(plane_input(instance()).sample_ground(position.x, position.z))
+            let plane = read::at(input, "self", plane_input)?;
+            let position = point("position")?;
+            ground_output(plane.sample_ground(position.x, position.z))
         }
         "sim_zone_map.zone_at" => {
             let mut plane = PlaneGround::default();
-            set_zones(&mut plane, dict(instance()));
-            (plane.zone_at(point("position")) as i64).into()
+            read::at(input, "self", |zones| {
+                set_zones(&mut plane, read::dict(zones)?)
+            })?;
+            (plane.zone_at(point("position")?) as i64).into()
         }
         "sim_constant_conditions.sample_air" => {
-            air_output(air_input(instance()).sample_air(real("time_s"), point("position")))
+            let air = read::at(input, "self", air_input)?;
+            air_output(air.sample_air(real("time_s")?, point("position")?))
         }
-        "sim_shot_result.position_at" => vector(shot_samples(instance()).position_at(real("t"))),
-        "sim_units.mph" => units::mph(real("value")).into(),
-        "sim_units.to_mph" => units::to_mph(real("mps")).into(),
-        "sim_units.yards" => units::yards(real("value")).into(),
-        "sim_units.to_yards" => units::to_yards(real("meters")).into(),
-        "sim_units.feet" => units::feet(real("value")).into(),
-        "sim_units.to_feet" => units::to_feet(real("meters")).into(),
-        "sim_units.inches" => units::inches(real("value")).into(),
-        "sim_units.rpm" => units::rpm(real("value")).into(),
-        "sim_units.to_rpm" => units::to_rpm(real("rad_per_s")).into(),
-        "sim_units.fahrenheit_to_celsius" => units::fahrenheit_to_celsius(real("value")).into(),
+        "sim_shot_result.position_at" => {
+            vector(read::at(input, "self", shot_samples)?.position_at(real("t")?))
+        }
+        "sim_units.mph" => units::mph(real("value")?).into(),
+        "sim_units.to_mph" => units::to_mph(real("mps")?).into(),
+        "sim_units.yards" => units::yards(real("value")?).into(),
+        "sim_units.to_yards" => units::to_yards(real("meters")?).into(),
+        "sim_units.feet" => units::feet(real("value")?).into(),
+        "sim_units.to_feet" => units::to_feet(real("meters")?).into(),
+        "sim_units.inches" => units::inches(real("value")?).into(),
+        "sim_units.rpm" => units::rpm(real("value")?).into(),
+        "sim_units.to_rpm" => units::to_rpm(real("rad_per_s")?).into(),
+        "sim_units.fahrenheit_to_celsius" => units::fahrenheit_to_celsius(real("value")?).into(),
         "sim_delivery.path_on_plane" => Delivery::path_on_plane(
-            real("swing_direction_rad"),
-            real("plane_rad"),
-            real("attack_rad"),
+            real("swing_direction_rad")?,
+            real("plane_rad")?,
+            real("attack_rad")?,
         )
         .into(),
         "sim_launch.from_readout" => launch_output(Launch::from_readout(
-            &ball_input(field(input, "ball")),
-            point("ground_point"),
-            point("aim_dir"),
+            &read::at(input, "ball", ball_input)?,
+            point("ground_point")?,
+            point("aim_dir")?,
             LaunchReadout {
-                ball_speed_mps: real("ball_speed_mps"),
-                launch_angle_rad: real("launch_angle_rad"),
-                launch_direction_rad: real("launch_direction_rad"),
-                spin_rate_rad_s: real("spin_rate_rad_s"),
-                spin_axis_rad: real("spin_axis_rad"),
+                ball_speed_mps: real("ball_speed_mps")?,
+                launch_angle_rad: real("launch_angle_rad")?,
+                launch_direction_rad: real("launch_direction_rad")?,
+                spin_rate_rad_s: real("spin_rate_rad_s")?,
+                spin_axis_rad: real("spin_axis_rad")?,
             },
         )),
-        _ => return Err(format!("unknown physics values call {call:?}")),
+        _ => return Ok(None),
     };
-    Ok(result)
+    Ok(Some(result))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use golf_sim_base::digest::object;
+
+    fn dict(value: &Variant) -> &Dict {
+        read::dict(value).unwrap()
+    }
 
     #[test]
     fn constants_require_a_version_even_without_an_oracle_version() {
