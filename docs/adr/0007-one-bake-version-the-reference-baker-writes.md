@@ -11,7 +11,7 @@ A course bundle names the version of the baker that wrote it, in `manifest.json`
 - 0.8.0 places the stakes and painted lines of every penalty area and out-of-bounds region in the bake, as a new `markings` list.
 - 0.9.0 carries hand-framed tee cameras into each hole, as a new `cameras` entry, and gives a tee an optional `target`.
 
-The keys the core reads keep their names and types. The new keys are view data that the core does not read, and the reader ignores them as it ignores the other view keys. Every recorded layer that reads the test course matches when the reader accepts a 0.9.0 bundle.
+The keys the core reads keep their names and types. The new keys are view data that the core does not read, and the reader ignores them as it ignores the other view keys. Every recorded layer that reads the test course matches when the reader accepts a 0.9.0 bundle. The one exception is the reference's Easy hole plays, which the core refuses until it ports the physics shot plan ([ADR 0008](0008-an-unported-reference-area-is-a-counted-refusal.md)).
 
 The reference implementation refuses a bundle from any other baker version, so a consumer bakes again whenever the baker changes. A record names the revision of the course it was played on, so it replays only against that exact bundle.
 

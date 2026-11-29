@@ -110,7 +110,7 @@ pub(super) fn addresses(
             Ok((_, _, None)) => {
                 outputs.insert(
                     index,
-                    Ok((Variant::Nil, CaseOutcome::Refused(EASY_INFO_REFUSAL.into()))),
+                    Ok((Variant::Nil, CaseOutcome::Unported(EASY_INFO_REFUSAL))),
                 );
             }
             Err(error) => {
@@ -128,7 +128,7 @@ pub(super) fn addresses(
         for case in addresses.into_values().flatten() {
             let outcome = match &result {
                 Err(error) if is_easy_refusal(error.as_ref()) => {
-                    Ok((Variant::Nil, CaseOutcome::Refused(EASY_INFO_REFUSAL.into())))
+                    Ok((Variant::Nil, CaseOutcome::Unported(EASY_INFO_REFUSAL)))
                 }
                 Err(error) => Err(error.to_string().into()),
                 Ok(()) => Err("reference address has no matching core address".into()),

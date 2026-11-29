@@ -13,17 +13,35 @@ use golf_sim_base::{
 use golf_sim_course::course::Course;
 use golf_sim_stroke::{address::Address, bag::Group};
 use golf_sim_swing::hands::{Profile as Hands, Swing};
-use golf_sim_testkit::reference_records::{ReferenceEntry, ReferenceHoleRecord, decode_hole};
+use golf_sim_testkit::reference_records::{
+    EASY_INFO_REFUSAL, ReferenceEntry, ReferenceHoleRecord, decode_hole,
+};
 
 fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
 }
 
+/// The Tour records. Every Easy record is refused for the unported physics shot plan.
 fn fixture() -> Vec<Variant> {
     let fixture = corpus::read(&testdata().join("records/holes/fixture.bin")).unwrap();
-    array(field(fixture.as_dict().unwrap(), "cases"))
-        .items
-        .clone()
+    let cases = &array(field(fixture.as_dict().unwrap(), "cases")).items;
+    assert_eq!(cases.len(), 30);
+    let (easy, tour): (Vec<_>, Vec<_>) = cases.iter().cloned().partition(|case| {
+        let id = field(case.as_dict().unwrap(), "id").as_str().unwrap();
+        id.ends_with("/easy")
+    });
+    assert_eq!(easy.len(), 15);
+    for case in &easy {
+        let case = case.as_dict().unwrap();
+        let input = dict(case, "input");
+        let Variant::PackedByteArray(bytes) = field(dict(case, "output"), "bytes") else {
+            panic!("expected record bytes");
+        };
+        let course_id = field(dict(input, "course"), "id").as_str().unwrap();
+        let error = decode_hole(bytes, course_id).unwrap_err().to_string();
+        assert!(error.ends_with(EASY_INFO_REFUSAL), "{error}");
+    }
+    tour
 }
 
 fn field<'a>(dict: &'a Dict, key: &str) -> &'a Variant {
@@ -77,23 +95,62 @@ fn reference(case: &Dict, course: &Course) -> ReferenceHoleRecord {
     record
 }
 
+/// The reference's profile with the parts of its caddie levels that the core lacks taken out:
+/// the shot memory, and the Tour assists, which every recorded play leaves off. The core names
+/// the level `info_mode` and reads Tour's level 2 as its own default, Caddie.
+fn profile_without_unported_levels(profile: &Dict) -> Dict {
+    let mut entries = Vec::new();
+    for (key, value) in profile.entries() {
+        match key.as_str().unwrap() {
+            "shots" => assert_eq!(value.as_dict().unwrap().entries(), &[]),
+            "settings" => {
+                let settings = settings_without_unported_levels(value.as_dict().unwrap());
+                entries.push((key.clone(), Variant::Dict(settings)));
+            }
+            _ => entries.push((key.clone(), value.clone())),
+        }
+    }
+    Dict::new(entries)
+}
+
+fn settings_without_unported_levels(settings: &Dict) -> Dict {
+    let mut entries = Vec::new();
+    for (key, value) in settings.entries() {
+        match key.as_str().unwrap() {
+            "info_level" => entries.push(("info_mode".into(), 0.into())),
+            "assist_slope" | "assist_lie" => assert_eq!(value, &Variant::Bool(false)),
+            _ => entries.push((key.clone(), value.clone())),
+        }
+    }
+    Dict::new(entries)
+}
+
 #[test]
 fn format_four_decodes_every_reference_record() {
     let course = Course::open(&testdata().join("courses/test-course")).unwrap();
     let cases = fixture();
-    assert_eq!(cases.len(), 30);
+    assert_eq!(cases.len(), 15);
     for case in &cases {
         let case = case.as_dict().unwrap();
         let id = field(case, "id").as_str().unwrap();
         let input = dict(case, "input");
         let record = reference(case, &course);
-        let settings = Profile::from_dict(dict(input, "profile"));
+        let recorded = dict(input, "profile");
+        let settings = Profile::from_dict(recorded);
         assert!(settings.problems.is_empty(), "{id}");
-        assert_eq!(&settings.to_dict(), dict(input, "profile"), "{id}");
-        assert_eq!(record.setup.settings, settings.settings, "{id}");
         assert_eq!(
-            record.setup.settings.info_mode as i64,
-            integer(field(input, "info_mode")),
+            profile_without_unported_levels(recorded),
+            settings.to_dict(),
+            "{id}"
+        );
+        assert_eq!(integer(field(input, "info_level")), 2, "{id}: Tour");
+        assert_eq!(record.setup.settings.info_mode, Mode::Tour, "{id}");
+        assert_eq!(
+            PlaySettings {
+                info_mode: Mode::Tour,
+                ..settings.settings
+            },
+            record.setup.settings,
             "{id}"
         );
 
@@ -182,7 +239,7 @@ fn exact_record(reference: &ReferenceHoleRecord) -> HoleRecord {
 fn format_five_round_trips_every_reference_record() {
     let course = Course::open(&testdata().join("courses/test-course")).unwrap();
     let cases = fixture();
-    assert_eq!(cases.len(), 30);
+    assert_eq!(cases.len(), 15);
     let mut strokes = 0;
     let mut decisions = 0;
     for case in &cases {
@@ -241,10 +298,9 @@ fn format_five_round_trips_every_reference_record() {
             }
         }
     }
-    assert_eq!((strokes, decisions), (124, 6));
-    println!(
-        "Round-tripped 30 format 5 records byte for byte with 124 exact swings and 6 decisions."
-    );
+    // No public Tour play takes relief on the test course; tests/hole.rs round-trips a decision.
+    assert_eq!((strokes, decisions), (67, 0));
+    println!("Round-tripped 15 format 5 records byte for byte with 67 exact swings.");
 }
 
 fn first_record() -> HoleRecord {

@@ -506,24 +506,19 @@ fn compare_stance(
     Ok(())
 }
 
-fn wind_readout_snapshot(wind: WindReadout, records_treetop: bool) -> Variant {
-    let mut fields = vec![
+fn wind_readout_snapshot(wind: WindReadout) -> Variant {
+    object([
         ("mean_mps", vector(wind.mean_mps)),
         ("gust_mps", vector(wind.gust_mps)),
         ("ground_mps", vector(wind.ground_mps)),
         ("felt_mps", vector(wind.felt_mps)),
         ("under_trees", Variant::Bool(wind.under_trees)),
-    ];
-    if records_treetop {
         // Constant air returns the same mean wind at every height.
-        fields.push(("treetop_mps", vector(wind.mean_mps)));
-    }
-    fields.extend([
+        ("treetop_mps", vector(wind.mean_mps)),
         ("temperature_c", wind.temperature_c.into()),
         ("pressure_pa", wind.pressure_pa.into()),
         ("relative_humidity", wind.relative_humidity.into()),
-    ]);
-    object(fields)
+    ])
 }
 
 pub(super) fn replay(
@@ -602,14 +597,8 @@ pub(super) fn replay(
                     (address.club_entry_surface as i64).into(),
                 ),
             ];
-            if case
-                .get("output")
-                .and_then(Variant::as_dict)
-                .is_some_and(|expected| expected.get("ball_ground_name").is_some())
-            {
-                let name = course.and_then(|course| course.material_name_at(ball.spot));
-                fields.push(("ball_ground_name", name.unwrap_or_default().into()));
-            }
+            let name = course.and_then(|course| course.material_name_at(ball.spot));
+            fields.push(("ball_ground_name", name.unwrap_or_default().into()));
             let mut output = object(fields);
             if let Some(course) = course {
                 compare_stance(
@@ -626,8 +615,7 @@ pub(super) fn replay(
         }
         "world.wind_readout" => {
             let wind = world.wind_readout(spot("spot")?, number("gust_time_s")?);
-            let records_treetop = read::dict_at(case, "output")?.get("treetop_mps").is_some();
-            wind_readout_snapshot(wind, records_treetop)
+            wind_readout_snapshot(wind)
         }
         "world.wind_at_heights" => {
             let Variant::PackedFloat32Array(heights) =
@@ -816,7 +804,7 @@ mod tests {
     }
 
     #[test]
-    fn a_constant_world_reports_treetop_mean_when_the_fixture_records_it() {
+    fn a_constant_world_reports_its_mean_wind_at_the_treetops() {
         let mean = Vec3::new(2.0, 0.0, 1.0);
         let air = ConstantAir::new(AirSample {
             mean_wind_mps: mean,
@@ -832,11 +820,9 @@ mod tests {
             0.0,
         );
         let wind = world.wind_readout(spot, 0.0);
-        let modern = wind_readout_snapshot(wind, true);
-        assert_eq!(dict(&modern).get("treetop_mps"), Some(&vector(mean)));
-        assert_eq!(dict(&modern).entries()[5].0.as_str(), Some("treetop_mps"));
-        let legacy = wind_readout_snapshot(wind, false);
-        assert!(dict(&legacy).get("treetop_mps").is_none());
+        let snapshot = wind_readout_snapshot(wind);
+        assert_eq!(dict(&snapshot).get("treetop_mps"), Some(&vector(mean)));
+        assert_eq!(dict(&snapshot).entries()[5].0.as_str(), Some("treetop_mps"));
     }
 
     #[test]
@@ -870,17 +856,18 @@ mod tests {
             unreachable!()
         };
         let name = "Named turf";
-        let mut material = dict(&materials.items[index]).entries().to_vec();
-        material.push(("name".into(), name.into()));
-        materials.items[index] = Variant::Dict(Dict::new(material));
+        let Variant::Dict(material) = &mut materials.items[index] else {
+            unreachable!()
+        };
+        assert_eq!(material.get("name").and_then(Variant::as_str), Some(""));
+        *material.get_mut("name").unwrap() = name.into();
         let course = Course::parse(&variant::encode(&Variant::Dict(payload)).unwrap()).unwrap();
 
         let field_name = "ball_ground_name";
-        let output = replay(&case, Some(&course), None, false).unwrap();
-        assert!(dict(&output).get(field_name).is_none());
-        let mut expected = dict(field(&case, "output")).entries().to_vec();
-        expected.push((field_name.into(), name.into()));
-        *case.get_mut("output").unwrap() = Variant::Dict(Dict::new(expected));
+        let Some(Variant::Dict(expected)) = case.get_mut("output") else {
+            unreachable!()
+        };
+        *expected.get_mut(field_name).unwrap() = name.into();
         let output = replay(&case, Some(&course), None, false).unwrap();
         assert_eq!(
             dict(&output).get(field_name).and_then(Variant::as_str),

@@ -461,7 +461,11 @@ fn golf_checks_and_reports_drift_for_every_fixture() {
             panic!("expected fixture cases");
         };
         let skips = skipped(&check);
-        assert_eq!(checked_count + skips.len(), cases.items.len());
+        let refused = check
+            .lines()
+            .filter(|line| line.starts_with("refused case "))
+            .count();
+        assert_eq!(checked_count + skips.len() + refused, cases.items.len());
         assert_eq!(skips, skipped(&drift));
         let numeric_fields = drift
             .lines()
@@ -524,6 +528,10 @@ fn golf_names_the_first_different_stroke_in_a_record() {
     let Some(Variant::Array(records_cases)) = records.get_mut("cases") else {
         panic!("expected record cases");
     };
+    records_cases.items.retain(|case| {
+        let id = case.as_dict().unwrap().get("id").unwrap().as_str().unwrap();
+        id.ends_with("/tour")
+    });
     records_cases.items.truncate(1);
     let id = records_cases.items[0]
         .as_dict()
@@ -837,6 +845,7 @@ fn malformed_record_cases_fail_with_their_field_names() {
                         ("revision", course.revision().into()),
                     ]),
                 ),
+                ("info_mode", 0.into()),
                 ("strokes", Variant::Array(Array::new(vec![]))),
             ]),
         ),
@@ -1053,7 +1062,15 @@ fn hole_runners_reject_an_unknown_call_on_an_otherwise_valid_case() {
     for key in ["hole/advice", "hole/observe"] {
         let relative = Path::new(key).join("fixture.bin");
         let source = corpus::read_with_local(&testdata.join(&relative), None).unwrap();
-        let mut case = fixture_cases(&source)[0].as_dict().unwrap().clone();
+        let mut case = fixture_cases(&source)
+            .iter()
+            .map(|case| case.as_dict().unwrap())
+            .find(|case| {
+                let id = case.get("id").unwrap().as_str().unwrap();
+                id.contains("/tour/")
+            })
+            .unwrap()
+            .clone();
         let path = work.0.join(&relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let check = |case: &Dict| {
@@ -1076,7 +1093,7 @@ fn easy_addresses_and_records_are_refused_for_the_missing_physics_plan() {
     use golf_sim::{hole::Hole, records::hole::decode_envelope, setup::HoleSetup};
     use golf_sim_base::Seed;
     use golf_sim_course::course::Course;
-    use golf_sim_testkit::corpus::FixtureRun;
+    use golf_sim_testkit::{corpus::FixtureRun, reference_records::EASY_INFO_REFUSAL};
 
     let work = TempDir::new();
     let bundle = workspace().join("testdata/courses/test-course");
@@ -1142,17 +1159,20 @@ fn easy_addresses_and_records_are_refused_for_the_missing_physics_plan() {
             ])
         };
         write_fixture(&path, &fixture(key, vec![case]));
-        let outcome = FixtureRun::read(&path, None, std::slice::from_ref(&bundle))
+        let report = FixtureRun::read(&path, None, std::slice::from_ref(&bundle))
             .unwrap()
             .check()
-            .unwrap_err()
-            .to_string();
-        assert!(outcome.contains("refused 1 of 1 cases"), "{outcome}");
+            .unwrap_or_else(|error| panic!("{key}: {error}"));
+        assert_eq!(report.checked, 0, "{key}: {report}");
+        assert_eq!(report.refused.len(), 1, "{key}: {report}");
+        assert!(report.refused[0].is_unported(), "{key}: {report}");
+        assert_eq!(report.refused[0].reason, EASY_INFO_REFUSAL, "{key}");
+        let printed = report.to_string();
+        assert!(printed.contains("refused 1 of 1 cases"), "{printed}");
         assert!(
-            outcome.contains("Easy requires the unported physics shot plan"),
-            "{outcome}"
+            printed.contains(&format!("unported, {EASY_INFO_REFUSAL}: 1 cases")),
+            "{printed}"
         );
-        assert!(outcome.contains("checked 0 cases"), "{outcome}");
     }
 }
 

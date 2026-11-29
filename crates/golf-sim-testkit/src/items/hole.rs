@@ -110,9 +110,7 @@ fn played_hole() -> Variant {
         .items
         .iter()
         .filter_map(Variant::as_dict)
-        .find(|case| {
-            case.get("id").and_then(Variant::as_str) == Some("play/test-course/2/1/caddie")
-        })
+        .find(|case| case.get("id").and_then(Variant::as_str) == Some("play/test-course/2/1/tour"))
         .unwrap();
     let output = case.get("output").and_then(Variant::as_dict).unwrap();
     let Some(Variant::PackedByteArray(bytes)) = output.get("bytes") else {

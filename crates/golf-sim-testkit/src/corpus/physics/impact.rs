@@ -1237,9 +1237,7 @@ fn replay(
                 point("f")?,
                 point("s")?,
                 real("close_rad")?,
-                input
-                    .get("deloft_rad")
-                    .map_or(Ok(0.0), |_| real("deloft_rad"))?,
+                real("deloft_rad")?,
             );
             record! {
                 normal: vector(head.normal),
@@ -1273,12 +1271,7 @@ fn replay(
             let pre = with_ground(input, course, trace, |ground| {
                 strike::before_ball(&request, forward, side, ground)
             })?;
-            pre_impact_output(
-                pre,
-                read::dict_at(case, "output")?
-                    .get("face_deloft_rad")
-                    .is_some(),
-            )
+            pre_impact_output(pre)
         }
         "club_impact.strike" => {
             let request = read::input_at(input, "req", strike_request)?;
@@ -1309,8 +1302,8 @@ fn replay(
     Ok(result)
 }
 
-fn pre_impact_output(pre: PreImpact, records_deloft: bool) -> Variant {
-    let actual = record! {
+fn pre_impact_output(pre: PreImpact) -> Variant {
+    record! {
         club_speed_mps: pre.club_speed_mps,
         face_close_rad: pre.face_close_rad,
         face_deloft_rad: pre.face_deloft_rad,
@@ -1332,17 +1325,6 @@ fn pre_impact_output(pre: PreImpact, records_deloft: bool) -> Variant {
         sand_spin_transfer: pre.sand_spin_transfer,
         grass_transfer: pre.grass_transfer,
         grass_film: pre.grass_film,
-    };
-    match actual {
-        Variant::Dict(fields) if !records_deloft => Variant::Dict(Dict::new(
-            fields
-                .entries()
-                .iter()
-                .filter(|(name, _)| name.as_str() != Some("face_deloft_rad"))
-                .cloned()
-                .collect(),
-        )),
-        actual => actual,
     }
 }
 
@@ -1411,23 +1393,6 @@ mod tests {
 
     fn vec3(record: &Dict, key: &str) -> Vec3 {
         read::vec3_at(record, key).unwrap()
-    }
-
-    #[test]
-    fn pre_impact_reports_deloft_when_recorded() {
-        let pre = PreImpact {
-            face_deloft_rad: 0.05,
-            ..PreImpact::default()
-        };
-        assert_eq!(
-            dict(&pre_impact_output(pre, true)).get("face_deloft_rad"),
-            Some(&0.05.into())
-        );
-        assert!(
-            dict(&pre_impact_output(pre, false))
-                .get("face_deloft_rad")
-                .is_none()
-        );
     }
 
     #[test]
@@ -1501,7 +1466,7 @@ mod tests {
                 Vec3::new(1.0, 0.0, 0.0),
                 ground,
             );
-            pre_impact_output(pre, false)
+            pre_impact_output(pre)
         };
         let replay = |version, count, course| {
             with_ground(

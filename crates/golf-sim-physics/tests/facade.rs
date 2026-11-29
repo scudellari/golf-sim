@@ -24,9 +24,10 @@ fn matches_facade_fixture() {
     let fixture = corpus::FixtureRun::read(&path, None, &[]).unwrap();
     let case_count = fixture.cases().len();
     let expected_generated = [
-        "play/test-course/2/000054",
-        "play/test-course/2/011592",
-        "play/test-course/2/017232",
+        "play/test-course/1/012670",
+        "play/test-course/3/000525",
+        "play/test-course/3/031108",
+        "play/test-course/3/036359",
     ];
     for case in fixture.cases() {
         let id = case.get("id").and_then(Variant::as_str).unwrap();
@@ -62,7 +63,15 @@ fn matches_facade_fixture() {
     assert_eq!(golden, 1);
     assert_eq!(golf_sim_physics::tunables::VERSION, "0.14.0");
     assert_eq!(report.checked + report.skipped.len(), case_count);
-    assert_eq!(report.skipped.len(), 21);
+    assert_eq!(report.skipped.len(), 19);
+    assert_eq!(
+        report
+            .skipped
+            .iter()
+            .filter(|entry| entry.change == "physics 0.9.0: flagstick rim response")
+            .count(),
+        15
+    );
     let generated: Vec<_> = report
         .skipped
         .iter()

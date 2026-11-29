@@ -47,7 +47,7 @@ fn matches_impact_fixture() {
         });
     assert_eq!(report.checked + report.skipped.len(), case_count);
     assert_eq!(checked_spin_loft, impact_fixture::SPIN_LOFT_CASES.len());
-    assert_eq!(report.skipped.len(), 34);
+    assert!(report.skipped.is_empty(), "{report}");
     assert!(report.discrete.is_empty());
     print!("{report}");
 }

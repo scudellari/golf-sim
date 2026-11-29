@@ -8,7 +8,7 @@ use golf_sim::{
 use golf_sim_base::{ClubId, Seed, Vec3};
 use golf_sim_course::course::Course;
 use golf_sim_stroke::address::Setting;
-use golf_sim_testkit::corpus::FixtureRun;
+use golf_sim_testkit::{corpus::FixtureRun, reference_records::EASY_INFO_REFUSAL};
 
 #[test]
 fn preview_uses_the_address_and_target() {
@@ -47,8 +47,19 @@ fn reference_advice_and_actions() {
     let fixture = FixtureRun::read(&path, Some("hole"), &[]).unwrap();
     let case_count = fixture.cases().len();
     let report = fixture.check().unwrap();
-    assert_eq!(report.checked + report.skipped.len(), case_count);
-    assert_eq!(report.skipped.len(), 19);
+    assert_eq!(
+        report.checked + report.skipped.len() + report.refused.len(),
+        case_count
+    );
+    assert_eq!(report.refused.len(), 50, "{report}");
+    assert!(
+        report
+            .refused
+            .iter()
+            .all(|refusal| refusal.is_unported() && refusal.reason == EASY_INFO_REFUSAL),
+        "{report}"
+    );
+    assert!(report.skipped.is_empty(), "{report}");
     assert!(report.discrete.is_empty(), "{report}");
     print!("{report}");
 }

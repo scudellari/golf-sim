@@ -83,7 +83,7 @@ pub(in crate::corpus) fn project(
             let transitions = by_record.get(id(case)).map_or(&[][..], Vec::as_slice);
             match replay(case, &course, transitions, drift) {
                 Err(error) if is_easy_refusal(error.as_ref()) => {
-                    Ok((Variant::Nil, CaseOutcome::Refused(EASY_INFO_REFUSAL.into())))
+                    Ok((Variant::Nil, CaseOutcome::Unported(EASY_INFO_REFUSAL)))
                 }
                 result => result,
             }
@@ -215,10 +215,16 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
                     return Err(format!("{at}: missing stroke").into());
                 };
                 for setting in Setting::ALL {
-                    if (facts.address.value(setting) - actual.facts.address.value(setting)).abs()
-                        > 1e-6
-                    {
-                        return Err(format!("{at}.address.{} differs", setting.key()).into());
+                    let (recorded, played) = (
+                        facts.address.value(setting),
+                        actual.facts.address.value(setting),
+                    );
+                    if (recorded - played).abs() > 1e-6 {
+                        return Err(format!(
+                            "{at}.address.{} differs: recorded {recorded}, played {played}",
+                            setting.key()
+                        )
+                        .into());
                     }
                 }
                 if facts.attempt != actual.facts.attempt {
@@ -526,6 +532,10 @@ const IGNORED_RECORD_FIELDS: &[(&str, &str)] = &[
     ("record.versions.sim", OTHER_MODEL),
     ("record.versions.stroke", OTHER_MODEL),
     ("record.versions.rules", OTHER_MODEL),
+    (
+        "record.swing_setup",
+        "The reference does not replay a hole from its swing setup.",
+    ),
     ("record.settings.assist_lie", RESOLVED_ADDRESS),
     ("record.settings.assist_slope", RESOLVED_ADDRESS),
     ("record.entries[*].slot", RESOLVED_ADDRESS),
@@ -671,10 +681,16 @@ fn check_record_fields(
     if let Some(value) = input.dict.get("setup") {
         same_at("input.setup", value, record.get("setup"))?;
     }
+    // Earlier recordings name the level `info_mode`.
+    let mut levels = 0;
     for key in ["info_mode", "info_level"] {
         if let Some(value) = input.dict.get(key) {
             same_at(&format!("input.{key}"), value, recorded_settings.get(key))?;
+            levels += 1;
         }
+    }
+    if levels == 0 {
+        return Err("input.info_level: missing field".into());
     }
     if let Some(value) = input.dict.get("course") {
         let course_fields = value.as_dict().ok_or("input.course: expected dictionary")?;
@@ -2224,7 +2240,7 @@ mod tests {
                     "putter" => "7iron",
                     "stroke" => "go_forward",
                     "hole_record.to_bytes" => "rules.after_stroke",
-                    "4" => "5",
+                    "4" | "5" => "6",
                     _ => "other",
                 };
                 one(changed.into())
@@ -3198,7 +3214,16 @@ mod tests {
             object([
                 ("id", "record".into()),
                 ("call", "hole_record.to_bytes".into()),
-                ("input", object([("strokes", rules::array(shots))])),
+                (
+                    "input",
+                    object([
+                        (
+                            "info_mode",
+                            get(get(record, "settings").as_dict().unwrap(), "info_mode").clone(),
+                        ),
+                        ("strokes", rules::array(shots)),
+                    ]),
+                ),
                 (
                     "output",
                     object([
@@ -3546,6 +3571,10 @@ mod tests {
                 (
                     "profile",
                     object([("settings", get(record, "settings").clone())]),
+                ),
+                (
+                    "info_mode",
+                    get(get(record, "settings").as_dict().unwrap(), "info_mode").clone(),
                 ),
                 ("strokes", strokes),
             ]);

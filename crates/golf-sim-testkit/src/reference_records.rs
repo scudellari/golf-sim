@@ -44,7 +44,9 @@ pub enum ReferenceEntry {
     Decision(DecisionEntry),
 }
 
-pub(crate) const EASY_INFO_REFUSAL: &str = "Easy requires the unported physics shot plan";
+/// Why a reference case played at Easy is refused: Easy plans each stroke with the reference's
+/// physics shot plan, which the core has not ported.
+pub const EASY_INFO_REFUSAL: &str = "Easy requires the unported physics shot plan";
 
 #[derive(Debug)]
 pub(crate) enum ReferenceHoleError {
@@ -75,7 +77,7 @@ impl From<Error> for ReferenceHoleError {
     }
 }
 
-/// Format 4 stores the course revision in the record and takes the course id from its context.
+/// Formats 4 and 5 store the course revision in the record and take the course id from its context.
 pub fn decode_hole(bytes: &[u8], course_id: &str) -> Result<ReferenceHoleRecord, Refusal> {
     decode_hole_for_corpus(bytes, course_id).map_err(|error| match error {
         ReferenceHoleError::Record(error) => error,
@@ -94,8 +96,12 @@ pub(crate) fn decode_hole_for_corpus(
     let dictionary = decode_envelope(bytes)?;
     let versions = dict_field(&dictionary, "versions", "versions")?;
     let written = string_field(versions, "record", "versions.record")?;
-    if written != "4" {
+    // Format 5 adds the swing setup text and keeps format 4's replay inputs and results.
+    if !matches!(written, "4" | "5") {
         return Err(Refusal::UnsupportedFormat(written.into()).into());
+    }
+    if dictionary.get("swing_setup").is_some() {
+        string_field(&dictionary, "swing_setup", "swing_setup")?;
     }
     for key in ["sim", "stroke", "rules"] {
         string_field(versions, key, &format!("versions.{key}"))?;
@@ -235,5 +241,63 @@ mod tests {
                     .contains(message)
             );
         }
+    }
+
+    #[test]
+    fn reads_formats_four_and_five_and_refuses_an_unreadable_swing_setup() {
+        use golf_sim_base::{corpus, variant};
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/records/holes/fixture.bin");
+        let fixture = corpus::read(&path).unwrap();
+        let Some(Variant::Array(cases)) = fixture.as_dict().unwrap().get("cases") else {
+            panic!("expected cases");
+        };
+        let case = cases
+            .items
+            .iter()
+            .filter_map(Variant::as_dict)
+            .find(|case| {
+                case.get("id")
+                    .and_then(Variant::as_str)
+                    .is_some_and(|id| id.ends_with("/tour"))
+            })
+            .unwrap();
+        let output = case.get("output").and_then(Variant::as_dict).unwrap();
+        let Some(Variant::PackedByteArray(bytes)) = output.get("bytes") else {
+            panic!("expected record bytes");
+        };
+        let mut record = decode_envelope(bytes).unwrap();
+        assert!(matches!(
+            record.get("swing_setup"),
+            Some(Variant::String(_))
+        ));
+        let course_id = "test-course";
+        let encode = |record: &Dict| {
+            let body = variant::encode(&Variant::Dict(record.clone())).unwrap();
+            [&bytes[..8], &(body.len() as u32).to_le_bytes(), &body].concat()
+        };
+        let version = |record: &mut Dict, value: &str| {
+            let Some(Variant::Dict(versions)) = record.get_mut("versions") else {
+                panic!("expected versions");
+            };
+            *versions.get_mut("record").unwrap() = value.into();
+        };
+        for written in ["4", "5"] {
+            version(&mut record, written);
+            assert!(
+                decode_hole(&encode(&record), course_id).is_ok(),
+                "{written}"
+            );
+        }
+        version(&mut record, "6");
+        assert_eq!(
+            decode_hole(&encode(&record), course_id),
+            Err(Refusal::UnsupportedFormat("6".into()))
+        );
+        version(&mut record, "5");
+        *record.get_mut("swing_setup").unwrap() = 1.into();
+        let error = decode_hole(&encode(&record), course_id).unwrap_err();
+        assert!(error.to_string().contains("swing_setup"), "{error}");
     }
 }

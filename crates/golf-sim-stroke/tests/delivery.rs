@@ -42,7 +42,7 @@ fn every_recorded_delivery_matches() {
 
 #[test]
 fn recorded_seed_replays_every_draw_in_order() {
-    // Recorded timeout. These draws were read from the reference implementation's two streams.
+    // Seed 3's draws for a timeout, read from the reference implementation's two streams.
     let expected = [
         ("timeout.sign", 1.0),
         ("timeout.fault", 1.966_147_808_230_951),
@@ -66,14 +66,14 @@ fn recorded_seed_replays_every_draw_in_order() {
     let Variant::Array(cases) = corpus.as_dict().unwrap().get("cases").unwrap() else {
         panic!("expected cases");
     };
-    let (input, execution, noise) = cases
+    // The draws depend on the seed alone, so any recorded timeout replays seed 3's draws.
+    let (mut input, execution, noise) = cases
         .items
         .iter()
         .map(|case| fixture_corpus::stroke::delivery::read_case(case.as_dict().unwrap()).unwrap())
-        .find(|(input, execution, noise)| {
-            input.attempt_seed == Seed(3) && execution.timed_out && *noise
-        })
-        .expect("recorded timeout for seed 3");
+        .find(|(_, execution, noise)| execution.timed_out && *noise)
+        .expect("a recorded timeout with noise");
+    input.attempt_seed = Seed(3);
 
     let mut trace = Trace::default();
     let traced = delivery::build(&input, execution, noise, &mut trace);

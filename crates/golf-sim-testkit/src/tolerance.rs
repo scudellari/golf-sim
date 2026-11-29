@@ -1032,6 +1032,9 @@ pub(crate) enum CaseOutcome {
         change: String,
     },
     Refused(String),
+    /// A case the core cannot run until a named part of the reference is ported. It is listed
+    /// and counted, and does not count against the refusal limit.
+    Unported(&'static str),
     ModifiedCourse {
         course: String,
         revision: String,
@@ -1051,7 +1054,14 @@ impl From<Variant> for CaseOutcome {
 pub struct CaseRefusal {
     pub id: String,
     pub reason: String,
-    modified_course: Option<String>,
+    kind: RefusalKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum RefusalKind {
+    Other,
+    Unported,
+    ModifiedCourse { revision: String },
 }
 
 impl CaseRefusal {
@@ -1059,7 +1069,15 @@ impl CaseRefusal {
         Self {
             id: id.into(),
             reason,
-            modified_course: None,
+            kind: RefusalKind::Other,
+        }
+    }
+
+    fn unported(id: &str, reason: &str) -> Self {
+        Self {
+            id: id.into(),
+            reason: reason.into(),
+            kind: RefusalKind::Unported,
         }
     }
 
@@ -1067,21 +1085,34 @@ impl CaseRefusal {
         Self {
             id: id.into(),
             reason: format!("modified copy of {course}"),
-            modified_course: Some(revision),
+            kind: RefusalKind::ModifiedCourse { revision },
         }
+    }
+
+    /// Whether the case waits on a named part of the reference that is not ported yet.
+    pub fn is_unported(&self) -> bool {
+        self.kind == RefusalKind::Unported
     }
 }
 
 fn write_refusals(f: &mut fmt::Formatter<'_>, refused: &[CaseRefusal]) -> fmt::Result {
     let mut revisions = BTreeMap::new();
+    let mut unported = BTreeMap::new();
     for refusal in refused {
         writeln!(f, "{refusal}")?;
-        if let Some(revision) = &refusal.modified_course {
-            *revisions.entry((&refusal.reason, revision)).or_insert(0) += 1;
+        match &refusal.kind {
+            RefusalKind::ModifiedCourse { revision } => {
+                *revisions.entry((&refusal.reason, revision)).or_insert(0) += 1;
+            }
+            RefusalKind::Unported => *unported.entry(&refusal.reason).or_insert(0) += 1,
+            RefusalKind::Other => {}
         }
     }
     for ((reason, revision), count) in revisions {
         writeln!(f, "{reason}, revision {revision:?}: {count} cases")?;
+    }
+    for (reason, count) in unported {
+        writeln!(f, "unported, {reason}: {count} cases")?;
     }
     Ok(())
 }
@@ -1089,7 +1120,7 @@ fn write_refusals(f: &mut fmt::Formatter<'_>, refused: &[CaseRefusal]) -> fmt::R
 impl fmt::Display for CaseRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "refused case {:?}: {}", self.id, self.reason)?;
-        if let Some(revision) = &self.modified_course {
+        if let RefusalKind::ModifiedCourse { revision } = &self.kind {
             write!(f, " (revision {revision:?})")?;
         }
         Ok(())
@@ -1191,7 +1222,7 @@ impl StdError for CheckFailure {}
 fn exceeds_refusal_limit(refused: &[CaseRefusal], total: usize) -> bool {
     let counted = refused
         .iter()
-        .filter(|entry| entry.modified_course.is_none())
+        .filter(|entry| entry.kind == RefusalKind::Other)
         .count();
     counted > total / 100
 }
@@ -1313,6 +1344,12 @@ impl Fixture {
                 }
                 CaseOutcome::Refused(reason) => {
                     report.refused.push(CaseRefusal::other(case.id(), reason));
+                    continue;
+                }
+                CaseOutcome::Unported(reason) => {
+                    report
+                        .refused
+                        .push(CaseRefusal::unported(case.id(), reason));
                     continue;
                 }
                 CaseOutcome::ModifiedCourse { course, revision } => {
@@ -1488,6 +1525,12 @@ impl Fixture {
                     report.refused.push(CaseRefusal::other(case.id(), reason));
                     continue;
                 }
+                Ok(CaseOutcome::Unported(reason)) => {
+                    report
+                        .refused
+                        .push(CaseRefusal::unported(case.id(), reason));
+                    continue;
+                }
                 Ok(CaseOutcome::ModifiedCourse { course, revision }) => {
                     report
                         .refused
@@ -1595,6 +1638,8 @@ mod refusal_tests {
                         course: "synthetic".into(),
                         revision: if ran == 4 { "another" } else { "revision" }.into(),
                     }
+                } else if ran <= 7 {
+                    CaseOutcome::Unported("unported shot plan")
                 } else {
                     Variant::Bool(true).into()
                 })
@@ -1608,6 +1653,8 @@ mod refusal_tests {
             assert!(printed.contains("refused case \"0\": unsupported air sampler"));
             assert!(printed.contains("modified copy of synthetic, revision \"revision\": 2 cases"));
             assert!(printed.contains("modified copy of synthetic, revision \"another\": 1 cases"));
+            assert!(printed.contains("refused case \"4\": unported shot plan"));
+            assert!(printed.contains("unported, unported shot plan: 3 cases"));
             assert_eq!(printed.contains("refusals exceed 1%"), !passes_cap);
         }
     }

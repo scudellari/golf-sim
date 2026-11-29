@@ -36,8 +36,29 @@ fn every_recorded_stroke_call_matches() {
             *counts.entry(call.to_owned()).or_insert(0) += 1;
         })
         .unwrap();
-    assert_eq!(report.checked + report.skipped.len(), case_count);
-    assert_eq!(report.skipped.len(), 42);
+    assert_eq!(
+        report.checked + report.skipped.len() + report.refused.len(),
+        case_count
+    );
+    assert_eq!(report.skipped.len(), 1, "{report}");
+    // A reference test's own ground sampler, which a world cannot hold.
+    let refused: Vec<_> = report
+        .refused
+        .iter()
+        .map(|refusal| {
+            (
+                refusal.id.rsplit_once('/').unwrap().0,
+                refusal.reason.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        refused,
+        [(
+            "suite/test_sand_and_short_rough/test_a_splash_gets_out_when_every_face_is_too_steep_for_stock/stroke.play",
+            "unsupported ground sampler \"test_sampler\""
+        )]
+    );
     assert!(report.discrete.is_empty(), "{report}");
     print!("{report}");
     for (call, count) in counts {

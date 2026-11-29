@@ -39,7 +39,7 @@ fn values_match_physics_fixture() {
             "tunables.constants" => {
                 let expected = field(case, "output");
                 let count = dict(expected).entries().len();
-                assert_eq!(count, 159);
+                assert_eq!(count, 162);
                 println!(
                     "checking {count} recorded tunables against model {}",
                     t::VERSION
@@ -50,7 +50,7 @@ fn values_match_physics_fixture() {
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(report.checked, case_count);
     assert!(report.skipped.is_empty());
-    assert_eq!(report.field_departures.len(), 19);
+    assert_eq!(report.field_departures.len(), 17);
     print!("{report}");
     println!(
         "{ground_cases} plane heights and samples and {playback_cases} position_at cases passed the physics tolerance"

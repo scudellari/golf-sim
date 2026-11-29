@@ -7,7 +7,10 @@ use golf_sim::{
 };
 use golf_sim_base::{ClubId, Seed, Vec3};
 use golf_sim_course::course::Course;
-use golf_sim_testkit::corpus::{FixtureRun, hole::check_last_stroke};
+use golf_sim_testkit::{
+    corpus::{FixtureRun, hole::check_last_stroke},
+    reference_records::EASY_INFO_REFUSAL,
+};
 
 #[test]
 fn reference_observation() {
@@ -16,8 +19,19 @@ fn reference_observation() {
     let fixture = FixtureRun::read(&path, Some("hole"), &[]).unwrap();
     let case_count = fixture.cases().len();
     let report = fixture.check().unwrap();
-    assert_eq!(report.checked + report.skipped.len(), case_count);
-    assert_eq!(report.skipped.len(), 21);
+    assert_eq!(
+        report.checked + report.skipped.len() + report.refused.len(),
+        case_count
+    );
+    assert_eq!(report.refused.len(), 50, "{report}");
+    assert!(
+        report
+            .refused
+            .iter()
+            .all(|refusal| refusal.is_unported() && refusal.reason == EASY_INFO_REFUSAL),
+        "{report}"
+    );
+    assert!(report.skipped.is_empty(), "{report}");
     assert!(report.discrete.is_empty(), "{report}");
     print!("{report}");
 }

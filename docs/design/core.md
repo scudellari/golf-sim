@@ -300,6 +300,8 @@ The earlier implementation computes vectors in single precision and takes its tr
 
 These are starting values. A unit may tighten its layer's row when its drift report shows room. Widening a row needs a drift report that shows the difference comes from precision, posted with the change.
 
+A case the core cannot run is refused with its reason, and a fixture fails when its refusals pass 1% of its cases. Two kinds do not count against that limit: a case on a modified copy of a course, and a case that needs a part of the reference the core has not ported, such as the physics shot plan behind every Easy hole play. The report lists each one and counts them by reason, and the fixture's tests pin those counts. [ADR 0008](../adr/0008-an-unported-reference-area-is-a-counted-refusal.md) records why.
+
 A discrete difference comes from a threshold: a putt that dies on the lip in one implementation drops in the other. The comparison of a hole stops at the first stroke whose discrete result differs, and the test lists it. Traces of the console compare every stamp, discrete fields exactly, until such a stroke.
 
 ### Improving the physics
@@ -348,7 +350,7 @@ A hole record is the magic `LLHOLE01`, a u32 length, and a Variant dictionary: `
 - Each stroke entry's `swing` says how its execution was made: `{mode: "pressed", presses: [...]}`, `{mode: "exact", power, timing_fault, strike_m}`, or `{mode: "skill", profile: {name, values}}`. An agent's entry also stores `address_usec`, the time from the address to the swing.
 - With the seed in `setup`, the conditions `request` and the course revision, a record names everything that reproduces it.
 
-A reader keeps keys it does not know in `driver` and `swing`, so a later field, such as who played, needs no new format. The testkit alone decodes the earlier implementation's hole format 4 and round format 2, for the comparisons.
+A reader keeps keys it does not know in `driver` and `swing`, so a later field, such as who played, needs no new format. The testkit alone decodes the earlier implementation's hole formats 4 and 5 and its round format 2, for the comparisons. Its hole format 5 adds the player's swing setup as text, which the testkit does not read, and keeps format 4's replay inputs and results.
 
 ### Digests and fingerprints
 

@@ -1124,6 +1124,10 @@ mod malformed_cases {
     fn must_fail(mutation: &str) -> bool {
         let (call, field) = mutation.split_once(' ').unwrap();
         let (path, replacement) = field.split_once(' ').unwrap();
+        // A nil stock address is the stock one, which the sampled preview also records.
+        if mutation == "stroke.preview input.stock_address nil" {
+            return false;
+        }
         let direct = path.split(['.', '[']).count() <= 2 && !path.contains('[');
         if direct && matches!(replacement, "removed" | "nil" | "wrong type") {
             return true;

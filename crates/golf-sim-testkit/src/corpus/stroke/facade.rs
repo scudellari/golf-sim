@@ -814,13 +814,12 @@ pub(in crate::corpus) fn run_with_model(
     use crate::tolerance::CaseOutcome;
 
     let call = read::text_at(case, "call")?;
-    let has_operands =
-        call == "stroke.preview" && read::dict_at(case, "output")?.get("operands").is_some();
-    if call != "stroke.play" && !has_operands {
+    let preview = call == "stroke.preview";
+    if call != "stroke.play" && !preview {
         return run(case, course, drift).map(Into::into);
     }
     let world = recorded_world(read::dict_at(case, "input")?, course)?;
-    if has_operands {
+    if preview {
         let actual = replay(case, &world, &mut NoProbe)?;
         return super::preview::compare(case, &world, limits, actual, drift).map(Into::into);
     }

@@ -30,7 +30,25 @@ fn matches_world_fixture() {
     let case_count = fixture.cases().len();
     let report = fixture.check().unwrap();
     print!("{report}");
-    assert_eq!(report.checked, case_count);
+    // A reference test's own ground sampler, which a world cannot hold.
+    let refused: Vec<_> = report
+        .refused
+        .iter()
+        .map(|refusal| {
+            (
+                refusal.id.rsplit_once('/').unwrap().0,
+                refusal.reason.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        refused,
+        [(
+            "suite/test_sand_and_short_rough/test_a_splash_gets_out_when_every_face_is_too_steep_for_stock/world.address_lie",
+            "unsupported ground sampler \"test_sampler\""
+        )]
+    );
+    assert_eq!(report.checked + report.refused.len(), case_count);
     assert!(report.discrete.is_empty());
     assert!(report.skipped.is_empty());
 }
