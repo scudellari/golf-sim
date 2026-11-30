@@ -12,9 +12,9 @@ On the public test course every record passes that way. On real-course records s
 ## Decision
 
 - `Hole::act_seeded(choice, rest)` plays a stroke as `act` does and returns the simulated result unchanged. The hole continues from `rest`: the settled lie, the rules transition, and the record entry's rest and lie take it in place of the simulated rest. It takes a `StrokeChoice`, so no decision can be seeded.
-- The records runner plays every record stroke by stroke. Each stroke starts from the recorded rest of the stroke before, and every per-stroke comparison runs against the simulated result. `golf corpus drift` reports the per-stroke differences the same way.
+- The records runner plays every record stroke by stroke. Each stroke starts from the recorded rest of the stroke before. The stroke's result is compared as simulated, and its lie and ruling are compared as settled at the recorded rest, so a simulated rest within the position tolerance but across a boundary line passes. `golf corpus drift` reports the per-stroke differences the same way.
 - A record from the public fixture is also replayed as one chain, as before, and that chained record must resume to the same bytes, rules, lie and clock. A case appended from the local data root is checked only stroke by stroke.
-- The advice and observation runners start each stroke from its recorded rest. The advice runner tries each offered action on a copy of the hole, not on a resume of its record.
+- The advice and observation runners start each stroke from its recorded rest. The advice runner tries each offered action on a copy of the hole, not on a resume of its record, so only the chained replay of a public record checks that it resumes.
 
 ## Alternatives considered
 
