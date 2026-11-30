@@ -3,7 +3,7 @@
 use crate::values::{BallSpec, ClubCategory, ClubSpec, ObstacleKind};
 use golf_sim_base::{ClubId, Real, Surface, num::deg_to_rad};
 
-pub const VERSION: &str = "0.14.0";
+pub const VERSION: &str = "0.15.0";
 
 // Constants
 
@@ -55,7 +55,8 @@ pub const CD_SPIN_PEAK: Real = 0.66556;
 // END FIT AERO
 pub const CD_CRISIS_RE: Real = 80000.0;
 pub const CD_CRISIS_WIDTH: Real = 30000.0;
-pub const SPIN_DECAY_LAMBDA: Real = 2.0e-5;
+/// Spin decay rate in flight, in 1/s.
+pub const SPIN_DECAY_PER_S: Real = 0.0278;
 
 // Impact
 

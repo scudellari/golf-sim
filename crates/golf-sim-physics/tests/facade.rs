@@ -59,7 +59,7 @@ fn matches_facade_fixture() {
         })
         .unwrap();
     assert_eq!(golden, 1);
-    assert_eq!(golf_sim_physics::tunables::VERSION, "0.14.0");
+    assert_eq!(golf_sim_physics::tunables::VERSION, "0.15.0");
     assert_eq!(report.checked + report.skipped.len(), case_count);
     assert_eq!(report.skipped.len(), 19);
     assert_eq!(

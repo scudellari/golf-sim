@@ -63,18 +63,17 @@ fn acceleration_with_area(
     acceleration
 }
 
-/// Decay spin over the elapsed part of the step, using the average air-relative speed.
+/// Decay spin over the elapsed part of the step at a constant rate. The speeds and the ball are
+/// unused.
 pub fn decay_spin(
     spin: Vec3,
-    before: Vec3,
-    after: Vec3,
+    _before: Vec3,
+    _after: Vec3,
     air: &FlightAir,
-    ball: &BallSpec,
+    _ball: &BallSpec,
     dt: Real,
 ) -> Vec3 {
-    let average_speed = ((before - air.wind_mps).length() + (after - air.wind_mps).length()) * 0.5;
-    let rate = t::SPIN_DECAY_LAMBDA * average_speed / ball.radius_m
-        + t::CANOPY_SPIN_LOSS_PER_S * air.canopy_density;
+    let rate = t::SPIN_DECAY_PER_S + t::CANOPY_SPIN_LOSS_PER_S * air.canopy_density;
     spin * fm::exp(-rate * dt)
 }
 
@@ -236,7 +235,7 @@ fn record_tunables(probe: &mut impl Probe) {
             t::CANOPY_DRAG_PER_M,
             "1/m",
         ),
-        ("spin_decay", "SPIN_DECAY_LAMBDA", t::SPIN_DECAY_LAMBDA, "1"),
+        ("spin_decay", "SPIN_DECAY_PER_S", t::SPIN_DECAY_PER_S, "1/s"),
         (
             "canopy_spin_decay",
             "CANOPY_SPIN_LOSS_PER_S",

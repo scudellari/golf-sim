@@ -351,7 +351,7 @@ impl Run<'_> {
             probe.value("air_density", air.density_kg_m3, "kg/m³", Source::Computed);
             for (name, value, unit) in [
                 ("GRAVITY", t::GRAVITY, "m/s²"),
-                ("SPIN_DECAY_LAMBDA", t::SPIN_DECAY_LAMBDA, ""),
+                ("SPIN_DECAY_PER_S", t::SPIN_DECAY_PER_S, "1/s"),
             ] {
                 probe.value(name, value, unit, Source::Tunable { name: name.into() });
             }

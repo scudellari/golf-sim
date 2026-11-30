@@ -562,7 +562,7 @@ fn tunable_snapshot() -> Variant {
         CD_SPIN_PEAK: t::CD_SPIN_PEAK,
         CD_CRISIS_RE: t::CD_CRISIS_RE,
         CD_CRISIS_WIDTH: t::CD_CRISIS_WIDTH,
-        SPIN_DECAY_LAMBDA: t::SPIN_DECAY_LAMBDA,
+        SPIN_DECAY_PER_S: t::SPIN_DECAY_PER_S,
         IMPACT_FITS: keyed(t::IMPACT_FITS.map(|(club, fit)| (club.name().into(), real_array(fit)))),
         DRIVER_MOI_HEEL_TOE: t::DRIVER_MOI_HEEL_TOE,
         DRIVER_TANGENTIAL_SPEED_SLOPE: t::DRIVER_TANGENTIAL_SPEED_SLOPE,
