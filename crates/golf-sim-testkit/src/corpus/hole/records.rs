@@ -562,6 +562,10 @@ const IGNORED_RECORD_FIELDS: &[(&str, &str)] = &[
         "record.entries[*].execution.ring_s",
         "Exact replay bypasses the meter ring.",
     ),
+    (
+        "record.entries[*].execution.pure_fault",
+        "The pure zone only labels the strike's quality, which a hole record does not hold.",
+    ),
 ];
 
 fn ignored_record_field(path: &str) -> bool {

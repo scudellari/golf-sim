@@ -59,7 +59,7 @@ pub(super) fn spec(input: &Dict) -> Read<SwingSpec> {
         ring_max_s: duration("ring_max_s")?,
         window_early_s: duration("window_early_s")?,
         window_late_s: duration("window_late_s")?,
-        pure_fault: DEFAULT_PURE_FAULT,
+        pure_fault: within("pure_fault", [0.0, 1.0])?,
         timeout_after_s: duration("timeout_after_s")?,
         strike_mode: read::at(input, "strike_mode", |code| {
             choice(&[StrikeMode::Reticle, StrikeMode::None], code)

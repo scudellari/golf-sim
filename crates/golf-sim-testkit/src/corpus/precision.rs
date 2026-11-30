@@ -881,6 +881,7 @@ mod fields {
         ] {
             lie.surface(key)?;
         }
+        world(&args.dict("world")?)?;
         execution(&args.dict("execution")?)
     }
 
@@ -990,6 +991,7 @@ mod fields {
                 let assists = input.dict("assists")?;
                 assists.number("window_scale")?;
                 assists.code("strike_mode", 2)?;
+                input.numbers(&["base_window_s", "window_floor_s"])?;
                 output.numbers(&[
                     "target_power",
                     "power_cap",
@@ -999,6 +1001,7 @@ mod fields {
                     "ring_max_s",
                     "window_early_s",
                     "window_late_s",
+                    "pure_fault",
                     "timeout_after_s",
                     "downswing_slide_gain",
                 ])?;

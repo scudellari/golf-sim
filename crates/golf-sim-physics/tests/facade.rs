@@ -23,20 +23,18 @@ fn matches_facade_fixture() {
     let path = testdata().join("physics/facade/fixture.bin");
     let fixture = corpus::FixtureRun::read(&path, None, &[]).unwrap();
     let case_count = fixture.cases().len();
+    // Each case samples the day generator's ground, and all but one its air too.
     let expected_generated = [
-        "play/test-course/1/012670",
-        "play/test-course/3/000525",
-        "play/test-course/3/031108",
-        "play/test-course/3/036359",
+        ("play/test-course/1/011716", "generated_air"),
+        ("play/test-course/1/020041", "constant_air"),
+        ("play/test-course/1/028071", "generated_air"),
+        ("play/test-course/2/009821", "generated_air"),
     ];
     for case in fixture.cases() {
         let id = case.get("id").and_then(Variant::as_str).unwrap();
-        if expected_generated.contains(&id) {
+        if let Some(&(_, air)) = expected_generated.iter().find(|(name, _)| *name == id) {
             let input = case.get("input").and_then(Variant::as_dict).unwrap();
-            for (name, kind) in [
-                ("conditions", "generated_air"),
-                ("ground", "generated_ground"),
-            ] {
+            for (name, kind) in [("conditions", air), ("ground", "generated_ground")] {
                 assert_eq!(
                     input
                         .get(name)
@@ -78,7 +76,11 @@ fn matches_facade_fixture() {
         .filter(|entry| entry.change == "requires the day generator")
         .map(|entry| entry.id.as_str())
         .collect();
-    assert_eq!(generated, expected_generated);
+    assert_eq!(
+        generated,
+        expected_generated.map(|(id, _)| id),
+        "the cases that need the day generator"
+    );
     print!("{report}");
 }
 

@@ -206,6 +206,7 @@ fn swing_snapshot(swing: SwingSpec) -> Variant {
         ring_max_s: swing.ring_max_s,
         window_early_s: swing.window_early_s,
         window_late_s: swing.window_late_s,
+        pure_fault: swing.pure_fault,
         timeout_after_s: swing.timeout_after_s,
         strike_mode: swing.strike_mode as i64,
         drift_bias_m: pair(swing.drift_bias_m),
@@ -309,7 +310,13 @@ fn replay(case: &Dict, world: &World<'_>, probe: &mut impl Probe) -> Result<Vari
                             })?,
                         })
                     })?;
-                    swing_snapshot(stroke::swing_spec(&input, assists))
+                    let window = |name| read::input_at(args, name, read::real);
+                    swing_snapshot(stroke::sized_swing_spec(
+                        &input,
+                        assists,
+                        window("base_window_s")?,
+                        window("window_floor_s")?,
+                    ))
                 }
                 "stroke.launch" => {
                     launch_snapshot(stroke::launch(&input, execution()?, world, &mut NoProbe))
