@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3 (2026-11-30)
+
+- **Physics 0.15.0: spin decays at a constant rate in flight.** Spin falls by 0.0278 per second, plus a canopy's loss, in place of a rate that grew with airspeed. The lift and drag law is unchanged. The physics reports each green landing's rollout and landing spin.
+- **Validation.** A target can report some of its quantities without failing them; new aero and green-bounce sources use this for the rows the model misses, which stay findings to work on rather than wider bands.
+- **Course bundles.** The reader accepts the bake 0.9.0 bundle, every holed ball drops to the cup's floor, and grass work grows with club speed.
+- **Hole replays.** `Hole::act_seeded` continues a hole from a given rest, and the corpus checks each recorded stroke from its recorded rest.
+- **`golf corpus`.** Every runner reads its fields fallibly and fails a malformed case without a panic. Easy hole plays, and the address views of Caddie plays, are refused by name until the reference's shot plan, caddie read and yardage chart are ported. More rounding differences are bounded per case, among them a turf impact's outgoing velocity and a turf point that flips on the arc's touch.
+- **Reference fixtures.** Recorded again from the reference implementation for the new physics.
+
 ## 0.2.2 (2026-11-27)
 
 - **Validation and reference fixtures.** One local data folder supplies validation targets with the `local` verdict and extra fixture cases. Target files declare their fit roles.
