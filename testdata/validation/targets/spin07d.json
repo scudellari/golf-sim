@@ -1,0 +1,532 @@
+{
+ "format": 1,
+ "source": "SPIN07D",
+ "citation": "USGA and The R&A, \"Second report on the study of spin generation\" (12 January 2007), appendix D, \"Results of experiment on golf ball impact with green surface\", equations 4.1 and 4.2 and figures 1, 6 and 7.",
+ "url": "https://www.jga.or.jp/jga/html/rules/image/info_groove_second_report_spin_generation_en.pdf",
+ "datasets": [
+  "randa-reports"
+ ],
+ "verdict": "cite",
+ "reported_only": true,
+ "conditions": {
+  "air_temp_c": 25.0,
+  "pressure_pa": 101325.0,
+  "humidity": 0.5,
+  "wind_mph": 0.0,
+  "ball": "standard",
+  "lie": "pitching machine onto a level nursery green",
+  "ground": {
+   "surface": "fairway",
+   "firmness": 0.5,
+   "moisture": 0.3
+  },
+  "green": {
+   "stimp_ft": 10.5,
+   "firmness": 0.74,
+   "moisture": 0.3
+  },
+  "note": "A USGA-spec nursery green at Trump National, Bedminster. Irrigation was held back before the test \"so that the firmness could be increased to championship conditions\", and the green was double cut and rolled to stimp 10 to 11 ft. No firmness reading is given. The deliberate drying to championship conditions argues for a firm green, so the target uses the game's firm green, 0.74, rather than its normal 0.63. The report gives no moisture, so the target uses the game's normal 0.3."
+ },
+ "targets": [
+  {
+   "id": "SPIN07D.a48.s7700.v71.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 21.793,
+    "angle_deg": 48.0,
+    "spin_rpm": 7700.0
+   },
+   "measured": {
+    "first_bounce_yd": 4.9,
+    "total_yd": 8.677
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (68-75 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a49.9.s9600.v71.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 21.793,
+    "angle_deg": 49.9,
+    "spin_rpm": 9600.0
+   },
+   "measured": {
+    "first_bounce_yd": 4.14,
+    "total_yd": 2.318
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (68-75 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a51.s9130.v71.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 21.793,
+    "angle_deg": 51.0,
+    "spin_rpm": 9130.0
+   },
+   "measured": {
+    "first_bounce_yd": 3.7,
+    "total_yd": 2.038
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (68-75 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a52.s4810.v71.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 21.793,
+    "angle_deg": 52.0,
+    "spin_rpm": 4810.0
+   },
+   "measured": {
+    "first_bounce_yd": 3.3,
+    "total_yd": 10.218
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (68-75 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a42.s5580.v77.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 23.622,
+    "angle_deg": 42.0,
+    "spin_rpm": 5580.0
+   },
+   "measured": {
+    "first_bounce_yd": 7.3,
+    "total_yd": 20.35
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a43.s5580.v77.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 23.622,
+    "angle_deg": 43.0,
+    "spin_rpm": 5580.0
+   },
+   "measured": {
+    "first_bounce_yd": 6.9,
+    "total_yd": 19.17
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a43.s5260.v77.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 23.622,
+    "angle_deg": 43.0,
+    "spin_rpm": 5260.0
+   },
+   "measured": {
+    "first_bounce_yd": 6.9,
+    "total_yd": 19.863
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a44.s5580.v77.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 23.622,
+    "angle_deg": 44.0,
+    "spin_rpm": 5580.0
+   },
+   "measured": {
+    "first_bounce_yd": 6.5,
+    "total_yd": 17.99
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a46.s6570.v77.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 23.622,
+    "angle_deg": 46.0,
+    "spin_rpm": 6570.0
+   },
+   "measured": {
+    "first_bounce_yd": 5.7,
+    "total_yd": 13.485
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a46.s5470.v77.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 23.622,
+    "angle_deg": 46.0,
+    "spin_rpm": 5470.0
+   },
+   "measured": {
+    "first_bounce_yd": 5.7,
+    "total_yd": 15.868
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a48.s6180.v77.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 23.622,
+    "angle_deg": 48.0,
+    "spin_rpm": 6180.0
+   },
+   "measured": {
+    "first_bounce_yd": 4.9,
+    "total_yd": 11.97
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a49.s3480.v77.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 23.622,
+    "angle_deg": 49.0,
+    "spin_rpm": 3480.0
+   },
+   "measured": {
+    "first_bounce_yd": 4.5,
+    "total_yd": 16.64
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a35.s3310.v82.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 25.146,
+    "angle_deg": 35.0,
+    "spin_rpm": 3310.0
+   },
+   "measured": {
+    "first_bounce_yd": 10.1,
+    "total_yd": 33.528
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a35.9.s3000.v82.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 25.146,
+    "angle_deg": 35.9,
+    "spin_rpm": 3000.0
+   },
+   "measured": {
+    "first_bounce_yd": 9.74,
+    "total_yd": 33.138
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a38.9.s2800.v82.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 25.146,
+    "angle_deg": 38.9,
+    "spin_rpm": 2800.0
+   },
+   "measured": {
+    "first_bounce_yd": 8.54,
+    "total_yd": 30.031
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a40.s4890.v82.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 25.146,
+    "angle_deg": 40.0,
+    "spin_rpm": 4890.0
+   },
+   "measured": {
+    "first_bounce_yd": 8.1,
+    "total_yd": 24.205
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a42.9.s2800.v82.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 25.146,
+    "angle_deg": 42.9,
+    "spin_rpm": 2800.0
+   },
+   "measured": {
+    "first_bounce_yd": 6.94,
+    "total_yd": 25.311
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a44.s4380.v82.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 25.146,
+    "angle_deg": 44.0,
+    "spin_rpm": 4380.0
+   },
+   "measured": {
+    "first_bounce_yd": 6.5,
+    "total_yd": 20.59
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a44.s4300.v82.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 25.146,
+    "angle_deg": 44.0,
+    "spin_rpm": 4300.0
+   },
+   "measured": {
+    "first_bounce_yd": 6.5,
+    "total_yd": 20.763
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  },
+  {
+   "id": "SPIN07D.a46.s5090.v82.5",
+   "kind": "green_rollout",
+   "submodel": "runout_greens",
+   "use": "held-out",
+   "inputs": {
+    "surface": "green",
+    "speed_mps": 25.146,
+    "angle_deg": 46.0,
+    "spin_rpm": 5090.0
+   },
+   "measured": {
+    "first_bounce_yd": 5.7,
+    "total_yd": 16.692
+   },
+   "tolerance": {
+    "first_bounce_yd": {
+     "sd": 0.78
+    },
+    "total_yd": {
+     "sd": 3.32
+    }
+   },
+   "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
+  }
+ ]
+}

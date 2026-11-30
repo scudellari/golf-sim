@@ -10,6 +10,10 @@ pub struct TargetFile {
     pub url: String,
     pub datasets: Vec<String>,
     pub verdict: crate::Verdict,
+    /// Every row is reported and none fails, even where the source states a spread. The
+    /// ledger's `use` says why.
+    #[serde(default)]
+    pub reported_only: bool,
     #[serde(default)]
     pub fits: Vec<Fit>,
     pub conditions: Conditions,

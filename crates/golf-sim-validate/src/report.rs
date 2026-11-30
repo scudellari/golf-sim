@@ -84,8 +84,14 @@ impl Corpus {
                     .measured
                     .iter()
                     .map(|(name, measured)| {
-                        let quantity =
-                            evaluate(&self.layers, target, name, measured, predicted.as_ref());
+                        let quantity = evaluate(
+                            &self.layers,
+                            target,
+                            name,
+                            measured,
+                            predicted.as_ref(),
+                            file.reported_only,
+                        );
                         (name.clone(), quantity)
                     })
                     .collect();
@@ -137,6 +143,7 @@ fn evaluate(
     name: &str,
     measured: &Quantity,
     predictions: Option<&(Quantities, BTreeMap<String, f64>)>,
+    reported_only: bool,
 ) -> QuantityResult {
     let predicted = predictions
         .and_then(|(values, _)| values.get(name))
@@ -166,7 +173,7 @@ fn evaluate(
         .filter(|value| value.is_finite());
     let status = if predictions.is_none() {
         Status::NotRun
-    } else if source_tolerance.is_none() && earlier_prediction.is_none() {
+    } else if reported_only || (source_tolerance.is_none() && earlier_prediction.is_none()) {
         Status::ReportedOnly
     } else {
         let pass = match measured {

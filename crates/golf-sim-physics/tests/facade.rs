@@ -244,9 +244,7 @@ fn measured_facade_targets() {
     let mut failed = Vec::new();
     for target in &report.targets {
         for (name, result) in &target.quantities {
-            if (result.source_tolerance.is_some() || result.earlier_prediction.is_some())
-                && result.status != Status::Passed
-            {
+            if !matches!(result.status, Status::Passed | Status::ReportedOnly) {
                 failed.push(format!(
                     "{} {name} predicted {:?}, measured {}, residual {:?}, allowed earlier residual {:?}",
                     target.id, result.predicted, result.measured, result.residual, result.allowed_earlier_residual

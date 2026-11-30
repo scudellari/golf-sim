@@ -42,17 +42,16 @@ fn committed_corpus_loads_reports_and_scores() {
         );
     }
     assert_eq!(corpus.files().len(), files.len());
-    let targets: Vec<_> = files
+    let files: Vec<_> = files
         .into_iter()
-        .flat_map(|file| {
-            serde_json::from_slice::<TargetFile>(&fs::read(file).unwrap())
-                .unwrap()
-                .targets
-        })
+        .map(|file| serde_json::from_slice::<TargetFile>(&fs::read(file).unwrap()).unwrap())
         .collect();
+    let targets: Vec<_> = files.iter().flat_map(|file| &file.targets).collect();
     assert!(!targets.is_empty());
-    let checked = targets
+    let checked = files
         .iter()
+        .filter(|file| !file.reported_only)
+        .flat_map(|file| &file.targets)
         .filter(|target| !target.tolerance.is_empty() || target.earlier.is_some())
         .count();
     let with_earlier = targets
@@ -443,6 +442,34 @@ fn per_quantity_bounds_and_reported_only_status() {
     let uncovered = corpus.run(&(|_: &Target, _: &Conditions| None));
     assert_eq!(count(&uncovered, Status::NotRun), 7);
     assert_eq!(count(&uncovered, Status::Failed), 0);
+}
+
+#[test]
+fn a_reported_only_file_never_fails_and_keeps_its_spread_in_the_score() {
+    let fixture = Fixture::new("[datasets.planted]\nverdict = 'cite'\nfiles = ['a.json']");
+    let mut value = target("a.miss");
+    value["tolerance"]["carry_yd"] = json!({"sd": 1.0});
+    value["earlier"] = Value::Null;
+    fixture.targets("targets/a.json", "A", "planted", "cite", vec![value]);
+    let file = fixture.0.join("validation/targets/a.json");
+    let mut contents: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let model =
+        |_: &Target, _: &Conditions| Some([("carry_yd".into(), Quantity::Number(13.0))].into());
+    assert_eq!(
+        count(&fixture.load().unwrap().run(&model), Status::Failed),
+        1
+    );
+
+    contents["reported_only"] = json!(true);
+    fs::write(&file, contents.to_string()).unwrap();
+    let report = fixture.load().unwrap().run(&model);
+    assert_eq!(count(&report, Status::ReportedOnly), 1);
+    let scorecard = report.scorecard();
+    let share = scorecard.rows[0].scores.quantities["carry_yd"]
+        .share_of_tolerance
+        .unwrap();
+    assert_eq!(share.mean_absolute, 1.5);
+    assert_eq!(scorecard.rows[0].scores.counts.reported_only, 1);
 }
 
 #[test]

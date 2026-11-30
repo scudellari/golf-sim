@@ -218,9 +218,7 @@ fn measured_strokes() {
     let mut failures = Vec::new();
     for target in &report.targets {
         for (name, result) in &target.quantities {
-            if (result.source_tolerance.is_some() || result.earlier_prediction.is_some())
-                && result.status != Status::Passed
-            {
+            if !matches!(result.status, Status::Passed | Status::ReportedOnly) {
                 let earlier_residual = result
                     .earlier_prediction
                     .as_ref()

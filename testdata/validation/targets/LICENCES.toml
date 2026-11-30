@@ -36,11 +36,24 @@ verdict = "commit"
 licence = "CC BY 4.0"
 licence_url = "https://creativecommons.org/licenses/by/4.0/"
 checked = "https://api.crossref.org/works/10.3390/proceedings2060238"
-terms = "Crossref records CC BY 4.0 for the version of record. The publisher's page refused automated fetches."
-attribution = "Lift fit from Lyu, Kensrud, Smith and Tosaya, \"Aerodynamics of golf balls in still air\", Proceedings 2(6) 238 (2018), https://doi.org/10.3390/proceedings2060238, CC BY 4.0."
-changes = "Values computed from the published fit Cl = -3.25 S^2 + 1.99 S at three spin ratios."
-use = "Aerodynamic envelope check, held out."
+terms = "Crossref records CC BY 4.0 for the version of record. The publisher's article page refused automated fetches; the PDF was read from the publisher's file host."
+attribution = "Data digitised from Lyu, Kensrud, Smith and Tosaya, \"Aerodynamics of golf balls in still air\", Proceedings 2(6) 238 (2018), Figures 3a, 4a and 4b, https://doi.org/10.3390/proceedings2060238, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)."
+changes = "Digitised from the figure images in the paper's PDF at their native resolution, with each panel's axes calibrated on its gridlines. Figure 3a gives the 13 balls' mean drag without spin and the lowest and highest ball at 9 Reynolds numbers. Figure 4b gives ball KK's lift with the standard deviation of 6 shots at 7 spin ratios. Figure 4a gives the 13 balls' lift envelope in 7 spin-ratio bins. Each tolerance adds the digitising uncertainty: one pixel of marker centring plus the calibration residual, and the axis reading error carried through the curve's slope. The paper's quadratic lift fit is not used."
+use = "Aerodynamic envelope, held out and reported only: drag without spin from Re 0.5e5 to 2.5e5, lift from S 0.04 to 0.33. The rows carry no earlier prediction, and one lift row lies outside its band, so they report the model's gap until a flight-law change targets them."
 files = ["lyu18.json"]
+checked_on = "2026-11-26"
+
+[datasets.lyu-2020]
+sources = ["LYU20"]
+verdict = "commit"
+licence = "CC BY 4.0"
+licence_url = "https://creativecommons.org/licenses/by/4.0/"
+checked = "https://doi.org/10.1007/s12283-020-0318-1"
+terms = "\"Open Access This article is licensed under a Creative Commons Attribution 4.0 International License.\" Crossref records CC BY 4.0 for the version of record from 2020-02-06."
+attribution = "Data read from Lyu, Kensrud and Smith, \"The reverse Magnus effect in golf balls\", Sports Engineering 23, 3 (2020), Figures 3, 4 and 5, https://doi.org/10.1007/s12283-020-0318-1, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)."
+changes = "The paper prints no tables. Its figures are vector graphics, so each marker and error bar was read from the PDF's coordinates, with each panel's axes calibrated on its tick labels and gridlines (worst miss 0.0002 in Cl). Figure 3 gives three balls' lift and drag against Re at 2250 +/- 250 rpm, mean of four shots with one standard deviation; the spin ratio is 0.21 x 6.5e4 / Re from its caption. Figure 4 gives ball V1's lift against spin ratio at Re 5e4, 6e4, 7e4 and 7.5e4, and Figure 5 the three balls' at Re 6.5e4, with no bars. Each spread is the plotted standard deviation, at least the paper's stated mean deviation (0.01 for lift, 0.02 for drag), plus the reading error. The baseball of Figure 9 is not used."
+use = "Reverse-Magnus lift and drag with spin, held out and reported only: 136 lift and 23 drag values of three balls from Re 5e4 to 2e5 and spin ratio 0.05 to 0.36. The model has no reverse Magnus effect, so 122 lift and 10 drag rows lie outside their spread. The rows carry no earlier prediction and report that gap until a flight-law change targets it."
+files = ["lyu20.json"]
 checked_on = "2026-11-26"
 
 [datasets.li-2017]
@@ -127,14 +140,14 @@ files = []
 checked_on = "2026-11-26"
 
 [datasets.randa-reports]
-sources = ["R47", "R22", "SPIN07", "R04"]
+sources = ["R47", "R22", "SPIN07", "SPIN07D", "R04"]
 verdict = "cite"
 licence = "none found"
 checked = "https://www.randa.org/terms-and-conditions"
 terms = "The documents carry no licence line. The R&A site terms: \"You may use the Content only for your personal, non-commercial use, and provided that you acknowledge the copyright owner.\" The USGA terms page refused the fetch."
 notes = "The spin report is read from the Japan Golf Association's copy, which carries no licence line either. R04's site means and the spin report's spreads are read from the vector points of their figures."
-use = "Robot face map deltas, one launch-condition row, the spin report's green landing fits, and R04's landing means by site and turf stiffness."
-files = ["r47.json", "r22.json", "spin07.json", "r04.json"]
+use = "Robot face map deltas, one launch-condition row, the spin report's green landing fits, the report's green bounce-and-roll regressions, and R04's landing means by site and turf stiffness. The bounce-and-roll rows (spin07d.json) are reported only: at firmness 0.74 the model's first bounce falls 2.05 yd short on average against a 0.78 yd spread, and the rows carry no earlier prediction, so they report that gap until a law change targets it."
+files = ["r47.json", "r22.json", "spin07.json", "spin07d.json", "r04.json"]
 checked_on = "2026-11-26"
 
 [datasets.haake-1989]

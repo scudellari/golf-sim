@@ -366,9 +366,7 @@ fn meets_measured_impact_targets() {
     let mut failures = Vec::new();
     for target in report.targets {
         for (name, quantity) in target.quantities {
-            if (quantity.earlier_prediction.is_some() || quantity.source_tolerance.is_some())
-                && quantity.status != Status::Passed
-            {
+            if !matches!(quantity.status, Status::Passed | Status::ReportedOnly) {
                 let earlier_residual = quantity
                     .earlier_prediction
                     .as_ref()
