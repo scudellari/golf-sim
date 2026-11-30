@@ -14,8 +14,7 @@ use golf_sim_course::course::Course;
 
 use crate::{
     reference_records::{
-        EASY_INFO_REFUSAL, ReferenceEntry, ReferenceHoleError, ReferenceHoleRecord,
-        decode_hole_for_corpus, info_mode,
+        ReferenceEntry, ReferenceHoleError, ReferenceHoleRecord, decode_hole_for_corpus, info_level,
     },
     tolerance::CaseOutcome,
 };
@@ -82,7 +81,7 @@ pub(super) fn addresses(
             if input.dict.get("course").is_some() {
                 input.nested("course")?;
             }
-            let mode = info_mode(input.dict, "input")?;
+            let mode = info_level(input.dict, "input")?.view();
             let attempt = input.integer("attempt")?;
             let output = root.nested("output")?;
             Ok((
@@ -99,7 +98,7 @@ pub(super) fn addresses(
             ))
         };
         match parse() {
-            Ok((record, address, Some(case))) => {
+            Ok((record, address, Ok(case))) => {
                 by_record
                     .entry(record)
                     .or_default()
@@ -107,11 +106,8 @@ pub(super) fn addresses(
                     .or_default()
                     .push(case);
             }
-            Ok((_, _, None)) => {
-                outputs.insert(
-                    index,
-                    Ok((Variant::Nil, CaseOutcome::Unported(EASY_INFO_REFUSAL))),
-                );
+            Ok((_, _, Err(reason))) => {
+                outputs.insert(index, Ok((Variant::Nil, CaseOutcome::Unported(reason))));
             }
             Err(error) => {
                 outputs.insert(index, Err(error));
@@ -127,10 +123,10 @@ pub(super) fn addresses(
             });
         for case in addresses.into_values().flatten() {
             let outcome = match &result {
-                Err(error) if is_easy_refusal(error.as_ref()) => {
-                    Ok((Variant::Nil, CaseOutcome::Unported(EASY_INFO_REFUSAL)))
-                }
-                Err(error) => Err(error.to_string().into()),
+                Err(error) => match unported_reason(error.as_ref()) {
+                    Some(reason) => Ok((Variant::Nil, CaseOutcome::Unported(reason))),
+                    None => Err(error.to_string().into()),
+                },
                 Ok(()) => Err("reference address has no matching core address".into()),
             };
             outputs.insert(case.index, outcome);
@@ -224,11 +220,11 @@ fn read_record(case: &Dict, course: &Course) -> Result<ReferenceHoleRecord> {
     Ok(decode_hole_for_corpus(bytes, &course.data().id)?)
 }
 
-fn is_easy_refusal(error: &(dyn std::error::Error + 'static)) -> bool {
-    matches!(
-        error.downcast_ref::<ReferenceHoleError>(),
-        Some(ReferenceHoleError::UnsupportedEasy)
-    )
+fn unported_reason(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
+    match error.downcast_ref::<ReferenceHoleError>() {
+        Some(ReferenceHoleError::Unported(reason)) => Some(reason),
+        _ => None,
+    }
 }
 
 fn exact_stroke(facts: &StrokeFacts) -> StrokeChoice {

@@ -48,17 +48,51 @@ pub enum ReferenceEntry {
 /// physics shot plan, which the core has not ported.
 pub const EASY_INFO_REFUSAL: &str = "Easy requires the unported physics shot plan";
 
+/// Why a reference address view played at the Caddie information level is refused: its advice and
+/// views read the reference's caddie read and yardage chart, which the core has not ported. The
+/// hole's strokes still replay.
+pub const CADDIE_INFO_REFUSAL: &str = "Caddie requires the unported caddie read and yardage chart";
+
+/// A reference information level, by what the core can replay of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum InfoLevel {
+    Easy,
+    /// `info_level` 1, whose advice and views read the caddie read and yardage chart.
+    Caddie,
+    /// Tour, and the legacy `info_mode` Caddie, which reads neither.
+    Ported(Mode),
+}
+
+impl InfoLevel {
+    /// The mode a hole replay plays at, or why the core cannot replay it.
+    pub(crate) fn replay(self) -> Result<Mode, &'static str> {
+        match self {
+            Self::Easy => Err(EASY_INFO_REFUSAL),
+            Self::Caddie => Ok(Mode::Caddie),
+            Self::Ported(mode) => Ok(mode),
+        }
+    }
+
+    /// The mode an address's advice and view are compared at, or why the core cannot compare them.
+    pub(crate) fn view(self) -> Result<Mode, &'static str> {
+        match self {
+            Self::Caddie => Err(CADDIE_INFO_REFUSAL),
+            level => level.replay(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum ReferenceHoleError {
     Record(Refusal),
-    UnsupportedEasy,
+    Unported(&'static str),
 }
 
 impl fmt::Display for ReferenceHoleError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Record(error) => error.fmt(f),
-            Self::UnsupportedEasy => f.write_str(EASY_INFO_REFUSAL),
+            Self::Unported(reason) => f.write_str(reason),
         }
     }
 }
@@ -81,9 +115,9 @@ impl From<Error> for ReferenceHoleError {
 pub fn decode_hole(bytes: &[u8], course_id: &str) -> Result<ReferenceHoleRecord, Refusal> {
     decode_hole_for_corpus(bytes, course_id).map_err(|error| match error {
         ReferenceHoleError::Record(error) => error,
-        ReferenceHoleError::UnsupportedEasy => Error::Malformed {
+        ReferenceHoleError::Unported(reason) => Error::Malformed {
             path: "settings.info_level".into(),
-            message: EASY_INFO_REFUSAL.into(),
+            message: reason.into(),
         }
         .into(),
     })
@@ -111,8 +145,9 @@ pub(crate) fn decode_hole_for_corpus(
     let mut settings = PlaySettings::from_dict(recorded_settings);
     if recorded_settings.get("info_level").is_some() || recorded_settings.get("info_mode").is_some()
     {
-        settings.info_mode =
-            info_mode(recorded_settings, "settings")?.ok_or(ReferenceHoleError::UnsupportedEasy)?;
+        settings.info_mode = info_level(recorded_settings, "settings")?
+            .replay()
+            .map_err(ReferenceHoleError::Unported)?;
     }
     let setup = dict_field(&dictionary, "setup", "setup")?;
     let setup = Dict::new(
@@ -162,11 +197,12 @@ pub(crate) fn decode_hole_for_corpus(
     })
 }
 
-pub(crate) fn info_mode(fields: &Dict, path: &str) -> Result<Option<Mode>, Error> {
+pub(crate) fn info_level(fields: &Dict, path: &str) -> Result<InfoLevel, Error> {
+    use InfoLevel::{Caddie, Easy, Ported};
     let (name, choices): (_, &[_]) = if fields.get("info_level").is_some() {
-        ("info_level", &[None, Some(Mode::Caddie), Some(Mode::Tour)])
+        ("info_level", &[Easy, Caddie, Ported(Mode::Tour)])
     } else {
-        ("info_mode", &[Some(Mode::Caddie), Some(Mode::Tour)])
+        ("info_mode", &[Ported(Mode::Caddie), Ported(Mode::Tour)])
     };
     let path = format!("{path}.{name}");
     let Variant::Int(code) = field(fields, name, &path)? else {
@@ -213,17 +249,21 @@ mod tests {
 
     #[test]
     fn reads_supported_information_levels_and_the_legacy_modes() {
-        for (field, code, expected) in [
-            ("info_level", 0, None),
-            ("info_level", 1, Some(Mode::Caddie)),
-            ("info_level", 2, Some(Mode::Tour)),
-            ("info_mode", 0, Some(Mode::Caddie)),
-            ("info_mode", 1, Some(Mode::Tour)),
+        let (caddie, tour) = (Ok(Mode::Caddie), Ok(Mode::Tour));
+        let (easy, unread) = (Err(EASY_INFO_REFUSAL), Err(CADDIE_INFO_REFUSAL));
+        for (field, code, replay, view) in [
+            ("info_level", 0, easy, easy),
+            ("info_level", 1, caddie, unread),
+            ("info_level", 2, tour, tour),
+            ("info_mode", 0, caddie, caddie),
+            ("info_mode", 1, tour, tour),
         ] {
             let input = object([(field, code.into())]);
+            let level = info_level(input.as_dict().unwrap(), "input").unwrap();
             assert_eq!(
-                info_mode(input.as_dict().unwrap(), "input").unwrap(),
-                expected
+                (level.replay(), level.view()),
+                (replay, view),
+                "{field} {code}"
             );
         }
         for (input, message) in [
@@ -235,7 +275,7 @@ mod tests {
             (object([("info_level", "bad".into())]), "input.info_level"),
         ] {
             assert!(
-                info_mode(input.as_dict().unwrap(), "input")
+                info_level(input.as_dict().unwrap(), "input")
                     .unwrap_err()
                     .to_string()
                     .contains(message)

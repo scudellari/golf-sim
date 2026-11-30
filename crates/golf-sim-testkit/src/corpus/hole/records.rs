@@ -40,11 +40,11 @@ use crate::{
         projection::{Projected, rows},
         rules::{self, PROMPTS},
     },
-    reference_records::{EASY_INFO_REFUSAL, ReferenceEntry},
+    reference_records::ReferenceEntry,
     tolerance::CaseOutcome,
 };
 
-use super::{Fields, exact_stroke, id, is_easy_refusal, read_record, relief_option, replay_action};
+use super::{Fields, exact_stroke, id, read_record, relief_option, replay_action, unported_reason};
 
 const POSITION_M: Real = 0.05;
 const RELIEF_BALL_RADIUS_M: Real = 0.02135;
@@ -87,9 +87,10 @@ pub(in crate::corpus) fn project(
                 replay_public(case, &course, transitions, drift)
             };
             match result {
-                Err(error) if is_easy_refusal(error.as_ref()) => {
-                    Ok((Variant::Nil, CaseOutcome::Unported(EASY_INFO_REFUSAL)))
-                }
+                Err(error) => match unported_reason(error.as_ref()) {
+                    Some(reason) => Ok((Variant::Nil, CaseOutcome::Unported(reason))),
+                    None => Err(error),
+                },
                 result => result,
             }
         })

@@ -11,10 +11,12 @@ The reference implementation now plays its recorded holes at the Easy and Tour i
 
 ## Decision
 
-- A runner may refuse a case as unported, with a reason that names the missing part of the reference. The only such reason is the Easy one: "Easy requires the unported physics shot plan".
+- A runner may refuse a case as unported, with a reason that names the missing part of the reference. There are two such reasons:
+  - "Easy requires the unported physics shot plan", for every Easy case.
+  - "Caddie requires the unported caddie read and yardage chart", for the address cases of `hole/advice` and `hole/observe` played at information level 1, Caddie. The reference's Caddie advice and views read its caddie read and yardage chart. The strokes of those plays are exact swings, so `records/holes` and `rules/transitions` replay them and compare them as they do Tour. A record that names the earlier `info_mode` field keeps its Caddie, which reads neither.
 - An unported refusal is listed with its case, counted per reason in the report, and does not count against the 1% limit. Every other refusal still counts.
 - The tests of each hole fixture pin the number of unported refusals and require that each one gives that reason. Every Tour case is compared as before.
-- No case departure is listed and no fixture row is dropped for Easy.
+- No case departure is listed and no fixture row is dropped for Easy or Caddie.
 
 ## Alternatives considered
 
@@ -26,4 +28,8 @@ The reference implementation now plays its recorded holes at the Easy and Tour i
 
 - The hole checks compare every Tour case, and the reports say how many Easy cases wait for the shot plan.
 - The pins fail when the shot plan is ported or when the recording changes its number of Easy plays. The change that ports the plan removes the refusal and compares the Easy cases.
-- The core's Caddie level has no recorded hole play in the public fixtures, because the reference records Easy and Tour.
+- The pins also fail when the caddie read and yardage chart are ported. The change that ports them removes the Caddie refusal and compares those addresses.
+
+## Amendment (2026-11-30)
+
+The reference now also records its holes at the Caddie level: 15 plays in `records/holes`, and 61 address cases each in `hole/advice` and `hole/observe`. Its Caddie advice and views come from the caddie read and the yardage chart, so the core's views differ from them by whole clubs and metres. The Caddie reason above was added for those address cases only. The 15 Caddie plays replay and pass in `records/holes`. The same recording has 51 Easy address cases in each address fixture, one more than before.

@@ -1089,11 +1089,14 @@ fn hole_runners_reject_an_unknown_call_on_an_otherwise_valid_case() {
 }
 
 #[test]
-fn easy_addresses_and_records_are_refused_for_the_missing_physics_plan() {
+fn easy_plays_and_caddie_addresses_are_refused_for_what_is_unported() {
     use golf_sim::{hole::Hole, records::hole::decode_envelope, setup::HoleSetup};
     use golf_sim_base::Seed;
     use golf_sim_course::course::Course;
-    use golf_sim_testkit::{corpus::FixtureRun, reference_records::EASY_INFO_REFUSAL};
+    use golf_sim_testkit::{
+        corpus::FixtureRun,
+        reference_records::{CADDIE_INFO_REFUSAL, EASY_INFO_REFUSAL},
+    };
 
     let work = TempDir::new();
     let bundle = workspace().join("testdata/courses/test-course");
@@ -1134,10 +1137,18 @@ fn easy_addresses_and_records_are_refused_for_the_missing_physics_plan() {
             ]),
         ),
     ]);
-    for (key, call) in [
-        ("records/holes", "hole_record.to_bytes"),
-        ("hole/advice", "hole_session.advice"),
-        ("hole/observe", "hole_session.view"),
+    // The Caddie level's strokes replay, so only its address views are refused.
+    for (key, call, level, reason) in [
+        (
+            "records/holes",
+            "hole_record.to_bytes",
+            0,
+            EASY_INFO_REFUSAL,
+        ),
+        ("hole/advice", "hole_session.advice", 0, EASY_INFO_REFUSAL),
+        ("hole/observe", "hole_session.view", 0, EASY_INFO_REFUSAL),
+        ("hole/advice", "hole_session.advice", 1, CADDIE_INFO_REFUSAL),
+        ("hole/observe", "hole_session.view", 1, CADDIE_INFO_REFUSAL),
     ] {
         let path = work.0.join(key).join("fixture.bin");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1151,7 +1162,7 @@ fn easy_addresses_and_records_are_refused_for_the_missing_physics_plan() {
                     "input",
                     object([
                         ("course", course_id.clone()),
-                        ("info_level", 0.into()),
+                        ("info_level", level.into()),
                         ("attempt", 0.into()),
                     ]),
                 ),
@@ -1166,11 +1177,11 @@ fn easy_addresses_and_records_are_refused_for_the_missing_physics_plan() {
         assert_eq!(report.checked, 0, "{key}: {report}");
         assert_eq!(report.refused.len(), 1, "{key}: {report}");
         assert!(report.refused[0].is_unported(), "{key}: {report}");
-        assert_eq!(report.refused[0].reason, EASY_INFO_REFUSAL, "{key}");
+        assert_eq!(report.refused[0].reason, reason, "{key}");
         let printed = report.to_string();
         assert!(printed.contains("refused 1 of 1 cases"), "{printed}");
         assert!(
-            printed.contains(&format!("unported, {EASY_INFO_REFUSAL}: 1 cases")),
+            printed.contains(&format!("unported, {reason}: 1 cases")),
             "{printed}"
         );
     }
