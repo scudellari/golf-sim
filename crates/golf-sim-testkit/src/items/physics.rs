@@ -503,7 +503,7 @@ mod tests {
         let case_count = fixture.cases().len();
         let report = fixture.check().unwrap();
         assert_eq!(report.checked + report.skipped.len(), case_count);
-        assert_eq!(report.skipped.len(), 18);
+        assert_eq!(report.skipped.len(), 16, "{report}");
         assert!(report.discrete.is_empty(), "{report}");
         print!("{report}");
     }

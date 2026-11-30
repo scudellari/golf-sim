@@ -132,22 +132,23 @@ fn replay_call(call: &str, input: &Dict) -> Read<Option<Variant>> {
         "ball_flight.Air.update" => replay_air_update(input)?,
         "ball_flight.acceleration" | "ball_flight.step" | "ball_flight.decay_spin" => {
             let air = read::at(input, "air", flight_air)?;
-            let ball = read::at(input, "ball", ball)?;
             let spin = point("spin")?;
             match call {
                 "ball_flight.acceleration" => {
+                    let ball = read::at(input, "ball", ball)?;
                     vector(flight::acceleration(point("velocity")?, spin, &air, &ball))
                 }
                 "ball_flight.step" => {
+                    let ball = read::at(input, "ball", ball)?;
                     let step = flight::step(point("velocity")?, spin, &air, &ball, real("dt")?);
                     record! { travel: vector(step.travel), velocity: vector(step.velocity) }
                 }
                 _ => vector(flight::decay_spin(
                     spin,
-                    point("before")?,
-                    point("after")?,
+                    point("_before")?,
+                    point("_after")?,
                     &air,
-                    &ball,
+                    &read::at(input, "_ball", ball)?,
                     real("dt")?,
                 )),
             }

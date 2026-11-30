@@ -276,34 +276,38 @@ pub(in crate::corpus) fn run(case: &Dict, drift_report: bool) -> Result<Variant,
             let Variant::Dict(output) = &mut actual else {
                 return Err("expected turf contact output".into());
             };
-            let Some(Variant::Vector3(spin)) = output.get_mut("spin") else {
-                return Err("expected outgoing spin".into());
-            };
-            let incoming = point("spin")?;
-            let recorded = read::at(case, "output", |output| {
-                read::vec3_at(read::dict(output)?, "spin")
-            })?;
-            let [x, y, z] = spin.values;
-            let outgoing = Vec3::new(x, y, z);
-            let scale = |v: Vec3| v.x.abs().max(v.y.abs()).max(v.z.abs()).max(1.0);
-            let operand = scale(incoming).max(scale(outgoing - incoming));
-            for ((actual, expected), axis) in spin
-                .values
-                .iter_mut()
-                .zip([recorded.x, recorded.y, recorded.z])
-                .zip(["x", "y", "z"])
-            {
-                let drift = (*actual - expected).abs();
-                let normal = 1e-6_f64
-                    .max(1e-5 * actual.abs().max(expected.abs()))
-                    .max(8.0 * SINGLE_PRECISION_STEP * scale(recorded));
-                let bound = 8.0 * SINGLE_PRECISION_STEP * operand;
-                if drift > normal && drift <= bound {
-                    println!(
-                        "case {id}: spin.{axis} drift {drift:.3e} rad/s after adding the impulse (bound {bound:.3e} rad/s)"
-                    );
-                    if !drift_report {
-                        *actual = expected;
+            // Each outgoing vector is the incoming one plus the impulse's change, so a small
+            // component can carry the rounding of the larger operands.
+            for (key, unit) in [("velocity", "m/s"), ("spin", "rad/s")] {
+                let Some(Variant::Vector3(vector)) = output.get_mut(key) else {
+                    return Err(format!("expected outgoing {key}"));
+                };
+                let incoming = point(key)?;
+                let recorded = read::at(case, "output", |output| {
+                    read::vec3_at(read::dict(output)?, key)
+                })?;
+                let [x, y, z] = vector.values;
+                let outgoing = Vec3::new(x, y, z);
+                let scale = |v: Vec3| v.x.abs().max(v.y.abs()).max(v.z.abs()).max(1.0);
+                let operand = scale(incoming).max(scale(outgoing - incoming));
+                for ((actual, expected), axis) in vector
+                    .values
+                    .iter_mut()
+                    .zip([recorded.x, recorded.y, recorded.z])
+                    .zip(["x", "y", "z"])
+                {
+                    let drift = (*actual - expected).abs();
+                    let normal = 1e-6_f64
+                        .max(1e-5 * actual.abs().max(expected.abs()))
+                        .max(8.0 * SINGLE_PRECISION_STEP * scale(recorded));
+                    let bound = 8.0 * SINGLE_PRECISION_STEP * operand;
+                    if drift > normal && drift <= bound {
+                        println!(
+                            "case {id}: {key}.{axis} drift {drift:.3e} {unit} after adding the impulse (bound {bound:.3e} {unit})"
+                        );
+                        if !drift_report {
+                            *actual = expected;
+                        }
                     }
                 }
             }

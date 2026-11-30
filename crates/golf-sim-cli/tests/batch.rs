@@ -85,13 +85,13 @@ fn exact_golfer_matches_most_reference_scores() {
     let Some(Variant::Array(cases)) = fixture.as_dict().unwrap().get("cases") else {
         panic!("expected hole cases");
     };
-    let mut easy = 0;
+    let mut planned = 0;
     let mut expected = BTreeMap::new();
     for case in cases.items.iter().map(|case| case.as_dict().unwrap()) {
         let id = case.get("id").unwrap().as_str().unwrap();
-        // The reference's Easy golfer plays the physics shot plan, which is not ported.
-        if id.ends_with("/easy") {
-            easy += 1;
+        // The reference's Easy and Caddie golfers play its shot plan, which is not ported.
+        if id.ends_with("/easy") || id.ends_with("/caddie") {
+            planned += 1;
             continue;
         }
         let output = case.get("output").unwrap().as_dict().unwrap();
@@ -100,7 +100,7 @@ fn exact_golfer_matches_most_reference_scores() {
         };
         expected.insert(id.to_string(), strokes.value());
     }
-    assert_eq!(easy, 15);
+    assert_eq!(planned, 30);
 
     let mut actual = BTreeMap::new();
     let bytes = batch(["--exact", "--seeds", "1-5", "--mode", "tour", "--jobs", "4"]);

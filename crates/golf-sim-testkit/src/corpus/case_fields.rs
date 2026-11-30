@@ -230,11 +230,12 @@ pub(super) fn validate(runner: Runner, case: &Dict) -> Result {
             Vector3("spin"),
             Vector3("velocity"),
         ],
+        // Physics 0.10.0 leaves the speeds and the ball unread, and names them so.
         (Runner::PhysicsFlight, "ball_flight.decay_spin") => &[
-            Vector3("after"),
+            Vector3("_after"),
+            Dictionary("_ball"),
+            Vector3("_before"),
             Dictionary("air"),
-            Dictionary("ball"),
-            Vector3("before"),
             Number("dt"),
             Vector3("spin"),
         ],
@@ -1056,7 +1057,12 @@ fn flight_inputs(call: &str, input: &Fields<'_>) -> Result {
             let air = input.dict("air")?;
             air.numbers(&["density", "viscosity", "canopy"])?;
             air.vector("wind", true)?;
-            super::precision::validate_ball(&input.dict("ball")?)
+            let ball = if call == "ball_flight.decay_spin" {
+                "_ball"
+            } else {
+                "ball"
+            };
+            super::precision::validate_ball(&input.dict(ball)?)
         }
         "atmosphere.density"
         | "atmosphere.viscosity"

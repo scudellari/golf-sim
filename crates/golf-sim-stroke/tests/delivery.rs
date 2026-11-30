@@ -34,7 +34,13 @@ fn every_recorded_delivery_matches() {
     let fixture = fixture_corpus::FixtureRun::read(&fixture(), None, &[]).unwrap();
     let case_count = fixture.cases().len();
     let report = fixture.check().unwrap();
-    assert_eq!(report.checked, case_count);
+    // A suite stroke struck in the reference's test sampler, which the core does not port.
+    assert_eq!(report.refused.len(), 1, "{report}");
+    assert!(
+        report.refused[0].reason.contains("\"test_sampler\""),
+        "{report}"
+    );
+    assert_eq!(report.checked + report.refused.len(), case_count);
     assert!(report.discrete.is_empty());
     assert!(report.skipped.is_empty());
     print!("{report}");
@@ -70,7 +76,12 @@ fn recorded_seed_replays_every_draw_in_order() {
     let (mut input, execution, noise) = cases
         .items
         .iter()
-        .map(|case| fixture_corpus::stroke::delivery::read_case(case.as_dict().unwrap()).unwrap())
+        .filter_map(|case| {
+            match fixture_corpus::stroke::delivery::read_case(case.as_dict().unwrap()) {
+                Err(error) if error.contains("\"test_sampler\"") => None,
+                case => Some(case.unwrap()),
+            }
+        })
         .find(|(_, execution, noise)| execution.timed_out && *noise)
         .expect("a recorded timeout with noise");
     input.attempt_seed = Seed(3);

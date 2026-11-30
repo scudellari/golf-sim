@@ -8,7 +8,10 @@ use golf_sim::{
 use golf_sim_base::{ClubId, Seed, Vec3};
 use golf_sim_course::course::Course;
 use golf_sim_stroke::address::Setting;
-use golf_sim_testkit::{corpus::FixtureRun, reference_records::EASY_INFO_REFUSAL};
+use golf_sim_testkit::{
+    corpus::FixtureRun,
+    reference_records::{CADDIE_INFO_REFUSAL, EASY_INFO_REFUSAL},
+};
 
 #[test]
 fn preview_uses_the_address_and_target() {
@@ -43,6 +46,8 @@ fn preview_uses_the_address_and_target() {
 
 #[test]
 fn reference_advice_and_actions() {
+    // The Caddie plays' addresses, refused until the caddie read and yardage chart are ported.
+    const CADDIE_VIEWS: usize = 61;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/hole/advice/fixture.bin");
     let fixture = FixtureRun::read(&path, Some("hole"), &[]).unwrap();
     let case_count = fixture.cases().len();
@@ -51,14 +56,16 @@ fn reference_advice_and_actions() {
         report.checked + report.skipped.len() + report.refused.len(),
         case_count
     );
-    assert_eq!(report.refused.len(), 50, "{report}");
-    assert!(
+    let unported = |reason| {
         report
             .refused
             .iter()
-            .all(|refusal| refusal.is_unported() && refusal.reason == EASY_INFO_REFUSAL),
-        "{report}"
-    );
+            .filter(|refusal| refusal.is_unported() && refusal.reason == reason)
+            .count()
+    };
+    assert_eq!(report.refused.len(), 51 + CADDIE_VIEWS, "{report}");
+    assert_eq!(unported(EASY_INFO_REFUSAL), 51, "{report}");
+    assert_eq!(unported(CADDIE_INFO_REFUSAL), CADDIE_VIEWS, "{report}");
     assert!(report.skipped.is_empty(), "{report}");
     assert!(report.discrete.is_empty(), "{report}");
     print!("{report}");

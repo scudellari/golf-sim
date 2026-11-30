@@ -23,12 +23,12 @@ fn matches_facade_fixture() {
     let path = testdata().join("physics/facade/fixture.bin");
     let fixture = corpus::FixtureRun::read(&path, None, &[]).unwrap();
     let case_count = fixture.cases().len();
-    // Each case samples the day generator's ground, and all but one its air too.
+    // Each case samples the day generator's ground and air.
     let expected_generated = [
-        ("play/test-course/1/011716", "generated_air"),
-        ("play/test-course/1/020041", "constant_air"),
-        ("play/test-course/1/028071", "generated_air"),
-        ("play/test-course/2/009821", "generated_air"),
+        ("play/test-course/1/027308", "generated_air"),
+        ("play/test-course/1/028126", "generated_air"),
+        ("play/test-course/3/000525", "generated_air"),
+        ("play/test-course/3/011161", "generated_air"),
     ];
     for case in fixture.cases() {
         let id = case.get("id").and_then(Variant::as_str).unwrap();
