@@ -1267,11 +1267,19 @@ fn replay(
             );
             request.position = point("ground_point")?;
             let (forward, side) = (point("f")?, point("s")?);
-            let trace = GroundTrace::before_ball(base_read_only);
-            let pre = with_ground(input, course, trace, |ground| {
-                strike::before_ball(&request, forward, side, ground)
-            })?;
-            pre_impact_output(pre)
+            let before_ball = |sole_shift_m: Real| {
+                let mut request = request.clone();
+                request.delivery.sole_height_m += sole_shift_m;
+                let trace = GroundTrace::before_ball(base_read_only);
+                with_ground(input, course, trace, |ground| {
+                    pre_impact_output(strike::before_ball(&request, forward, side, ground))
+                })
+            };
+            let mut output = before_ball(0.0)?;
+            if let Variant::Dict(actual) = &mut output {
+                accept_turf_touch_rounding(case, actual, request.position.y, before_ball, drift)?;
+            }
+            output
         }
         "club_impact.strike" => {
             let request = read::input_at(input, "req", strike_request)?;
@@ -1300,6 +1308,63 @@ fn replay(
         _ => return Err(format!("unknown impact call {call}")),
     };
     Ok(result)
+}
+
+/// The arc meets the ground at the ball by construction, so the depth there is a rounding residue
+/// of the ground height, which the reference reads in single precision. Its sign decides whether
+/// the turf contact starts or ends at the ball, one sample away, or does not happen. The recorded
+/// turf points are accepted when a sole height moved by no more than one single-precision step of
+/// the ground height reproduces them.
+fn accept_turf_touch_rounding(
+    case: &Dict,
+    actual: &mut Dict,
+    ground_height_m: Real,
+    before_ball: impl Fn(Real) -> Result<Variant, String>,
+    drift: bool,
+) -> Result<(), String> {
+    const KEYS: [&str; 2] = ["turf_start", "turf_end"];
+    let expected = read::dict_at(case, "output")?;
+    let differs = |output: &Dict| {
+        KEYS.iter()
+            .any(|key| match (output.get(key), expected.get(key)) {
+                (Some(Variant::Vector3(a)), Some(Variant::Vector3(b))) => {
+                    let scale = b.values.into_iter().map(Real::abs).fold(1.0, Real::max);
+                    a.values.into_iter().zip(b.values).any(|(a, b)| {
+                        if a.is_finite() && b.is_finite() {
+                            exceeds_strike_row(a, b, scale)
+                        } else {
+                            a != b
+                        }
+                    })
+                }
+                _ => false,
+            })
+    };
+    if drift || !differs(actual) {
+        return Ok(());
+    }
+    let height = ground_height_m.abs().max(1.0) as f32;
+    let bound = Real::from(f32::from_bits(height.to_bits() + 1) - height);
+    let shifts = [1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0].map(|share| bound * share);
+    for sole_shift in shifts.into_iter().flat_map(|shift| [shift, -shift]) {
+        let Ok(Variant::Dict(shifted)) = before_ball(sole_shift) else {
+            continue;
+        };
+        if differs(&shifted) {
+            continue;
+        }
+        crate::corpus::precision::diagnostic(format_args!(
+            "case {} turf points: reproduced with the sole height moved by {sole_shift:.3e} m",
+            read::text_at(case, "id")?
+        ));
+        for key in KEYS {
+            if let (Some(value), Some(slot)) = (expected.get(key), actual.get_mut(key)) {
+                *slot = value.clone();
+            }
+        }
+        return Ok(());
+    }
+    Ok(())
 }
 
 fn pre_impact_output(pre: PreImpact) -> Variant {
@@ -1509,6 +1574,72 @@ mod tests {
         ] {
             let error = replay(version, count, course).unwrap_err();
             assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn turf_points_that_flip_on_the_touch_residue_pass_only_within_its_rounding() {
+        use std::path::Path;
+
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/physics/impact/fixture.bin");
+        let header = golf_sim_base::corpus::read_with_local(&path, None).unwrap();
+        let plane_strike = crate::corpus::projection::rows(dict(&header))
+            .find(|case| {
+                let input = read::dict_at(case, "input").unwrap();
+                read::text_at(case, "call").unwrap() == "strike_contact.before_ball"
+                    && read::text_at(read::dict_at(input, "ground").unwrap(), "kind").unwrap()
+                        == "plane"
+                    && vec3(input, "ground_point") == Vec3::ZERO
+            })
+            .unwrap();
+        let with_sole = |case: &Dict, sole_height_m: Real, output: Option<Variant>| {
+            let mut case = case.clone();
+            let Some(Variant::Dict(input)) = case.get_mut("input") else {
+                unreachable!()
+            };
+            let Some(Variant::Dict(delivery)) = input.get_mut("d") else {
+                unreachable!()
+            };
+            *delivery.get_mut("sole_height_m").unwrap() = sole_height_m.into();
+            if let Some(output) = output {
+                *case.get_mut("output").unwrap() = output;
+            }
+            case
+        };
+        let turf =
+            |output: &Variant| ["turf_start", "turf_end"].map(|key| dict(output).get(key).cloned());
+        let rest = |output: &Variant| {
+            dict(output)
+                .entries()
+                .iter()
+                .filter(|(key, _)| !matches!(key.as_str(), Some("turf_start" | "turf_end")))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let touching = with_sole(plane_strike, -1e-12, None);
+        let touched = replay(&touching, None, false, true).unwrap();
+        for (recorded_sole, accepted) in [(1e-12, true), (1e-3, false)] {
+            let recorded = replay(
+                &with_sole(plane_strike, recorded_sole, None),
+                None,
+                false,
+                true,
+            )
+            .unwrap();
+            assert_ne!(turf(&recorded), turf(&touched));
+            let case = with_sole(plane_strike, -1e-12, Some(recorded.clone()));
+            let checked = replay(&case, None, false, false).unwrap();
+            assert_eq!(
+                turf(&checked) == turf(&recorded),
+                accepted,
+                "{recorded_sole}"
+            );
+            assert_eq!(rest(&checked), rest(&touched));
+            assert_eq!(
+                turf(&replay(&case, None, false, true).unwrap()),
+                turf(&touched)
+            );
         }
     }
 
