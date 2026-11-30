@@ -39,7 +39,7 @@ checked = "https://api.crossref.org/works/10.3390/proceedings2060238"
 terms = "Crossref records CC BY 4.0 for the version of record. The publisher's article page refused automated fetches; the PDF was read from the publisher's file host."
 attribution = "Data digitised from Lyu, Kensrud, Smith and Tosaya, \"Aerodynamics of golf balls in still air\", Proceedings 2(6) 238 (2018), Figures 3a, 4a and 4b, https://doi.org/10.3390/proceedings2060238, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)."
 changes = "Digitised from the figure images in the paper's PDF at their native resolution, with each panel's axes calibrated on its gridlines. Figure 3a gives the 13 balls' mean drag without spin and the lowest and highest ball at 9 Reynolds numbers. Figure 4b gives ball KK's lift with the standard deviation of 6 shots at 7 spin ratios. Figure 4a gives the 13 balls' lift envelope in 7 spin-ratio bins. Each tolerance adds the digitising uncertainty: one pixel of marker centring plus the calibration residual, and the axis reading error carried through the curve's slope. The paper's quadratic lift fit is not used."
-use = "Aerodynamic envelope, held out: drag without spin from Re 0.5e5 to 2.5e5, lift from S 0.04 to 0.33. One lift row lies outside its band and carries no earlier prediction, so it is reported only and shows the model's gap until a flight-law change targets it."
+use = "Aerodynamic envelope, held out: drag without spin from Re 0.5e5 to 2.5e5, lift from S 0.04 to 0.33. The lift row at spin ratio 0.094 is a known miss: the model's lift at low spin is too high there, 0.035 above the mean and outside the 2 sd band of 0.031. Its earlier prediction pins it at the model's current value, so further drift fails."
 files = ["lyu18.json"]
 checked_on = "2026-11-26"
 
@@ -52,7 +52,7 @@ checked = "https://doi.org/10.1007/s12283-020-0318-1"
 terms = "\"Open Access This article is licensed under a Creative Commons Attribution 4.0 International License.\" Crossref records CC BY 4.0 for the version of record from 2020-02-06."
 attribution = "Data read from Lyu, Kensrud and Smith, \"The reverse Magnus effect in golf balls\", Sports Engineering 23, 3 (2020), Figures 3, 4 and 5, https://doi.org/10.1007/s12283-020-0318-1, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)."
 changes = "The paper prints no tables. Its figures are vector graphics, so each marker and error bar was read from the PDF's coordinates, with each panel's axes calibrated on its tick labels and gridlines (worst miss 0.0002 in Cl). Figure 3 gives three balls' lift and drag against Re at 2250 +/- 250 rpm, mean of four shots with one standard deviation; the spin ratio is 0.21 x 6.5e4 / Re from its caption. Figure 4 gives ball V1's lift against spin ratio at Re 5e4, 6e4, 7e4 and 7.5e4, and Figure 5 the three balls' at Re 6.5e4, with no bars. Each spread is the plotted standard deviation, at least the paper's stated mean deviation (0.01 for lift, 0.02 for drag), plus the reading error. The baseball of Figure 9 is not used."
-use = "Reverse-Magnus lift and drag with spin, held out: 136 lift and 23 drag values of three balls from Re 5e4 to 2e5 and spin ratio 0.05 to 0.36. The model has no reverse Magnus effect, so 122 lift and 10 drag rows lie outside their spread. They carry no earlier prediction, so they are reported only and show that gap until a flight-law change targets it."
+use = "Reverse-Magnus lift and drag with spin, held out: 136 lift and 23 drag values of three balls from Re 5e4 to 2e5 and spin ratio 0.05 to 0.36. 122 lift and 10 drag rows are known misses. The model's lift is too high on 120 lift rows, most of them below Re 1e5, where these balls' lift falls or turns negative and the model has no reverse Magnus effect. Two lift rows of ball V1 at Re 0.75e5 are too low. Its drag is too high on 10 drag rows between Re 0.49e5 and 0.75e5 and between 1.26e5 and 1.51e5. Each miss's earlier prediction pins it at the model's current value, so further drift fails."
 files = ["lyu20.json"]
 checked_on = "2026-11-26"
 
@@ -65,7 +65,7 @@ checked = "https://pmc.ncbi.nlm.nih.gov/articles/PMC6044256"
 terms = "\"Open Access This article is distributed under the terms of the Creative Commons Attribution 4.0 International License.\""
 attribution = "Lift coefficients from Li, Tsubokura and Tsunoda, Flow Turbulence Combust 99(3) 837-864 (2017), https://doi.org/10.1007/s10494-017-9859-1, CC BY 4.0."
 changes = "Three values taken from the text."
-use = "Reverse-Magnus check, reported only: a large-eddy simulation, not a measurement, so it carries no earlier prediction and never fails."
+use = "Reverse-Magnus check. Its three lift values are reported only: they come from a large-eddy simulation, not a measurement, and the paper states no uncertainty for them, so they carry no tolerance and never fail."
 files = ["li17.json"]
 checked_on = "2026-11-26"
 
@@ -146,7 +146,7 @@ licence = "none found"
 checked = "https://www.randa.org/terms-and-conditions"
 terms = "The documents carry no licence line. The R&A site terms: \"You may use the Content only for your personal, non-commercial use, and provided that you acknowledge the copyright owner.\" The USGA terms page refused the fetch."
 notes = "The spin report is read from the Japan Golf Association's copy, which carries no licence line either. R04's site means and the spin report's spreads are read from the vector points of their figures."
-use = "Robot face map deltas, one launch-condition row, the spin report's green landing fits, the report's green bounce-and-roll regressions, and R04's landing means by site and turf stiffness. The bounce-and-roll rows' first bounce (spin07d.json) is reported only: at firmness 0.74 the model's first bounce falls 2.05 yd short on average against a 0.78 yd spread, and it carries no earlier prediction, so it shows that gap until a law change targets it."
+use = "Robot face map deltas, one launch-condition row, the spin report's green landing fits, the report's green bounce-and-roll regressions, and R04's landing means by site and turf stiffness. The bounce-and-roll rows' first bounce (spin07d.json) is a known miss on all 20 rows: the first bounce lands short on firm ground, 2.05 yd short on average at firmness 0.74 and outside the 2 sd band of 1.56 yd. Each row's earlier prediction pins it at the model's current value, so further drift fails. R04's 33 site means are reported only: the report states no spread for them, so they carry no tolerance and never fail."
 files = ["r47.json", "r22.json", "spin07.json", "spin07d.json", "r04.json"]
 checked_on = "2026-11-26"
 
@@ -156,7 +156,7 @@ verdict = "cite"
 licence = "none found"
 checked = "https://publications.aston.ac.uk/id/eprint/15132"
 terms = "The record states no licence. Footer \"(c) Copyright Aston University\". The archive copy is a chapter excerpt with no notice."
-use = "Two green impacts and the setting means of one slipping green, the green bounce fit."
+use = "Two green impacts and the setting means of one slipping green, the green bounce fit. The 16 Ganton setting means of table 3.4 are reported only: the thesis lists each setting's 2 to 4 impacts but states no spread, so they carry no tolerance and never fail."
 files = ["h.json"]
 checked_on = "2026-11-26"
 
@@ -166,7 +166,7 @@ verdict = "cite"
 licence = "publisher copyright"
 checked = "http://www.raypenner.com/golf-putting.pdf"
 terms = "Penner: \"(c) 2002 NRC Canada\". Grober: arXiv non-exclusive distribution licence. Brede: \"(c)1990 by United States Golf Association\", reprint in other media needs USGA permission. Only formulas and single values are used."
-use = "Stimpmeter exit speed, Brede's slope formula, Penner's capture on a slope."
+use = "Stimpmeter exit speed, Brede's slope formula, Penner's capture on a slope. Penner's two capture speeds are reported only: they are outputs of his model, not measurements. The paper's 0.1% is the numerical error of its computed paths, not an uncertainty of a capture speed, so they carry no tolerance and never fail."
 files = ["s1.json", "br.json", "pen-putt.json"]
 checked_on = "2026-11-26"
 
@@ -176,7 +176,7 @@ verdict = "cite"
 licence = "none found"
 checked = "https://www.paulhurrion.com/media/investigation-into-ten-different-ping-anser-style-putters-and-the-effect-they-have-on-the-golf-ball-launch-speed-spin-and-roll/"
 terms = "Hurrion: \"(c) 1997 - 2026 Paul Hurrion Ltd.\", no terms. Golf Digest refused the fetch. Bilder: the author's submitted manuscript, https://www.chrisbilder.com/sports/Bilder-2020.pdf, states no licence."
-use = "Bunker club speeds, putt launch ranges and flagstick holing fractions."
+use = "Bunker club speeds, putt launch ranges and flagstick holing fractions. Bilder's five holing fractions are reported only: each is 20 putts, and the source states intervals only for the difference between flagstick in and out, not for a fraction, so they carry no tolerance and never fail."
 files = ["mcc.json", "hurrion.json", "bilder.json"]
 checked_on = "2026-11-26"
 

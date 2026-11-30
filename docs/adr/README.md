@@ -15,6 +15,7 @@ An ADR records one decision that shapes the core. It says what was decided, why,
 | [0007](0007-one-bake-version-the-reference-baker-writes.md) | One bake version, the one the reference baker writes | Accepted | 2026-11-29 |
 | [0008](0008-an-unported-reference-area-is-a-counted-refusal.md) | An unported part of the reference is a counted refusal | Accepted | 2026-11-29 |
 | [0009](0009-each-recorded-stroke-is-checked-from-its-recorded-rest.md) | Each recorded stroke is checked from its recorded rest | Accepted | 2026-11-30 |
+| [0010](0010-a-measured-miss-is-pinned-not-reported.md) | A measured miss is pinned at golf-sim's own value, not reported only | Accepted | 2026-11-30 |
 
 ## When to write one
 

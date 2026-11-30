@@ -98,8 +98,9 @@ pub struct Target {
     pub role: Role,
     #[serde(default)]
     pub held_out: Vec<String>,
-    /// Quantities that are reported and never fail, though the source states a spread: a model
-    /// gap the ledger's `use` names, kept visible until a law change targets it.
+    /// Quantities that are reported and never fail, though the source states a spread, because
+    /// the model cannot produce them. A quantity it produces outside the spread is pinned by
+    /// `earlier` instead.
     #[serde(default)]
     pub reported_only: Vec<String>,
     pub inputs: Quantities,
@@ -296,7 +297,11 @@ pub enum Check {
     Rel(f64),
 }
 
-named_enum!(EarlierVia { Production => "production", FitModel => "fit model" });
+named_enum!(EarlierVia {
+    Production => "production",
+    FitModel => "fit model",
+    GolfSim => "golf-sim",
+});
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Earlier {

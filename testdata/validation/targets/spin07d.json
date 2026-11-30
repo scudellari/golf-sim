@@ -32,7 +32,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 21.793,
@@ -51,6 +50,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 2.6736680021501096,
+     "total_yd": 2.875137741460464
+    },
+    "residual": {
+     "first_bounce_yd": -2.2263319978498908,
+     "total_yd": -5.801862258539535
+    }
+   },
    "note": "Inbound conditions read from figure 1 (68-75 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -58,7 +68,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 21.793,
@@ -77,6 +86,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 2.0685396540138568,
+     "total_yd": 0.3299951720831756
+    },
+    "residual": {
+     "first_bounce_yd": -2.071460345986143,
+     "total_yd": -1.9880048279168245
+    }
+   },
    "note": "Inbound conditions read from figure 1 (68-75 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -84,7 +104,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 21.793,
@@ -103,6 +122,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 1.7403028660783535,
+     "total_yd": 0.20775375944706487
+    },
+    "residual": {
+     "first_bounce_yd": -1.9596971339216467,
+     "total_yd": -1.830246240552935
+    }
+   },
    "note": "Inbound conditions read from figure 1 (68-75 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -110,7 +140,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 21.793,
@@ -129,6 +158,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 1.4678933485611523,
+     "total_yd": 4.142105415676562
+    },
+    "residual": {
+     "first_bounce_yd": -1.8321066514388475,
+     "total_yd": -6.0758945843234375
+    }
+   },
    "note": "Inbound conditions read from figure 1 (68-75 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -136,7 +176,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -155,6 +194,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 5.263355734369721,
+     "total_yd": 14.948113195426297
+    },
+    "residual": {
+     "first_bounce_yd": -2.0366442656302786,
+     "total_yd": -5.401886804573705
+    }
+   },
    "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -162,7 +212,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -181,6 +230,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 4.838268248597502,
+     "total_yd": 13.58553227832155
+    },
+    "residual": {
+     "first_bounce_yd": -2.0617317514024984,
+     "total_yd": -5.584467721678452
+    }
+   },
    "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -188,7 +248,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -207,6 +266,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 4.789739734815094,
+     "total_yd": 14.557840465496914
+    },
+    "residual": {
+     "first_bounce_yd": -2.1102602651849063,
+     "total_yd": -5.305159534503085
+    }
+   },
    "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -214,7 +284,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -233,6 +302,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 4.4177850150941556,
+     "total_yd": 12.243281153298494
+    },
+    "residual": {
+     "first_bounce_yd": -2.0822149849058444,
+     "total_yd": -5.746718846701505
+    }
+   },
    "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -240,7 +320,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -259,6 +338,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 3.5789286907132842,
+     "total_yd": 6.890985891736482
+    },
+    "residual": {
+     "first_bounce_yd": -2.121071309286716,
+     "total_yd": -6.594014108263518
+    }
+   },
    "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -266,7 +356,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -285,6 +374,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 3.586132649411282,
+     "total_yd": 9.948038931334326
+    },
+    "residual": {
+     "first_bounce_yd": -2.113867350588718,
+     "total_yd": -5.919961068665675
+    }
+   },
    "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -292,7 +392,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -311,6 +410,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 2.8048773722542824,
+     "total_yd": 5.714980621170345
+    },
+    "residual": {
+     "first_bounce_yd": -2.095122627745718,
+     "total_yd": -6.2550193788296555
+    }
+   },
    "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -318,7 +428,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -337,6 +446,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 2.430772335437431,
+     "total_yd": 12.28224882666199
+    },
+    "residual": {
+     "first_bounce_yd": -2.069227664562569,
+     "total_yd": -4.357751173338011
+    }
+   },
    "note": "Inbound conditions read from figure 1 (76-79 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -344,7 +464,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -363,6 +482,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 8.206586834774885,
+     "total_yd": 35.25742953769662
+    },
+    "residual": {
+     "first_bounce_yd": -1.8934131652251143,
+     "total_yd": 1.7294295376966247
+    }
+   },
    "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -370,7 +500,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -389,6 +518,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 7.833926240934346,
+     "total_yd": 35.214205205265785
+    },
+    "residual": {
+     "first_bounce_yd": -1.906073759065654,
+     "total_yd": 2.0762052052657864
+    }
+   },
    "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -396,7 +536,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -415,6 +554,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 6.586089022809749,
+     "total_yd": 31.744120443211095
+    },
+    "residual": {
+     "first_bounce_yd": -1.95391097719025,
+     "total_yd": 1.7131204432110962
+    }
+   },
    "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -422,7 +572,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -441,6 +590,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 6.188887788955737,
+     "total_yd": 21.789256270327943
+    },
+    "residual": {
+     "first_bounce_yd": -1.9111122110442622,
+     "total_yd": -2.415743729672055
+    }
+   },
    "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -448,7 +608,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -467,6 +626,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 4.848361011476287,
+     "total_yd": 25.73377090289845
+    },
+    "residual": {
+     "first_bounce_yd": -2.091638988523713,
+     "total_yd": 0.4227709028984492
+    }
+   },
    "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -474,7 +644,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -493,6 +662,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 4.381581442820524,
+     "total_yd": 17.539262612468082
+    },
+    "residual": {
+     "first_bounce_yd": -2.118418557179476,
+     "total_yd": -3.0507373875319175
+    }
+   },
    "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -500,7 +680,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -519,6 +698,17 @@
      "sd": 3.32
     }
    },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 4.380749550644215,
+     "total_yd": 17.841573239291073
+    },
+    "residual": {
+     "first_bounce_yd": -2.1192504493557847,
+     "total_yd": -2.921426760708929
+    }
+   },
    "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
   },
   {
@@ -526,7 +716,6 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
-   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -543,6 +732,17 @@
     },
     "total_yd": {
      "sd": 3.32
+    }
+   },
+   "earlier": {
+    "via": "golf-sim",
+    "predicted": {
+     "first_bounce_yd": 3.520989675905757,
+     "total_yd": 12.030695591190408
+    },
+    "residual": {
+     "first_bounce_yd": -2.1790103240942433,
+     "total_yd": -4.661304408809592
     }
    },
    "note": "Inbound conditions read from figure 1 (80-85 ft/s band; speed is the band's middle). Distances are the report's regressions 4.1 and 4.2 at those conditions. The spreads are the standard deviations of figure 6's and figure 7's 57 measured points about the regressions, read from the PDF's vectors."
