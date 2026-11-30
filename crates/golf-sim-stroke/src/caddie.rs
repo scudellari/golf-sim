@@ -482,7 +482,7 @@ const TAKE: [&str; 5] = [
 ];
 
 /// The ground a hack-out may go to, by name in his line.
-fn playable(surface: Surface) -> Option<&'static str> {
+pub(crate) fn playable(surface: Surface) -> Option<&'static str> {
     Some(match surface {
         Surface::Fairway => "the fairway",
         Surface::FirstCut => "the first cut",

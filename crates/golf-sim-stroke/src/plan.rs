@@ -42,9 +42,9 @@ use golf_sim_physics::{facade as sim, samplers::GroundSampler, values::EndReason
 use crate::{
     address::{Address, Setting},
     bag::{self, Group},
-    caddie::{Escape, SPLASH_RANGE_M, ShotKind, is_equal_approx},
+    caddie::{self, Escape, SPLASH_RANGE_M, ShotKind, is_equal_approx},
     chart,
-    delivery::DeliveryInput,
+    delivery::{DeliveryInput, speed_fraction},
     stroke::{self, StrokeInput},
     tuning as t,
 };
@@ -185,10 +185,7 @@ struct Faces(Vec<(i64, Real)>);
 
 /// The ground a hack-out may go to.
 fn playable(surface: Surface) -> bool {
-    matches!(
-        surface,
-        Surface::Fairway | Surface::FirstCut | Surface::Rough | Surface::Fringe | Surface::Green
-    )
+    caddie::playable(surface).is_some()
 }
 
 /// What the plan reads: the world, the ball, the aim, the player's Stock for each club, and the
@@ -944,9 +941,9 @@ impl Planner<'_, '_, '_> {
             };
             let entry_step = entry as i64;
             let last = kinds.len() as i64 - 1;
-            let at = (entry_step + into)
-                .clamp(shortest.min(reach), reach)
-                .min(last);
+            let at = (entry_step + into).clamp(shortest, reach).min(last);
+            // Every full swing can roll back behind the ball, so the step can be negative. That
+            // line is short of its entry and reads no ground at the step.
             let at = at.max(0) as usize;
             let mut run = 0;
             while at + run + 1 < kinds.len() && playable(kinds[at + run + 1]) {
@@ -1316,17 +1313,6 @@ fn plan_from(kind: ShotKind, club: ClubId, played: &Try, distance: Real) -> Shot
 
 fn close(played: &Try, want_m: Real) -> bool {
     (played.finish_m - want_m).abs() <= (want_m * FIT_SHARE).max(FIT_CLOSE_M)
-}
-
-/// The share of a full swing's club speed that a press at `power` gives.
-fn speed_fraction(power: Real, putter: bool) -> Real {
-    if power > 1.0 {
-        1.0 + t::OVERSWING_SPEED_GAIN * (power - 1.0)
-    } else if putter {
-        power
-    } else {
-        t::SPEED_AT_ZERO_POWER + (1.0 - t::SPEED_AT_ZERO_POWER) * power
-    }
 }
 
 /// The power press that gives this share of a full swing's club speed.

@@ -49,13 +49,7 @@ impl DeliveryInput {
     }
 
     pub fn expected_speed_mps(&self, power: Real) -> Real {
-        let speed_fraction = if power > 1.0 {
-            1.0 + t::OVERSWING_SPEED_GAIN * (power - 1.0)
-        } else if self.club == ClubId::Putter {
-            power
-        } else {
-            lerpf(t::SPEED_AT_ZERO_POWER, 1.0, power)
-        };
+        let speed_fraction = speed_fraction(power, self.club == ClubId::Putter);
         let slopes = self.lie.slope_along_rad.abs() + self.lie.slope_across_rad.abs();
         let feet_in_sand = Real::from(u8::from(self.lie.lead_foot_surface == Surface::Bunker))
             + Real::from(u8::from(self.lie.trail_foot_surface == Surface::Bunker));
@@ -73,6 +67,17 @@ impl DeliveryInput {
         } else {
             bias
         }
+    }
+}
+
+/// The share of a full swing's club speed that a press at `power` gives.
+pub fn speed_fraction(power: Real, putter: bool) -> Real {
+    if power > 1.0 {
+        1.0 + t::OVERSWING_SPEED_GAIN * (power - 1.0)
+    } else if putter {
+        power
+    } else {
+        lerpf(t::SPEED_AT_ZERO_POWER, 1.0, power)
     }
 }
 
