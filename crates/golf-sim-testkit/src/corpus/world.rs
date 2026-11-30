@@ -56,7 +56,7 @@ fn array(values: impl IntoIterator<Item = Variant>) -> Variant {
     Variant::Array(Array::new(values.into_iter().collect()))
 }
 
-fn surface(input: &Dict, name: &str) -> Read<Surface> {
+pub(super) fn surface(input: &Dict, name: &str) -> Read<Surface> {
     read::at(input, name, |code| choice(Surface::ALL, code))
 }
 
@@ -272,7 +272,7 @@ fn practice_lie(input: &Dict) -> Read<Option<BallLie>> {
     }
 }
 
-fn ball_lie(value: Option<&Variant>) -> Read<BallLie> {
+pub(super) fn ball_lie(value: Option<&Variant>) -> Read<BallLie> {
     let input = value
         .and_then(Variant::as_dict)
         .ok_or_else(|| FieldError::new("", "expected a lie dictionary"))?;
@@ -414,6 +414,21 @@ fn stance_height_error(course: &Course, ball: Vec3, aim: Vec3, offset: Vec2) -> 
     let height_error =
         SINGLE_STEP * (1.25 * 1.25 * packed.datum_m.abs().max(1.0) + 8.0 * packed.offset_m.abs());
     (packed.height() - exact).abs() + height_error
+}
+
+/// What the reference's single-precision foot placement and ground heights can move a slope of
+/// `angle` along the stance of `footprint`, in radians.
+pub(super) fn along_slope_rounding_bound(
+    course: &Course,
+    ball: Vec3,
+    aim: Vec3,
+    footprint: &StanceFootprint,
+    angle: Real,
+) -> Real {
+    let (lead, trail) = (footprint.lead_foot_m, footprint.trail_foot_m);
+    let heights = stance_height_error(course, ball, aim, lead)
+        + stance_height_error(course, ball, aim, trail);
+    slope_rounding_bound(heights, lead.x - trail.x, angle)
 }
 
 fn slope_rounding_bound(height_error_m: Real, span_m: Real, angle: Real) -> Real {

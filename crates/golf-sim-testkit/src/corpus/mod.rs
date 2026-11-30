@@ -53,6 +53,9 @@ pub use precision::rebuild_precision;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+/// The ground sampler that the reference's tests define for themselves.
+const TEST_SAMPLER: &str = "test_sampler";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Runner {
     Variant,
@@ -70,6 +73,7 @@ enum Runner {
     WorldConstant,
     StrokeDelivery,
     StrokeFacade,
+    StrokeAdvise,
     SwingStreams,
     RulesTransitions,
     RulesRelief,
@@ -86,6 +90,7 @@ impl Runner {
                 | Self::SeedStreams
                 | Self::GeometryCases
                 | Self::RulesRelief
+                | Self::StrokeAdvise
                 | Self::RecordsHoles
                 | Self::HoleAdvice
                 | Self::HoleObserve
@@ -109,6 +114,7 @@ impl Runner {
             "world/constant" => Self::WorldConstant,
             "stroke/delivery" => Self::StrokeDelivery,
             "stroke/facade" => Self::StrokeFacade,
+            "stroke/advise" => Self::StrokeAdvise,
             "swing/streams" => Self::SwingStreams,
             "rules/transitions" => Self::RulesTransitions,
             "rules/relief" => Self::RulesRelief,
@@ -354,6 +360,7 @@ impl FixtureRun {
             ),
             Runner::RulesRelief => (rules::project(self, replay, drift)?, Some("relief")),
             Runner::RecordsHoles => (hole::records(self, replay, drift)?, Some("hole")),
+            Runner::StrokeAdvise => (stroke::advise(self, replay, drift)?, None),
             Runner::HoleAdvice | Runner::HoleObserve => {
                 (hole::addresses(self, replay, drift)?, None)
             }
@@ -482,7 +489,7 @@ impl FixtureRun {
             case_fields::validate(self.runner, case)?;
         }
         let resolved = match unsupported {
-            Some(reason) => Err(Box::new(NoCourse::Outcome(CaseOutcome::Refused(reason)))),
+            Some(outcome) => Err(Box::new(NoCourse::Outcome(outcome))),
             None => {
                 if precision_runner && let Err(error) = precision::validate_case(self.runner, case)
                 {
@@ -503,7 +510,7 @@ impl FixtureRun {
                 };
                 if !drift && self.precision_scan.is_none() && self.precision_rule(case).is_some() {
                     let reason = match refusal {
-                        CaseOutcome::Refused(reason) => reason,
+                        CaseOutcome::Refused(reason) | CaseOutcome::TestSampler(reason) => reason,
                         CaseOutcome::ModifiedCourse { course, revision } => {
                             format!("modified copy of {course}, revision {revision:?}")
                         }
@@ -616,6 +623,7 @@ impl FixtureRun {
             | Runner::SeedStreams
             | Runner::GeometryCases
             | Runner::RulesRelief
+            | Runner::StrokeAdvise
             | Runner::RecordsHoles
             | Runner::HoleAdvice
             | Runner::HoleObserve => {
@@ -805,13 +813,18 @@ impl FixtureRun {
         })
     }
 
-    fn unsupported_sampler(&self, case: &Dict) -> Option<String> {
+    /// The refusal of a case whose world samples air or ground the core does not have. A
+    /// reference test's own sampler is listed apart, out of the refusal limit.
+    fn unsupported_sampler(&self, case: &Dict) -> Option<CaseOutcome> {
         let input = child(case, "input")?;
         if self.runner == Runner::PhysicsImpact {
-            return physics::impact::unsupported_ground(input);
+            return physics::impact::unsupported_ground(input).map(CaseOutcome::Refused);
         }
         let (air, ground, ground_kinds): (_, _, &[_]) = match self.runner {
-            Runner::WorldConstant | Runner::StrokeDelivery | Runner::StrokeFacade => {
+            Runner::WorldConstant
+            | Runner::StrokeDelivery
+            | Runner::StrokeFacade
+            | Runner::StrokeAdvise => {
                 let world = child(input, "world")?;
                 (
                     child(world, "air"),
@@ -840,7 +853,12 @@ impl FixtureRun {
                 .and_then(Variant::as_str)
                 && !supported.contains(&kind)
             {
-                return Some(format!("unsupported {name} sampler {kind:?}"));
+                let reason = format!("unsupported {name} sampler {kind:?}");
+                return Some(if kind == TEST_SAMPLER {
+                    CaseOutcome::TestSampler(reason)
+                } else {
+                    CaseOutcome::Refused(reason)
+                });
             }
         }
         None
@@ -955,22 +973,33 @@ mod malformed_cases {
         let Variant::Dict(header) = corpus::read_with_local(&path, None).unwrap() else {
             unreachable!()
         };
-        let mut case = projection::rows(&header).next().unwrap().clone();
-        let Some(Variant::Dict(input)) = case.get_mut("input") else {
-            unreachable!()
+        let sample = projection::rows(&header).next().unwrap().clone();
+        let with_air = |kind: &str| {
+            let mut case = sample.clone();
+            let Some(Variant::Dict(input)) = case.get_mut("input") else {
+                unreachable!()
+            };
+            let Some(Variant::Dict(world)) = input.get_mut("world") else {
+                unreachable!()
+            };
+            *world.get_mut("air").unwrap() = golf_sim_base::digest::object([("kind", kind.into())]);
+            case
         };
-        let Some(Variant::Dict(world)) = input.get_mut("world") else {
-            unreachable!()
-        };
-        *world.get_mut("air").unwrap() =
-            golf_sim_base::digest::object([("kind", "test_sampler".into())]);
         let mut fixture =
             FixtureRun::from_fixture(&path, None, &[], fixture_with_cases(&header, vec![]))
                 .unwrap();
-        let CaseOutcome::Refused(reason) = fixture.run(&case, false, None).unwrap() else {
-            panic!("expected a refusal");
+        let outcome = fixture.run(&with_air("test_sampler"), false, None).unwrap();
+        let CaseOutcome::TestSampler(reason) = outcome else {
+            panic!("expected a test sampler refusal");
         };
         assert_eq!(reason, "unsupported air sampler \"test_sampler\"");
+        let outcome = fixture
+            .run(&with_air("storm_sampler"), false, None)
+            .unwrap();
+        let CaseOutcome::Refused(reason) = outcome else {
+            panic!("expected a counted refusal");
+        };
+        assert_eq!(reason, "unsupported air sampler \"storm_sampler\"");
     }
 
     fn check_id_mutations(header: &Dict, sample: &Dict) {

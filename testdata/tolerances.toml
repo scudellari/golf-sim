@@ -57,6 +57,15 @@ rel = 1e-5
 f32_steps = 8
 discrete_share = 0.0
 
+# The caddie's read and line, and the yardage chart marks a call added. A mark is a whole
+# nominal stroke to rest on level ground; the public marks agree within 3e-4 m.
+["stroke/advise"]
+abs = 1e-6
+rel = 1e-5
+f32_steps = 8
+discrete_share = 0.0
+fields = { "chart[*].finish_m" = { abs = 1e-3 }, "chart[*].carry_m" = { abs = 1e-3 } }
+
 ["stroke/delivery"]
 abs = 1e-6
 rel = 1e-5

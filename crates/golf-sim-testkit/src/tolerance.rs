@@ -1039,6 +1039,10 @@ pub(crate) enum CaseOutcome {
         course: String,
         revision: String,
     },
+    /// A case recorded in a world on a sampler that a reference test defines for itself. It is
+    /// listed and counted, and, like a test's modified course copy, does not count against the
+    /// refusal limit.
+    TestSampler(String),
 }
 
 impl From<Variant> for CaseOutcome {
@@ -1062,6 +1066,7 @@ enum RefusalKind {
     Other,
     Unported,
     ModifiedCourse { revision: String },
+    TestSampler,
 }
 
 impl CaseRefusal {
@@ -1078,6 +1083,14 @@ impl CaseRefusal {
             id: id.into(),
             reason: reason.into(),
             kind: RefusalKind::Unported,
+        }
+    }
+
+    fn test_sampler(id: &str, reason: String) -> Self {
+        Self {
+            id: id.into(),
+            reason,
+            kind: RefusalKind::TestSampler,
         }
     }
 
@@ -1098,6 +1111,7 @@ impl CaseRefusal {
 fn write_refusals(f: &mut fmt::Formatter<'_>, refused: &[CaseRefusal]) -> fmt::Result {
     let mut revisions = BTreeMap::new();
     let mut unported = BTreeMap::new();
+    let mut test_samplers = BTreeMap::new();
     for refusal in refused {
         writeln!(f, "{refusal}")?;
         match &refusal.kind {
@@ -1105,6 +1119,7 @@ fn write_refusals(f: &mut fmt::Formatter<'_>, refused: &[CaseRefusal]) -> fmt::R
                 *revisions.entry((&refusal.reason, revision)).or_insert(0) += 1;
             }
             RefusalKind::Unported => *unported.entry(&refusal.reason).or_insert(0) += 1,
+            RefusalKind::TestSampler => *test_samplers.entry(&refusal.reason).or_insert(0) += 1,
             RefusalKind::Other => {}
         }
     }
@@ -1113,6 +1128,9 @@ fn write_refusals(f: &mut fmt::Formatter<'_>, refused: &[CaseRefusal]) -> fmt::R
     }
     for (reason, count) in unported {
         writeln!(f, "unported, {reason}: {count} cases")?;
+    }
+    for (reason, count) in test_samplers {
+        writeln!(f, "a reference test's own sampler, {reason}: {count} cases")?;
     }
     Ok(())
 }
@@ -1358,6 +1376,12 @@ impl Fixture {
                         .push(CaseRefusal::modified(case.id(), course, revision));
                     continue;
                 }
+                CaseOutcome::TestSampler(reason) => {
+                    report
+                        .refused
+                        .push(CaseRefusal::test_sampler(case.id(), reason));
+                    continue;
+                }
             };
             report.checked += 1;
             report.field_departures.extend(departures);
@@ -1537,6 +1561,12 @@ impl Fixture {
                         .push(CaseRefusal::modified(case.id(), course, revision));
                     continue;
                 }
+                Ok(CaseOutcome::TestSampler(reason)) => {
+                    report
+                        .refused
+                        .push(CaseRefusal::test_sampler(case.id(), reason));
+                    continue;
+                }
                 Err(error) => {
                     report.failures.push(case.run_error(error));
                     continue;
@@ -1640,6 +1670,8 @@ mod refusal_tests {
                     }
                 } else if ran <= 7 {
                     CaseOutcome::Unported("unported shot plan")
+                } else if ran <= 9 {
+                    CaseOutcome::TestSampler("unsupported ground sampler \"test_sampler\"".into())
                 } else {
                     Variant::Bool(true).into()
                 })
@@ -1655,6 +1687,9 @@ mod refusal_tests {
             assert!(printed.contains("modified copy of synthetic, revision \"another\": 1 cases"));
             assert!(printed.contains("refused case \"4\": unported shot plan"));
             assert!(printed.contains("unported, unported shot plan: 3 cases"));
+            assert!(printed.contains(
+                "a reference test's own sampler, unsupported ground sampler \"test_sampler\": 2 cases"
+            ));
             assert_eq!(printed.contains("refusals exceed 1%"), !passes_cap);
         }
     }

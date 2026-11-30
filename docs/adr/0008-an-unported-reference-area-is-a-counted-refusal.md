@@ -32,3 +32,7 @@ The reference implementation now plays its recorded holes at the Easy and Tour i
 ## Amendment (2026-11-30)
 
 The reference now also records its holes at the Caddie level: 15 plays in `records/holes`, and 61 address cases each in `hole/advice` and `hole/observe`. Its Caddie advice and views come from the caddie read and the yardage chart, so all 61 of the core's views differ from them by whole clubs and metres. Only 5 of the 61 advice cases differ, each in its club; the other 56 agree by coincidence, not because the core reads what the reference reads, so they are refused with the views. The Caddie reason above was added for those address cases only. The 15 Caddie plays replay and pass in `records/holes`. The same recording has 51 Easy address cases in each address fixture, one more than before.
+
+## Amendment (2026-11-30): a test's own sampler
+
+Some reference tests record strokes in a world on an air or ground sampler they define for themselves, `test_sampler`. The core will never port a test double, so a case on one is refused and listed by its reason, and, like a test's modified course copy, it does not count against the 1% limit. It is not an unported refusal, because no later work will compare it. The `stroke/advise` fixture made the rule necessary: one such case in 89 passed the limit.
