@@ -194,7 +194,6 @@ pub(super) fn run(
 
 pub(super) fn check_actions(
     hole: &mut Hole,
-    course: &std::sync::Arc<Course>,
     action: Option<&Action>,
     at: &str,
 ) -> super::Result<()> {
@@ -206,7 +205,8 @@ pub(super) fn check_actions(
         return Err(format!("{at}: inconsistent prompt and legal actions").into());
     }
     for action in &actions {
-        let mut trial = Hole::resume(course.clone(), &bytes)?;
+        // A seeded record does not resume exactly, so each trial plays on a copy.
+        let mut trial = hole.clone();
         trial
             .act(action.clone())
             .map_err(|error| format!("{at}: offered {action:?}: {error}"))?;

@@ -30,17 +30,28 @@ use crate::{
 const MAGIC: &[u8; 8] = b"GSCORP01";
 
 pub fn read(path: &Path) -> Result<Variant, Error> {
+    Ok(read_naming_local(path)?.0)
+}
+
+/// Reads a fixture as [`read`] does, with the ids of the cases appended from the local data root.
+pub fn read_naming_local(path: &Path) -> Result<(Variant, BTreeSet<String>), Error> {
     let local = local_data::resolve().map_err(|error| io_error(path, error))?;
-    read_with_local(path, local.as_deref())
+    merge_local(path, local.as_deref())
 }
 
 pub fn read_with_local(path: &Path, local: Option<&Path>) -> Result<Variant, Error> {
+    Ok(merge_local(path, local)?.0)
+}
+
+fn merge_local(path: &Path, local: Option<&Path>) -> Result<(Variant, BTreeSet<String>), Error> {
     let mut public = read_file(path)?;
     let Some(root) = local.map(|root| root.join("fixtures")) else {
-        return Ok(public);
+        return Ok((public, BTreeSet::new()));
     };
     match fs::metadata(&root) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(public),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok((public, BTreeSet::new()));
+        }
         Err(error) => return Err(io_error(&root, error)),
         Ok(_) => {}
     }
@@ -87,10 +98,11 @@ pub fn read_with_local(path: &Path, local: Option<&Path>) -> Result<Variant, Err
         .get("layer")
         .and_then(Variant::as_str)
         .ok_or_else(|| wrong_type("layer", "String"))?;
-    if let Some(entry) = ledger.fixtures.get(key) {
-        append_cases(header, &root.join(key).join("fixture.bin"), entry.cases)?;
-    }
-    Ok(public)
+    let appended = match ledger.fixtures.get(key) {
+        Some(entry) => append_cases(header, &root.join(key).join("fixture.bin"), entry.cases)?,
+        None => BTreeSet::new(),
+    };
+    Ok((public, appended))
 }
 
 #[derive(Deserialize)]
@@ -122,7 +134,7 @@ fn check_fixture_inventory(directory: &Path, listed: &BTreeSet<PathBuf>) -> Resu
     Ok(())
 }
 
-fn append_cases(public: &mut Dict, path: &Path, count: usize) -> Result<(), Error> {
+fn append_cases(public: &mut Dict, path: &Path, count: usize) -> Result<BTreeSet<String>, Error> {
     let Variant::Dict(mut local) =
         read_file(path).map_err(|error| fixture_error(path, error.to_string()))?
     else {
@@ -162,9 +174,13 @@ fn append_cases(public: &mut Dict, path: &Path, count: usize) -> Result<(), Erro
             ));
         }
     }
+    let local_ids = local_cases
+        .iter()
+        .map(|case| case_id(case).to_owned())
+        .collect();
     public_cases.append(local_cases);
     public_cases.sort_by(|left, right| case_id(left).cmp(case_id(right)));
-    Ok(())
+    Ok(local_ids)
 }
 
 fn fixture_cases(header: &mut Dict) -> Result<&mut Vec<Variant>, Error> {

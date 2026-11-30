@@ -112,6 +112,7 @@ replay:  Entry with stored results ------------------------------^   compares, n
 ```
 
 - `Hole::act(action)` resolves an action into an entry: the address from its settings, the stance's footprint, the execution the swing produces, and the gust time. Then it calls `apply`.
+- `Hole::act_seeded(choice, rest)` does the same for a stroke, but the hole continues from `rest` in place of the simulated rest. Only a reference replay uses it ([ADR 0009](../adr/0009-each-recorded-stroke-is-checked-from-its-recorded-rest.md)).
 - `apply(entry)` plays the stroke or the ruling, moves the clock and the wear, settles the lie, and asks the rules what comes next. With no stored results it stores them. With stored results it compares them exactly and refuses at the first difference.
 - The prompt is derived from the rules state on every call and is never stored beside it.
 - `observe()`, `legal()`, `preview()` and `prompt()` take `&self` and change nothing. `Hole` holds no interior mutability and no lazy cache, so it is `Send + Sync`, and a sweep can run previews on many threads.
@@ -303,6 +304,8 @@ These are starting values. A unit may tighten its layer's row when its drift rep
 A case the core cannot run is refused with its reason, and a fixture fails when its refusals pass 1% of its cases. Two kinds do not count against that limit: a case on a modified copy of a course, and a case that needs a part of the reference the core has not ported, such as the physics shot plan behind every Easy hole play. The report lists each one and counts them by reason, and the fixture's tests pin those counts. [ADR 0008](../adr/0008-an-unported-reference-area-is-a-counted-refusal.md) records why.
 
 A discrete difference comes from a threshold: a putt that dies on the lip in one implementation drops in the other. The comparison of a hole stops at the first stroke whose discrete result differs, and the test lists it. Traces of the console compare every stamp, discrete fields exactly, until such a stroke.
+
+The hole runners check each recorded stroke on its own. Each stroke starts where the reference's did: the runner plays it with `Hole::act_seeded`, compares the simulated result, and continues the hole from the recorded rest, so that a millimetre difference does not build up from stroke to stroke. A record from the public fixture is also replayed as one chain from the core's own rests and must resume exactly. [ADR 0009](../adr/0009-each-recorded-stroke-is-checked-from-its-recorded-rest.md) records why.
 
 ### Improving the physics
 

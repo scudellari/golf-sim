@@ -161,9 +161,13 @@ fn replay_addresses(
         .enumerate()
     {
         let prefix = format!("{}/prefix/{index}", id(source));
+        let rest = match &entry {
+            Some(ReferenceEntry::Stroke(facts)) => Some(facts.rest),
+            _ => None,
+        };
         let action = entry.map(replay_action).transpose()?;
         if fixture.runner == Runner::HoleAdvice && !drift {
-            advice::check_actions(&mut hole, &course, action.as_ref(), &prefix)?;
+            advice::check_actions(&mut hole, action.as_ref(), &prefix)?;
         }
         if hole.prompt().kind == PromptKind::Play {
             for case in addresses.remove(&address).into_iter().flatten() {
@@ -198,9 +202,11 @@ fn replay_addresses(
         }
         if let Some(action) = action {
             attempt += i64::from(matches!(action, Action::Stroke(_)));
-            let step = hole
-                .act(action)
-                .map_err(|error| format!("{prefix}: {error}"))?;
+            let step = match (action, rest) {
+                (Action::Stroke(choice), Some(rest)) => hole.act_seeded(choice, rest),
+                (action, _) => hole.act(action),
+            }
+            .map_err(|error| format!("{prefix}: {error}"))?;
             if let Some(stroke) = step.stroke {
                 last_stroke = Some(stroke);
             }
@@ -225,7 +231,7 @@ fn is_easy_refusal(error: &(dyn std::error::Error + 'static)) -> bool {
     )
 }
 
-fn exact_stroke(facts: &StrokeFacts) -> Action {
+fn exact_stroke(facts: &StrokeFacts) -> StrokeChoice {
     let mut choice = StrokeChoice::stock(facts.club_id, facts.aim)
         .with_aim_direction(facts.aim)
         .with_swing(Swing::Exact {
@@ -235,7 +241,7 @@ fn exact_stroke(facts: &StrokeFacts) -> Action {
         });
     choice.address = facts.address.clone();
     choice.flagstick_in = Some(facts.flagstick_in);
-    Action::Stroke(choice)
+    choice
 }
 
 fn relief_option(value: i64) -> Result<golf_sim::action::ReliefOption> {
@@ -248,7 +254,7 @@ fn relief_option(value: i64) -> Result<golf_sim::action::ReliefOption> {
 
 fn replay_action(entry: ReferenceEntry) -> Result<Action> {
     Ok(match entry {
-        ReferenceEntry::Stroke(facts) => exact_stroke(&facts),
+        ReferenceEntry::Stroke(facts) => Action::Stroke(exact_stroke(&facts)),
         ReferenceEntry::Decision(decision) => match decision.kind {
             DecisionKind::GoForward => Action::GoForward,
             DecisionKind::Drop => Action::Drop(decision.point),

@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use golf_sim::{
-    action::ReliefOption,
+    action::{Action, ReliefOption},
     hole::{Hole, relief_ground},
     records::hole::{DecisionEntry, DecisionKind, Entry},
 };
@@ -81,7 +81,12 @@ pub(in crate::corpus) fn project(
             }
             let course = fixture.require_course(case)?;
             let transitions = by_record.get(id(case)).map_or(&[][..], Vec::as_slice);
-            match replay(case, &course, transitions, drift) {
+            let result = if fixture.is_local(case) {
+                replay_from(Start::Recorded, case, &course, transitions, drift)
+            } else {
+                replay_public(case, &course, transitions, drift)
+            };
+            match result {
                 Err(error) if is_easy_refusal(error.as_ref()) => {
                     Ok((Variant::Nil, CaseOutcome::Unported(EASY_INFO_REFUSAL)))
                 }
@@ -91,7 +96,33 @@ pub(in crate::corpus) fn project(
         .collect())
 }
 
-fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool) -> Projected {
+#[derive(Clone, Copy, PartialEq)]
+enum Start {
+    Recorded,
+    Chained,
+}
+
+fn replay_public(
+    case: &Dict,
+    course: &Arc<Course>,
+    transitions: &[&Dict],
+    drift: bool,
+) -> Projected {
+    let seeded = replay_from(Start::Recorded, case, course, transitions, drift)?;
+    if !drift {
+        replay_from(Start::Chained, case, course, transitions, drift)
+            .map_err(|error| format!("chained replay: {error}"))?;
+    }
+    Ok(seeded)
+}
+
+fn replay_from(
+    start: Start,
+    case: &Dict,
+    course: &Arc<Course>,
+    transitions: &[&Dict],
+    drift: bool,
+) -> Projected {
     let id = id(case);
     let root = Fields::root(case);
     let call = root.read("call", "string", Variant::as_str)?;
@@ -185,11 +216,14 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
                 {
                     return Err(format!("{at}.input.{difference}").into());
                 }
-                let stroke = hole
-                    .act(exact_stroke(facts))
-                    .map_err(|error| format!("{at}: {error}"))?
-                    .stroke
-                    .ok_or_else(|| format!("{at}: missing stroke result"))?;
+                let choice = exact_stroke(facts);
+                let stroke = match start {
+                    Start::Recorded => hole.act_seeded(choice, facts.rest),
+                    Start::Chained => hole.act(Action::Stroke(choice)),
+                }
+                .map_err(|error| format!("{at}: {error}"))?
+                .stroke
+                .ok_or_else(|| format!("{at}: missing stroke result"))?;
                 let outcome = &stroke.outcome;
                 if let Some((fields, expected)) = &recorded_outcome {
                     if let Some(difference) =
@@ -475,7 +509,7 @@ fn replay(case: &Dict, course: &Arc<Course>, transitions: &[&Dict], drift: bool)
             penalties.into(),
         );
     }
-    if !drift {
+    if !drift && start == Start::Chained {
         check_replay(course, &hole)?;
     }
     let snapshot = |fields: Vec<(String, Variant)>| {
@@ -3103,6 +3137,100 @@ mod tests {
     }
 
     #[test]
+    fn records_check_each_stroke_from_its_recorded_rest() {
+        use golf_sim::{
+            action::{StrokeChoice, Swing},
+            records::hole::decode_envelope,
+            setup::HoleSetup,
+        };
+        use golf_sim_base::{Seed, variant};
+        use std::path::Path;
+
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/courses/test-course");
+        let course = Course::open(&dir).unwrap();
+        let setup = HoleSetup::standard(&course, 1, Seed(7));
+        let direction = Vec3::new(1.0, 0.0, 0.0);
+        let putt = StrokeChoice::stock(ClubId::Putter, direction)
+            .with_aim_direction(direction)
+            .with_swing(Swing::Exact {
+                power: 0.4,
+                timing_fault: 0.0,
+                strike_m: None,
+            });
+        let mut hole = Hole::start(course.clone(), setup).unwrap();
+        for _ in 0..3 {
+            let mut trial = hole.clone();
+            let step = trial.act(Action::Stroke(putt.clone())).unwrap();
+            let rest = step.stroke.unwrap().outcome.rest + direction * (0.8 * POSITION_M);
+            hole.act_seeded(putt.clone(), rest).unwrap();
+        }
+
+        let bytes = hole.record().to_bytes().unwrap();
+        let mut record = decode_envelope(&bytes).unwrap();
+        for path in ["driver", "setup.course_id"] {
+            record = mutate(&record, path, None);
+        }
+        let Variant::Array(entries) = record.get_mut("entries").unwrap() else {
+            unreachable!()
+        };
+        for entry in &mut entries.items {
+            let fields = mutate(entry.as_dict().unwrap(), "swing", None);
+            *entry = Variant::Dict(mutate(&fields, "address_usec", None));
+        }
+        *record.get_mut("versions").unwrap() = object([
+            ("record", "4".into()),
+            ("sim", "0.9.1".into()),
+            ("stroke", "0.1.8".into()),
+            ("rules", "0.3.1".into()),
+        ]);
+        let body = variant::encode(&Variant::Dict(record.clone())).unwrap();
+        let mut packed = bytes[..8].to_vec();
+        packed.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        packed.extend_from_slice(&body);
+        let info_mode = get(get(&record, "settings").as_dict().unwrap(), "info_mode");
+        let strokes = (0_i64..3).map(|attempt| object([("attempt", attempt.into())]));
+        let case = object([
+            ("id", "record".into()),
+            ("call", "hole_record.to_bytes".into()),
+            (
+                "input",
+                object([
+                    ("info_mode", info_mode.clone()),
+                    ("strokes", rules::array(strokes)),
+                ]),
+            ),
+            (
+                "output",
+                object([
+                    ("bytes", Variant::PackedByteArray(packed)),
+                    ("strokes", 3.into()),
+                    ("penalties", 0.into()),
+                    ("phase", ADDRESS.into()),
+                ]),
+            ),
+        ]);
+        let case = case.as_dict().unwrap();
+
+        let seeded = replay_from(Start::Recorded, case, &course, &[], false).unwrap();
+        assert!(
+            matches!(seeded.1, CaseOutcome::Compared { departures, .. } if departures.is_empty())
+        );
+        let chained = replay_from(Start::Chained, case, &course, &[], false)
+            .err()
+            .expect("the chained replay builds up the offsets")
+            .to_string();
+        assert!(
+            chained.starts_with("record: stroke 1: rest differs"),
+            "{chained}"
+        );
+        let public = replay_public(case, &course, &[], false)
+            .err()
+            .unwrap()
+            .to_string();
+        assert_eq!(public, format!("chained replay: {chained}"));
+    }
+
+    #[test]
     fn record_replay_checks_fields_and_recording_pairs() {
         record_replay_checks_fields(false);
     }
@@ -3250,7 +3378,7 @@ mod tests {
         let reference_record = record.clone();
         let replay_record = |record: &Dict| {
             let row = case(record, vec![object([("attempt", 0.into())])], &hole);
-            replay(row.as_dict().unwrap(), &course, &[], false)
+            replay_public(row.as_dict().unwrap(), &course, &[], false)
         };
         assert!(
             matches!(replay_record(&record).unwrap().1, CaseOutcome::Compared { departures, .. } if departures.is_empty())
@@ -3263,7 +3391,7 @@ mod tests {
         };
         let replay_with_playback = |playback| {
             let row = case(&record, vec![shot(playback)], &hole);
-            replay(row.as_dict().unwrap(), &course, &[], false)
+            replay_public(row.as_dict().unwrap(), &course, &[], false)
         };
         assert!(
             matches!(replay_with_playback(&first.playback).unwrap().1, CaseOutcome::Compared { departures, .. } if departures.is_empty())
@@ -3449,7 +3577,7 @@ mod tests {
         let playback = first.playback;
         let replay_with = |shot: Dict, transition: &Dict| {
             let row = case(&reference_record, vec![Variant::Dict(shot)], &hole);
-            replay(row.as_dict().unwrap(), &course, &[transition], false)
+            replay_public(row.as_dict().unwrap(), &course, &[transition], false)
         };
 
         for path in [
@@ -3590,14 +3718,14 @@ mod tests {
         };
         let ordinary_case = full_case(&reference_record, &playback, &hole);
         let ordinary_run =
-            |row: &Dict, transition: &Dict| replay(row, &course, &[transition], false);
+            |row: &Dict, transition: &Dict| replay_public(row, &course, &[transition], false);
         assert!(
             matches!(ordinary_run(ordinary_case.as_dict().unwrap(), ordinary_transition).unwrap().1,
             CaseOutcome::Compared { departures, .. } if departures.is_empty())
         );
         let ordinary = ordinary_case.as_dict().unwrap();
         let claimed_completion = mutate(ordinary, "output.phase", Some(HOLE_DONE.into()));
-        let error = replay(&claimed_completion, &course, &[], false)
+        let error = replay_public(&claimed_completion, &course, &[], false)
             .err()
             .expect("an in-play final ruling passed without a stroke companion");
         assert!(error.to_string().contains("expected a final holed ruling"));
@@ -3647,7 +3775,7 @@ mod tests {
             ),
             ("output", 0.into()),
         ]);
-        let error = replay(
+        let error = replay_public(
             ordinary,
             &course,
             &[ordinary_transition, auxiliary.as_dict().unwrap()],
@@ -3780,7 +3908,7 @@ mod tests {
                 .chain(cancel.as_ref().and_then(Variant::as_dict))
                 .chain([transition])
                 .collect();
-            replay(row, &course, &transitions, false)
+            replay_public(row, &course, &transitions, false)
         };
         let decision_transition = decision_transition.as_dict().unwrap();
         let decided_case_dict = decided_case.as_dict().unwrap();

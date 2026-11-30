@@ -27,6 +27,7 @@ pub mod swing;
 mod world;
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     path::{Path, PathBuf},
     sync::Arc,
@@ -136,11 +137,20 @@ pub struct FixtureRun {
     stroke_limits: Option<tolerance::Layer>,
     precision_scan: Option<Precision>,
     tunable_departures: Option<physics::values::TunableDepartures>,
+    local_cases: BTreeSet<String>,
 }
 
 impl FixtureRun {
     pub fn read(path: &Path, layer: Option<&str>, course_dirs: &[PathBuf]) -> Result<Self> {
-        Self::from_fixture(path, layer, course_dirs, corpus::read(path)?)
+        let (fixture, local_cases) = corpus::read_naming_local(path)?;
+        Ok(Self {
+            local_cases,
+            ..Self::from_fixture(path, layer, course_dirs, fixture)?
+        })
+    }
+
+    fn is_local(&self, case: &Dict) -> bool {
+        self.local_cases.contains(projection::id(case))
     }
 
     fn from_fixture(
@@ -222,6 +232,7 @@ impl FixtureRun {
             precision_departures,
             stroke_limits,
             precision_scan: None,
+            local_cases: BTreeSet::new(),
         })
     }
 
