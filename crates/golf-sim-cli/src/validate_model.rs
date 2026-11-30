@@ -85,6 +85,12 @@ impl Model for Simulation<'_> {
                     ("descent_deg", shot.land_angle_rad().to_degrees()),
                     ("run_yd", units::to_yards(shot.run_m())),
                 ]);
+                if let Some(landing) = shot.first_event(EventKind::Landing) {
+                    predictions.insert(
+                        "land_spin_rpm".into(),
+                        Quantity::Number(landing.spin.length() / units::RPM),
+                    );
+                }
                 if target.measured.contains_key("carry_gain_yd") {
                     let baseline = launch_shot(
                         Inputs(self.corpus.carry_gain_baseline(target)?),
@@ -120,6 +126,7 @@ impl Model for Simulation<'_> {
                 turf(inputs, conditions, &air, &ground)?
             }
             Kind::GreenSpeed => green_speed(inputs, conditions, &air)?,
+            Kind::GreenRollout => green_rollout(inputs, conditions, &air)?,
             Kind::CupCapture => capture(inputs, conditions, &air)?,
             Kind::StockCarry => stock(inputs, air, ground)?,
         };
@@ -351,6 +358,38 @@ fn roll(
     let at = Vec3::new(0.0, ground.height_at(0.0, 0.0), 0.0);
     let launch = launch(at, aim, speed, 0.0, -speed / t::BALL.radius_m);
     simulate(&launch, air, ground, cup)
+}
+
+/// A ball released just above a level green, landing at the given speed, descent and backspin:
+/// the first bounce runs from the landing to the second touchdown, and the total from the landing
+/// to the rest, both along the line.
+fn green_rollout(
+    inputs: Inputs<'_>,
+    conditions: &Conditions,
+    air: &ConstantAir,
+) -> Option<Quantities> {
+    if inputs.text("surface") != Some("green") {
+        return None;
+    }
+    let ground = green(conditions, conditions.green.stimp_ft, 0.0);
+    let incoming = launch(
+        Vec3::new(0.0, ground.height_at(0.0, 0.0) + 0.01, 0.0),
+        FORWARD,
+        inputs.number("speed_mps")?,
+        -inputs.number("angle_deg")?,
+        units::rpm(inputs.number("spin_rpm")?),
+    );
+    let shot = simulate(&incoming, air, &ground, None);
+    let along = |position: Vec3| position.dot(FORWARD);
+    let landing = along(shot.touchdowns.first()?.position);
+    let second = along(shot.touchdowns.get(1)?.position);
+    Some(numbers([
+        ("first_bounce_yd", units::to_yards(second - landing)),
+        (
+            "total_yd",
+            units::to_yards(along(shot.rest_position) - landing),
+        ),
+    ]))
 }
 
 fn green_speed(
@@ -670,6 +709,81 @@ mod tests {
         }
         let failures = failures(&report).collect::<Vec<_>>();
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    fn conditions() -> Conditions {
+        serde_json::from_value(serde_json::json!({
+            "air_temp_c": 25.0,
+            "pressure_pa": 101325.0,
+            "humidity": 0.5,
+            "wind_mph": 0.0,
+            "ball": "standard",
+            "lie": "level",
+            "ground": {"surface": "fairway", "firmness": 0.5, "moisture": 0.3},
+            "green": {"stimp_ft": 10.5, "firmness": 0.74, "moisture": 0.3},
+        }))
+        .unwrap()
+    }
+
+    fn target(kind: &str, inputs: serde_json::Value, measured: serde_json::Value) -> Target {
+        serde_json::from_value(serde_json::json!({
+            "id": kind,
+            "kind": kind,
+            "submodel": "flight",
+            "use": "held-out",
+            "inputs": inputs,
+            "measured": measured,
+        }))
+        .unwrap()
+    }
+
+    fn predict(target: &Target, name: &str) -> Real {
+        let corpus = Corpus::load_default(None).unwrap();
+        let quantities = Simulation { corpus: &corpus }
+            .predict(target, &conditions())
+            .unwrap();
+        match quantities[name] {
+            Quantity::Number(value) => value,
+            _ => panic!("{name} is not a number"),
+        }
+    }
+
+    #[test]
+    fn a_green_rollout_bounces_then_rolls_less_with_more_backspin() {
+        let rollout = |spin_rpm: Real| {
+            target(
+                "green_rollout",
+                serde_json::json!({
+                    "surface": "green", "speed_mps": 21.8, "angle_deg": 48.0, "spin_rpm": spin_rpm,
+                }),
+                serde_json::json!({"first_bounce_yd": 0.0, "total_yd": 0.0}),
+            )
+        };
+        let (first, total) = (
+            predict(&rollout(4000.0), "first_bounce_yd"),
+            predict(&rollout(4000.0), "total_yd"),
+        );
+        println!("4000 rpm at 48 degrees: first bounce {first:.2} yd, total {total:.2} yd");
+        assert!(0.0 < first && first < total, "{first} {total}");
+        let more_spin = predict(&rollout(8000.0), "total_yd");
+        assert!(more_spin < total, "{more_spin} >= {total}");
+    }
+
+    #[test]
+    fn a_launch_reports_its_landing_spin() {
+        let landing = |spin_rpm: Real| {
+            let launch = target(
+                "launch",
+                serde_json::json!({"ball_mph": 120.0, "launch_deg": 16.0, "spin_rpm": spin_rpm}),
+                serde_json::json!({"land_spin_rpm": 0.0}),
+            );
+            predict(&launch, "land_spin_rpm")
+        };
+        let (low, high) = (landing(4000.0), landing(7000.0));
+        assert!(
+            0.0 < low && low < 4000.0 && low < high && high < 7000.0,
+            "{low} {high}"
+        );
     }
 
     #[test]

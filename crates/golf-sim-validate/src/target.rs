@@ -221,6 +221,7 @@ named_enum!(Kind {
     TurfImpact => "turf_impact",
     RunOut => "run_out",
     GreenSpeed => "green_speed",
+    GreenRollout => "green_rollout",
     StockCarry => "stock_carry",
     CupCapture => "cup_capture",
     Aero => "aero",
