@@ -15,21 +15,21 @@ club = "9iron"
 swing_length = 0.8999999999999999
 
 [actions.stroke.swing.exact]
-power = 0.8948294311932609
+power = 0.8952148806552375
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
 [[actions]]
 
 [actions.stroke]
-aim_at = [392.02664851125024, 25.59153855566857, 251.7458542733219]
+aim_at = [389.71173834282564, 25.595451020051925, 249.82473728046114]
 club = "putter"
 
 [actions.stroke.address]
 swing_length = 0.8999999999999999
 
 [actions.stroke.swing.exact]
-power = 0.8418448033467213
+power = 0.8326796113426799
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
@@ -38,7 +38,7 @@ score = 2
 
 [[expected.strokes]]
 end = "at_rest"
-rest = [461.19823474598803, 25.612874625764444, 179.52887802971117]
+rest = [461.21934386519075, 25.616787107390724, 179.92007110961228]
 
 [expected.strokes.lie]
 sit = "normal"

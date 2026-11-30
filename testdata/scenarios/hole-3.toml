@@ -19,42 +19,42 @@ timing_fault = 0.0
 [[actions]]
 
 [actions.stroke]
-aim_at = [115.27758949410982, 21.484537861229615, 209.98699387799832]
+aim_at = [116.0171654363621, 21.4966864903074, 210.08322712931223]
 club = "4iron"
 
 [actions.stroke.address]
 swing_length = 0.95
 
 [actions.stroke.swing.exact]
-power = 0.9468927837083876
+power = 0.9494807873989397
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
 [[actions]]
 
 [actions.stroke]
-aim_at = [102.75925569884515, 19.191446297384392, 120.14197653239044]
+aim_at = [85.52860647390776, 19.155603884440083, 108.42005666201747]
 club = "putter"
 
 [actions.stroke.address]
 swing_length = 0.6999999999999997
 
 [actions.stroke.swing.exact]
-power = 0.6768120491643373
+power = 0.6705310618345057
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
 [[actions]]
 
 [actions.stroke]
-aim_at = [-53.4112302853401, 19.12645449516805, 173.2320246902709]
+aim_at = [-54.46209118300358, 19.127417918023777, 205.09919068567103]
 club = "putter"
 
 [actions.stroke.address]
 swing_length = 0.4499999999999996
 
 [actions.stroke.swing.exact]
-power = 0.3305234754803169
+power = 0.3138722236881321
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
@@ -63,7 +63,7 @@ score = 4
 
 [[expected.strokes]]
 end = "at_rest"
-rest = [212.23795869126704, 21.50587611644393, 234.45507114514322]
+rest = [213.00635048691353, 21.518024745521714, 234.4368302144798]
 
 [expected.strokes.lie]
 sit = "normal"
@@ -71,7 +71,7 @@ surface = "fairway"
 
 [[expected.strokes]]
 end = "at_rest"
-rest = [39.4572087836829, 19.21278744120309, 197.55548217805108]
+rest = [41.03142583275367, 19.1769427205404, 197.97451447952946]
 
 [expected.strokes.lie]
 sit = "normal"
@@ -79,7 +79,7 @@ surface = "green"
 
 [[expected.strokes]]
 end = "at_rest"
-rest = [44.78285693653049, 19.14778978521973, 192.1508310655028]
+rest = [44.66427982816144, 19.1487533281705, 191.9097035782492]
 
 [expected.strokes.lie]
 sit = "normal"

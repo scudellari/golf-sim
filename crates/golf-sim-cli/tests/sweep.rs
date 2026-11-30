@@ -110,8 +110,8 @@ fn sweep_bytes_are_independent_of_worker_count() {
             assert_eq!(first["lie"], "normal");
             assert_eq!(first["surface"], "fairway");
             assert_eq!(first["target"], "landing_area");
-            assert!((first["distance_m"].as_f64().unwrap() - 36.90).abs() < 0.01);
-            assert!((first["bearing_deg"].as_f64().unwrap() - 278.68).abs() < 0.01);
+            assert!((first["distance_m"].as_f64().unwrap() - 35.12).abs() < 0.01);
+            assert!((first["bearing_deg"].as_f64().unwrap() - 278.88).abs() < 0.01);
             assert!(finishes.iter().any(|finish| finish["target"] == "flag"));
         }
     }
