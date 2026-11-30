@@ -3,10 +3,13 @@ use std::path::Path;
 use golf_sim::{
     action::{Action, ReliefOption, StrokeChoice, Swing},
     hole::Hole,
+    observe::stock_carry_reading,
     setup::{HoleSetup, Mode},
 };
-use golf_sim_base::{ClubId, Seed, Vec3};
+use golf_sim_base::{ClubId, Seed, Surface, Vec3};
+use golf_sim_conditions::lies::{AddressLie, BallLie, Sit};
 use golf_sim_course::course::Course;
+use golf_sim_stroke::{address::Address, delivery::DeliveryInput, stroke::StrokeInput};
 use golf_sim_testkit::{
     corpus::{FixtureRun, hole::check_last_stroke},
     reference_records::EASY_INFO_REFUSAL,
@@ -34,6 +37,39 @@ fn reference_observation() {
     assert!(report.skipped.is_empty(), "{report}");
     assert!(report.discrete.is_empty(), "{report}");
     print!("{report}");
+}
+
+#[test]
+fn stock_carry_reads_nothing_of_the_stance() {
+    let spot = Vec3::new(1200.0, 50.0, 1400.0);
+    let input = |ball: Surface, feet: Surface| {
+        let lie = AddressLie {
+            ball: BallLie::on(ball, Sit::Down, spot),
+            slope_along_rad: 0.1,
+            slope_across_rad: -0.1,
+            ball_slope_along_rad: 0.1,
+            lead_foot_surface: feet,
+            trail_foot_surface: feet,
+            club_entry_surface: feet,
+        };
+        let delivery = DeliveryInput {
+            club: ClubId::Hybrid,
+            address: Address::stock(ClubId::Hybrid),
+            lie,
+            attempt_seed: Seed(0),
+        };
+        StrokeInput::new(delivery, Vec3::new(0.0, 0.0, 1.0))
+    };
+    for teed in [false, true] {
+        let level = stock_carry_reading(input(Surface::Fairway, Surface::Fairway), teed).unwrap();
+        for (ball, feet) in [
+            (Surface::Bunker, Surface::Bunker),
+            (Surface::Fairway, Surface::Bunker),
+        ] {
+            let reading = stock_carry_reading(input(ball, feet), teed).unwrap();
+            assert_eq!(reading, level, "{ball:?} lie, {feet:?} stance, teed {teed}");
+        }
+    }
 }
 
 #[test]

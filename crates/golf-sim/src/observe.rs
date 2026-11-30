@@ -560,9 +560,26 @@ fn wind(world: &World<'_>, spot: Vec3, aim: Option<Vec2>, caddie: bool) -> Wind 
     }
 }
 
+/// The stock carry of the club and address in hand, played on level ground from a good lie: the
+/// ball teed, or sitting normally on fairway, with the feet and the club's entry on fairway either
+/// way. It reads nothing of the lie.
+pub fn stock_carry_reading(mut input: StrokeInput, teed: bool) -> Option<Distance> {
+    let surface = if teed { Surface::Tee } else { Surface::Fairway };
+    input.delivery.lie = AddressLie {
+        ball: BallLie::on(surface, Sit::Normal, input.ball_position()),
+        slope_along_rad: 0.0,
+        slope_across_rad: 0.0,
+        ball_slope_along_rad: 0.0,
+        lead_foot_surface: Surface::Fairway,
+        trail_foot_surface: Surface::Fairway,
+        club_entry_surface: Surface::Fairway,
+    };
+    finite(stroke::stock_carry(&input)).map(|m| Distance::new(m, false))
+}
+
 fn address_reading(
     world: &World<'_>,
-    mut input: StrokeInput,
+    input: StrokeInput,
     cup: Vec3,
     caddie: bool,
     stock_teed: bool,
@@ -579,24 +596,9 @@ fn address_reading(
         }
         preview_reading(preview)
     });
-    // Stock carry follows the club and settings in hand from the previous address.
-    input.delivery.lie = AddressLie {
-        ball: BallLie::on(
-            if stock_teed {
-                Surface::Tee
-            } else {
-                Surface::Fairway
-            },
-            Sit::Normal,
-            ball.spot,
-        ),
-        slope_along_rad: 0.0,
-        slope_across_rad: 0.0,
-        ball_slope_along_rad: 0.0,
-        ..lie
-    };
-    let distance = |m| finite(m).map(|m| Distance::new(m, false));
-    let stock_carry = distance(stroke::stock_carry(&input));
+    // The reference keeps its stock carry until the club or the address changes, and both carry
+    // over from the last stroke, so a carry first read on the tee stays teed.
+    let stock_carry = stock_carry_reading(input.clone(), stock_teed);
     let range = horizontal(cup - ball.spot).length();
     let landing = preview
         .as_ref()
