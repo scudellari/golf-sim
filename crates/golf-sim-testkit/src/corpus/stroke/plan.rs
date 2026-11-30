@@ -1,24 +1,30 @@
 //! The `stroke/plan` runner: of each recorded `stroke.plan` call it makes the plan again from
 //! the recorded world, lie, aim, target, Stocks and shot slots, and compares the plan and every
-//! stroke it played on the way, in order.
+//! stroke it played on the way, in order. A stroke that rests outside the bound is proven when
+//! the reference's precision to its flight's first event accounts for the gap.
 
 use std::collections::BTreeMap;
 
 use golf_sim_base::{
-    ClubId, Real, Vec3,
+    ClubId, Real, Seed, Vec3,
+    trace::NoProbe,
     variant::{Array, Dict, Variant},
 };
 use golf_sim_course::course::Course;
+use golf_sim_physics::facade as sim;
 use golf_sim_stroke::{
     address::{Address, Setting},
     caddie::{Escape, ShotKind},
+    delivery::DeliveryInput,
     plan::{self, Ask, ShotPlan, Try},
+    stroke::{self, StrokeInput},
 };
 
 use crate::{
     corpus::{
         FixtureRun, Result,
-        projection::{Projected, compared, rows},
+        physics::reference_precision::{self, Flight, Precision},
+        projection::{Projected, rows},
         read, world,
     },
     tolerance::{CaseOutcome, FieldDeparture},
@@ -191,10 +197,12 @@ fn same_choices(a: (&ShotPlan, &[Try]), b: (&ShotPlan, &[Try])) -> bool {
         && a.0.club == b.0.club
         && a.0.address.same_as(&b.0.address)
         && a.1.len() == b.1.len()
-        && a.1
-            .iter()
-            .zip(b.1)
-            .all(|(x, y)| x.club == y.club && x.kind == y.kind && x.address.same_as(&y.address))
+        && a.1.iter().zip(b.1).all(|(x, y)| same_stroke(x, y))
+}
+
+/// True when two strokes are the same club, shot type and setup.
+fn same_stroke(a: &Try, b: &Try) -> bool {
+    a.club == b.club && a.kind == b.kind && a.address.same_as(&b.address)
 }
 
 fn stocks(input: &Dict) -> read::Read<BTreeMap<ClubId, Address>> {
@@ -211,6 +219,157 @@ fn shots(input: &Dict) -> read::Read<BTreeMap<ShotKind, Address>> {
         shots.insert(kind(code)?, address(read::dict(value)?)?);
     }
     Ok(shots)
+}
+
+/// How far a proven stroke may rest from the reference's: the stroke layer's bound on a rest.
+const PROVEN_REST_M: Real = 0.05;
+
+/// Where a flight came to rest and first landed, along its aim.
+struct Rest {
+    finish_m: Real,
+    carry_m: Real,
+}
+
+/// `made` as the planner plays it from the plan's lie along its aim.
+fn stroke_input(ask: &Ask<'_, '_>, made: &Try) -> StrokeInput {
+    let footprint = stroke::footprint(made.club, &made.address);
+    StrokeInput {
+        delivery: DeliveryInput {
+            club: made.club,
+            lie: ask.world.address_lie(ask.lie, &footprint, ask.aim),
+            address: made.address.clone(),
+            attempt_seed: Seed(0),
+        },
+        aim: ask.aim,
+        gust_time_s: 0.0,
+        flagstick_in: false,
+    }
+}
+
+/// Where `input` rests when its flight to the first event (the apex or a trunk contact) is
+/// replayed at `precision` and the core flies on from there. None when that event cannot be
+/// replayed.
+fn split_flight(
+    ask: &Ask<'_, '_>,
+    course: Option<&Course>,
+    input: &StrokeInput,
+    precision: Precision,
+) -> Option<Rest> {
+    let launch = stroke::nominal_launch(input, ask.world);
+    let air = ask.world.air_mean(input.ball_position());
+    let ball = sim::standard_ball();
+    let trunks = reference_precision::trunks(course);
+    let t0 = ask.world.clock_s();
+    let flight = Flight {
+        launch: &launch,
+        ball: &ball,
+        air: &air,
+        ground: ask.world.ground(),
+        cup: None,
+        trunks: &trunks,
+        t0,
+        step_scale: 1.0,
+    };
+    let event = reference_precision::first_event(&flight, precision).ok()?;
+    let mut from = launch;
+    from.position = event.position;
+    from.velocity = event.velocity;
+    from.spin = event.spin;
+    let mut shot = sim::simulate_launch(
+        &from,
+        &ball,
+        t0 + event.time_s,
+        &air,
+        ask.world.ground(),
+        None,
+        false,
+        &mut NoProbe,
+    );
+    shot.launch = Some(launch);
+    Some(Rest {
+        finish_m: shot.total_along_m(),
+        carry_m: if shot.touchdowns.is_empty() {
+            Real::NAN
+        } else {
+            shot.carry_m()
+        },
+    })
+}
+
+/// `made`, a stroke that rests outside the bound from the reference's same stroke, with the
+/// reference's rounding before its first event: its rest and landing moved by the difference
+/// between its split flights in the reference's precision and in double precision. The restart
+/// at the event moves both splits alike, so it cancels. Some when the moved rest lies within
+/// `PROVEN_REST_M` of the reference's. The stroke must be the one the planner played from the
+/// plan's lie along its aim, to the bit; one it played along a turned aim or on level sand is
+/// refused unless the world is symmetric under that change. `playable_rest` is not played again.
+fn proven(
+    ask: &Ask<'_, '_>,
+    course: Option<&Course>,
+    made: &Try,
+    reference: &Try,
+) -> Option<(Try, String)> {
+    let input = stroke_input(ask, made);
+    if stroke::nominal_rest(&input, ask.world).total_along_m() != made.finish_m {
+        return None;
+    }
+    let double = split_flight(ask, course, &input, Precision::Double)?;
+    let rounded = split_flight(ask, course, &input, Precision::Reference)?;
+    let finish_m = made.finish_m + (rounded.finish_m - double.finish_m);
+    let gap = (finish_m - reference.finish_m).abs();
+    (gap <= PROVEN_REST_M).then(|| {
+        let change = format!(
+            "the stroke rests {:.3} m from the reference's; with the reference's rounding to its \
+             first event it rests {gap:.4} m from it",
+            (made.finish_m - reference.finish_m).abs()
+        );
+        (
+            Try {
+                finish_m,
+                carry_m: made.carry_m + (rounded.carry_m - double.carry_m),
+                ..made.clone()
+            },
+            change,
+        )
+    })
+}
+
+/// Proves, with `prove`, each stroke both plans played alike, up to their first different
+/// choice, that rests outside the bound, and puts the proven stroke in its place, and in the
+/// plan's where the plan took it. Returns a departure for each stroke proven.
+fn prove_strokes(
+    id: &str,
+    (plan, tries): (&mut ShotPlan, &mut [Try]),
+    recorded: &[Try],
+    prove: impl Fn(&Try, &Try) -> Option<(Try, String)>,
+) -> Vec<FieldDeparture> {
+    let mut departures = Vec::new();
+    for (at, (made, reference)) in tries.iter_mut().zip(recorded).enumerate() {
+        if !same_stroke(made, reference) {
+            break;
+        }
+        if (made.finish_m - reference.finish_m).abs() <= PROVEN_REST_M {
+            continue;
+        }
+        let Some((played, change)) = prove(made, reference) else {
+            continue;
+        };
+        // A plan relabelled a pitch keeps the full swing's stroke, so the shot type is not compared.
+        if plan.club == made.club
+            && plan.address.same_as(&made.address)
+            && plan.finish_m == made.finish_m
+        {
+            plan.finish_m = played.finish_m;
+            plan.carry_m = played.carry_m;
+        }
+        *made = played;
+        departures.push(FieldDeparture {
+            id: id.into(),
+            field: format!("tries[{at}]"),
+            change,
+        });
+    }
+    departures
 }
 
 fn case(
@@ -235,9 +394,23 @@ fn case(
     };
     let (recorded_plan, recorded_tries) = recorded(output)?;
     let expected = made(&recorded_plan, &recorded_tries);
-    let (made_plan, tries) = plan::plan(&ask);
+    let (mut made_plan, mut tries) = plan::plan(&ask);
+    let unproven = tries.clone();
+    let id = read::text_at(case, "id")?;
+    let mut departures = prove_strokes(
+        id,
+        (&mut made_plan, &mut tries),
+        &recorded_tries,
+        |made, reference| proven(&ask, course, made, reference),
+    );
     if same_choices((&made_plan, &tries), (&recorded_plan, &recorded_tries)) {
-        return Ok(compared((expected, made(&made_plan, &tries))));
+        return Ok((
+            expected,
+            CaseOutcome::Compared {
+                actual: made(&made_plan, &tries),
+                departures,
+            },
+        ));
     }
     // A different choice: the planner made again from the reference's own strokes must make the
     // recorded plan, so the choice turned on where the core's strokes rest.
@@ -248,11 +421,9 @@ fn case(
             let shared = tries
                 .iter()
                 .zip(&recorded_tries)
-                .take_while(|(x, y)| {
-                    x.club == y.club && x.kind == y.kind && x.address.same_as(&y.address)
-                })
+                .take_while(|(x, y)| same_stroke(x, y))
                 .count();
-            let moved = tries
+            let moved = unproven
                 .iter()
                 .zip(&recorded_tries)
                 .take(shared)
@@ -264,23 +435,29 @@ fn case(
                 .chain(replayed_tries.iter().skip(shared))
                 .cloned()
                 .collect();
-            let id = read::text_at(case, "id")?;
+            departures.push(FieldDeparture {
+                id: id.into(),
+                field: "tries".into(),
+                change: format!(
+                    "the core's strokes rest up to {moved:.3} m from the reference's and the plan chose \
+                     otherwise; made again from the reference's strokes it is the recorded plan"
+                ),
+            });
             Ok((
                 expected,
                 CaseOutcome::Compared {
                     actual: made(&replayed, &checked_tries),
-                    departures: vec![FieldDeparture {
-                        id: id.into(),
-                        field: "tries".into(),
-                        change: format!(
-                            "the core's strokes rest up to {moved:.3} m from the reference's and the plan chose \
-                             otherwise; made again from the reference's strokes it is the recorded plan"
-                        ),
-                    }],
+                    departures,
                 },
             ))
         }
-        _ => Ok(compared((expected, made(&made_plan, &tries)))),
+        _ => Ok((
+            expected,
+            CaseOutcome::Compared {
+                actual: made(&made_plan, &tries),
+                departures,
+            },
+        )),
     }
 }
 
@@ -302,4 +479,141 @@ pub(in crate::corpus) fn project(
             Ok(case(row, course.as_deref())?)
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use golf_sim_base::Surface;
+    use golf_sim_conditions::{
+        lies::{BallLie, Sit},
+        world::World,
+    };
+    use golf_sim_physics::{
+        facade::standard_air,
+        plane::{ConstantAir, PlaneGround},
+        samplers::GroundSample,
+    };
+
+    use super::*;
+
+    fn sloped_fairway() -> World<'static> {
+        let fairway = GroundSample {
+            surface: Surface::Fairway,
+            ..GroundSample::default()
+        };
+        let ground = PlaneGround::sloped(fairway, Vec3::new(1.0, 0.0, -1.0), 0.05);
+        let lie = BallLie::on(Surface::Fairway, Sit::Normal, Vec3::ZERO);
+        World::practice(ground, ConstantAir::new(standard_air()), lie, None, 0.0)
+    }
+
+    fn ask_along<'a, 'w>(world: &'a World<'w>, aim: Vec3) -> Ask<'a, 'w> {
+        Ask {
+            world,
+            lie: BallLie::on(Surface::Fairway, Sit::Normal, Vec3::ZERO),
+            aim,
+            target: aim * 150.0,
+            stocks: BTreeMap::new(),
+            shots: BTreeMap::new(),
+            choose_way_out: false,
+        }
+    }
+
+    #[test]
+    fn a_proof_holds_only_the_stroke_it_replays_and_only_to_the_recorded_rest() {
+        let world = sloped_fairway();
+        let aim = Vec3::new(0.0, 0.0, -1.0);
+        let ask = ask_along(&world, aim);
+        let (_, tries) = plan::plan(&ask);
+        let made = &tries[0];
+        let input = stroke_input(&ask, made);
+        let double = split_flight(&ask, None, &input, Precision::Double).unwrap();
+        let rounded = split_flight(&ask, None, &input, Precision::Reference).unwrap();
+        let reference = Try {
+            finish_m: made.finish_m + (rounded.finish_m - double.finish_m) + PROVEN_REST_M * 0.9,
+            ..made.clone()
+        };
+        assert!(
+            proven(&ask, None, made, &reference).is_some(),
+            "a stroke whose rounded rest lies within the bound is proven"
+        );
+        let farther = Try {
+            finish_m: reference.finish_m + PROVEN_REST_M * 0.2,
+            ..reference.clone()
+        };
+        assert!(
+            proven(&ask, None, made, &farther).is_none(),
+            "a recorded rest past the bound is not proven"
+        );
+        let turned = ask_along(&world, aim.rotated(Vec3::new(0.0, 1.0, 0.0), 0.5));
+        let (_, elsewhere) = plan::plan(&turned);
+        assert!(same_stroke(&elsewhere[0], made));
+        let recorded = Try {
+            finish_m: elsewhere[0].finish_m,
+            ..reference.clone()
+        };
+        assert!(
+            proven(&ask, None, &elsewhere[0], &recorded).is_none(),
+            "a stroke played along another aim is not proven from this one"
+        );
+    }
+
+    fn stroke(club: ClubId, kind: ShotKind, finish_m: Real) -> Try {
+        Try {
+            club,
+            kind,
+            address: Address::stock(club),
+            finish_m,
+            carry_m: finish_m - 10.0,
+            playable_rest: false,
+        }
+    }
+
+    #[test]
+    fn strokes_are_proven_up_to_the_first_different_choice_and_the_plan_takes_its_own() {
+        let full = |finish_m| stroke(ClubId::SandWedge, ShotKind::Full, finish_m);
+        let mut tries = vec![
+            full(60.0),
+            full(50.0),
+            stroke(ClubId::LobWedge, ShotKind::Full, 40.0),
+            full(30.0),
+        ];
+        let recorded = vec![
+            full(60.5),
+            full(50.5),
+            stroke(ClubId::GapWedge, ShotKind::Full, 41.0),
+            full(31.0),
+        ];
+        // The plan relabels the second stroke a pitch, as a short sand wedge plan is.
+        let mut plan = ShotPlan {
+            kind: ShotKind::Pitch,
+            club: ClubId::SandWedge,
+            address: Address::stock(ClubId::SandWedge),
+            target_m: 50.0,
+            finish_m: 50.0,
+            carry_m: 40.0,
+            target: Vec3::ZERO,
+            escape: Escape::None,
+        };
+        let departures = prove_strokes(
+            "case",
+            (&mut plan, &mut tries),
+            &recorded,
+            |_, reference| Some((reference.clone(), "proven".into())),
+        );
+        let fields: Vec<&str> = departures.iter().map(|d| d.field.as_str()).collect();
+        assert_eq!(
+            fields,
+            ["tries[0]", "tries[1]"],
+            "nothing after a different choice"
+        );
+        assert_eq!(
+            [tries[0].finish_m, tries[1].finish_m, tries[3].finish_m],
+            [60.5, 50.5, 30.0]
+        );
+        assert_eq!(
+            [plan.finish_m, plan.carry_m],
+            [50.5, 40.5],
+            "the plan takes its own stroke's proof, not another of the same setup"
+        );
+    }
 }

@@ -17,6 +17,7 @@ An ADR records one decision that shapes the core. It says what was decided, why,
 | [0009](0009-each-recorded-stroke-is-checked-from-its-recorded-rest.md) | Each recorded stroke is checked from its recorded rest | Accepted | 2026-11-30 |
 | [0010](0010-a-measured-miss-is-pinned-not-reported.md) | A measured miss is pinned at golf-sim's own value, not reported only | Accepted | 2026-11-30 |
 | [0011](0011-a-stroke-s-first-event-is-replayed-at-the-reference-s-precision.md) | A stroke's first event is replayed at the reference's precision | Accepted | 2026-11-30 |
+| [0012](0012-a-plan-s-stroke-is-proven-at-its-rest.md) | A plan's stroke is proven at its rest | Accepted | 2026-11-30 |
 
 ## When to write one
 
