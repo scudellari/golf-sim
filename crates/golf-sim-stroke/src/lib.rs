@@ -3,6 +3,7 @@ pub mod bag;
 pub mod caddie;
 pub mod chart;
 pub mod delivery;
+pub mod plan;
 pub mod repro;
 pub mod results;
 pub mod stroke;

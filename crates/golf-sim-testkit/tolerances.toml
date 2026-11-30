@@ -66,6 +66,15 @@ f32_steps = 8
 discrete_share = 0.0
 fields = { "chart[*].finish_m" = { abs = 1e-3 }, "chart[*].carry_m" = { abs = 1e-3 } }
 
+# The caddie's plan through the physics and every stroke it played, in order. Each stroke is a
+# whole nominal stroke to rest on the course, so its rest and carry take the stroke layer's bounds.
+["stroke/plan"]
+abs = 1e-6
+rel = 1e-5
+f32_steps = 8
+discrete_share = 0.0
+fields = { finish_m = { abs = 0.05 }, carry_m = { abs = 0.1 }, "tries[*].finish_m" = { abs = 0.05 }, "tries[*].carry_m" = { abs = 0.1 } }
+
 ["stroke/delivery"]
 abs = 1e-6
 rel = 1e-5

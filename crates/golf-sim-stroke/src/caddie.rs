@@ -66,7 +66,7 @@ const NUMBERS: [&str; 7] = ["no", "one", "two", "three", "four", "five", "six"];
 const CMP_EPSILON: Real = 1e-5;
 
 /// The shot a plan plays, in the reference's order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ShotKind {
     Full,
     Pitch,
@@ -278,7 +278,7 @@ fn is_zero_approx(value: Real) -> bool {
     value.abs() < CMP_EPSILON
 }
 
-fn is_equal_approx(a: Real, b: Real) -> bool {
+pub(crate) fn is_equal_approx(a: Real, b: Real) -> bool {
     a == b || (a - b).abs() < (CMP_EPSILON * a.abs()).max(CMP_EPSILON)
 }
 

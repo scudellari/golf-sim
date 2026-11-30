@@ -74,6 +74,7 @@ enum Runner {
     StrokeDelivery,
     StrokeFacade,
     StrokeAdvise,
+    StrokePlan,
     SwingStreams,
     RulesTransitions,
     RulesRelief,
@@ -91,6 +92,7 @@ impl Runner {
                 | Self::GeometryCases
                 | Self::RulesRelief
                 | Self::StrokeAdvise
+                | Self::StrokePlan
                 | Self::RecordsHoles
                 | Self::HoleAdvice
                 | Self::HoleObserve
@@ -115,6 +117,7 @@ impl Runner {
             "stroke/delivery" => Self::StrokeDelivery,
             "stroke/facade" => Self::StrokeFacade,
             "stroke/advise" => Self::StrokeAdvise,
+            "stroke/plan" => Self::StrokePlan,
             "swing/streams" => Self::SwingStreams,
             "rules/transitions" => Self::RulesTransitions,
             "rules/relief" => Self::RulesRelief,
@@ -361,6 +364,7 @@ impl FixtureRun {
             Runner::RulesRelief => (rules::project(self, replay, drift)?, Some("relief")),
             Runner::RecordsHoles => (hole::records(self, replay, drift)?, Some("hole")),
             Runner::StrokeAdvise => (stroke::advise(self, replay, drift)?, None),
+            Runner::StrokePlan => (stroke::plan(self, replay, drift)?, None),
             Runner::HoleAdvice | Runner::HoleObserve => {
                 (hole::addresses(self, replay, drift)?, None)
             }
@@ -624,6 +628,7 @@ impl FixtureRun {
             | Runner::GeometryCases
             | Runner::RulesRelief
             | Runner::StrokeAdvise
+            | Runner::StrokePlan
             | Runner::RecordsHoles
             | Runner::HoleAdvice
             | Runner::HoleObserve => {
@@ -836,7 +841,8 @@ impl FixtureRun {
             Runner::WorldConstant
             | Runner::StrokeDelivery
             | Runner::StrokeFacade
-            | Runner::StrokeAdvise => {
+            | Runner::StrokeAdvise
+            | Runner::StrokePlan => {
                 let world = child(input, "world")?;
                 (
                     child(world, "air"),

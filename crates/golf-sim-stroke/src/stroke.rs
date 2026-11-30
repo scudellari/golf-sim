@@ -259,6 +259,32 @@ pub fn nominal_shot(input: &StrokeInput, world: &World<'_>) -> ShotResult {
     )
 }
 
+/// The nominal shot in the world's mean air played with no cup, so a stroke that would drop is
+/// measured where it would have stopped.
+pub fn nominal_rest(input: &StrokeInput, world: &World<'_>) -> ShotResult {
+    let (mut request, _) = request(input, nominal_execution(input), false, &mut NoProbe);
+    request.time_s = world.clock_s();
+    sim::simulate_shot(
+        &request,
+        &world.air_mean(request.position),
+        world.ground(),
+        false,
+        &mut NoProbe,
+    )
+}
+
+/// The launch of the nominal swing in the world's mean air.
+pub fn nominal_launch(input: &StrokeInput, world: &World<'_>) -> Launch {
+    let (mut request, _) = request(input, nominal_execution(input), false, &mut NoProbe);
+    request.time_s = world.clock_s();
+    sim::strike(
+        &request,
+        &world.air_mean(request.position),
+        world.ground(),
+        &mut NoProbe,
+    )
+}
+
 /// Carry in standard air on level ground, independent of today's conditions. NaN for putts.
 pub fn stock_carry(input: &StrokeInput) -> Real {
     if input.delivery.club == ClubId::Putter {

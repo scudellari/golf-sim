@@ -1,0 +1,22 @@
+use std::path::Path;
+
+use golf_sim_testkit::corpus::FixtureRun;
+
+#[test]
+fn every_recorded_plan_and_its_strokes_match() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stroke/plan/fixture.bin");
+    let fixture = FixtureRun::read(&path, None, &[]).unwrap();
+    let case_count = fixture.cases().len();
+    let report = fixture.check().unwrap();
+    // A suite plan made in a reference test's own ground sampler.
+    assert_eq!(report.refused.len(), 1, "{report}");
+    assert!(
+        report.refused[0].reason.contains("\"test_sampler\""),
+        "{report}"
+    );
+    assert_eq!(report.checked + report.refused.len(), case_count);
+    assert!(report.skipped.is_empty(), "{report}");
+    assert!(report.discrete.is_empty(), "{report}");
+    assert!(report.field_departures.is_empty(), "{report}");
+    print!("{report}");
+}

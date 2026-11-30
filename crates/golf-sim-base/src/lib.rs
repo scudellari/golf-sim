@@ -10,6 +10,7 @@ pub mod local_data;
 pub mod log;
 pub mod num;
 pub mod seed;
+pub mod sort;
 pub mod trace;
 pub mod types;
 pub mod variant;
