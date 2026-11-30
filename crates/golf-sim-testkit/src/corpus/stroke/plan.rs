@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use golf_sim_base::{
     ClubId, Real, Seed, Vec3,
     trace::NoProbe,
-    variant::{Array, Dict, Variant},
+    variant::{Array, Components, Dict, FloatWidth, Variant},
 };
 use golf_sim_course::course::Course;
 use golf_sim_physics::{facade as sim, values::ShotEvent};
@@ -115,13 +115,13 @@ fn projection(
         ("target_m".into(), target_m.into()),
         ("finish_m".into(), finish_m.into()),
         ("carry_m".into(), carry_m.into()),
+        // A point, so its bounds scale with its largest component.
         (
             "target".into(),
-            Variant::Array(Array::new(vec![
-                target.x.into(),
-                target.y.into(),
-                target.z.into(),
-            ])),
+            Variant::Vector3(Components {
+                values: [target.x, target.y, target.z],
+                width: FloatWidth::Double,
+            }),
         ),
         ("escape".into(), self::escape(escape)),
         ("tries".into(), Variant::Array(Array::new(tries))),
@@ -142,7 +142,7 @@ fn recorded_try(item: &Variant) -> read::Read<Try> {
 }
 
 /// The recorded plan and the strokes it played.
-fn recorded(output: &Dict) -> read::Read<(ShotPlan, Vec<Try>)> {
+pub(super) fn recorded(output: &Dict) -> read::Read<(ShotPlan, Vec<Try>)> {
     let tries = read::items_at(output, "tries")?
         .iter()
         .enumerate()
@@ -177,7 +177,7 @@ fn recorded(output: &Dict) -> read::Read<(ShotPlan, Vec<Try>)> {
     Ok((plan, tries))
 }
 
-fn made(plan: &ShotPlan, tries: &[Try]) -> Variant {
+pub(super) fn made(plan: &ShotPlan, tries: &[Try]) -> Variant {
     projection(
         (
             plan.kind,
@@ -205,7 +205,7 @@ fn same_stroke(a: &Try, b: &Try) -> bool {
     a.club == b.club && a.kind == b.kind && a.address.same_as(&b.address)
 }
 
-fn stocks(input: &Dict) -> read::Read<BTreeMap<ClubId, Address>> {
+pub(super) fn stocks(input: &Dict) -> read::Read<BTreeMap<ClubId, Address>> {
     let mut stocks = BTreeMap::new();
     for (name, value) in read::dict_at(input, "stocks")?.entries() {
         stocks.insert(club(name)?, address(read::dict(value)?)?);
@@ -213,7 +213,7 @@ fn stocks(input: &Dict) -> read::Read<BTreeMap<ClubId, Address>> {
     Ok(stocks)
 }
 
-fn shots(input: &Dict) -> read::Read<BTreeMap<ShotKind, Address>> {
+pub(super) fn shots(input: &Dict) -> read::Read<BTreeMap<ShotKind, Address>> {
     let mut shots = BTreeMap::new();
     for (code, value) in read::dict_at(input, "shots")?.entries() {
         shots.insert(kind(code)?, address(read::dict(value)?)?);

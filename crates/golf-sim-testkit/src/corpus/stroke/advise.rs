@@ -1,7 +1,8 @@
-//! The `stroke/advise` runner: of each recorded `stroke.advise` call it makes again the caddie's
-//! read and line of advice, from the recorded world, lie, aim and target and the plan's shot,
-//! and plays every yardage chart mark the call added. The plan's own choice of shot, club and
-//! mark waits for the planner, so the runner compares a projection of the output.
+//! The `stroke/advise` runner: of each recorded `stroke.advise` call it makes the caddie's plan
+//! again from the recorded world, lie, aim, target, shot slots and chart, and compares the plan
+//! and every stroke it read or played on the way, in order. It also makes again the read and
+//! line of advice for the plan's recorded shot, and plays every yardage chart mark the call
+//! added.
 
 use golf_sim_base::{
     ClubId, Real, Surface, Vec3,
@@ -13,7 +14,8 @@ use golf_sim_course::course::Course;
 use golf_sim_stroke::{
     address::{Address, Setting},
     caddie::{self, CaddieRead, Escape, PlanLine, STANCE_SHARE_PER_DEG, ShotKind, Term},
-    chart::{self, Row},
+    chart::{self, Chart, Row},
+    plan::{self as planner, Ask},
 };
 
 use crate::corpus::{
@@ -29,13 +31,6 @@ const KINDS: [ShotKind; 5] = [
     ShotKind::Bunker,
     ShotKind::Putt,
 ];
-
-/// The read a plan of `kind` carries. Outside the sand and the short-grass shots it is the read
-/// made before the plan, for no kind.
-fn read_kind(read: &CaddieRead, surface: Surface, kind: ShotKind) -> Option<ShotKind> {
-    (surface == Surface::Bunker || caddie::short_grass_shot(surface, read.measured_m, Some(kind)))
-        .then_some(kind)
-}
 
 /// The plan's line as its recorded output gives it.
 fn plan_line(output: &Dict, kind: ShotKind) -> read::Read<PlanLine> {
@@ -81,12 +76,18 @@ fn pair(
     let kind = *KINDS
         .get(kind)
         .ok_or_else(|| format!("output.kind: unknown shot kind {kind}"))?;
-    let base = caddie::read(&world, &lie, aim, target, &Term::ALL, None);
-    let made = match read_kind(&base, lie.surface, kind) {
-        Some(kind) => caddie::read(&world, &lie, aim, target, &Term::ALL, Some(kind)),
-        None => base,
+    let chart_input = read::dict_at(input, "chart")?;
+    let ask = Ask {
+        world: &world,
+        lie,
+        aim,
+        target,
+        stocks: super::plan::stocks(chart_input)?,
+        shots: super::plan::shots(input)?,
+        choose_way_out: read::boolean_at(input, "choose_way_out")?,
     };
-    let mut made = made;
+    // The plan carries the read of its own shot, so the read checks the planner's too.
+    let (made_plan, made_tries, mut made) = planner::advise(&ask, &mut chart_before(chart_input)?);
     accept_stance_rounding(
         &mut made,
         read::field(output, "read")?,
@@ -98,10 +99,12 @@ fn pair(
     .map_err(|error| format!("{}: {error}", read::text_at(case, "id").unwrap_or("?")))?;
     let line = caddie::advice(&made, &plan_line(output, kind)?, &lie);
     let (recorded_marks, played_marks) = added_marks(input, output)?;
-    let projection = |advice: Variant, chart: Vec<Variant>, read: Variant| {
+    let (recorded_plan, recorded_tries) = super::plan::recorded(output)?;
+    let projection = |advice: Variant, chart: Vec<Variant>, plan: Variant, read: Variant| {
         Variant::Dict(Dict::new(vec![
             ("advice".into(), advice),
             ("chart".into(), Variant::Array(Array::new(chart))),
+            ("plan".into(), plan),
             ("read".into(), read),
         ]))
     };
@@ -109,11 +112,13 @@ fn pair(
         projection(
             read::field(output, "advice")?.clone(),
             recorded_marks,
+            super::plan::made(&recorded_plan, &recorded_tries),
             keyed_parts(read::field(output, "read")?)?,
         ),
         projection(
             line.as_str().into(),
             played_marks,
+            super::plan::made(&made_plan, &made_tries),
             keyed_parts(&snapshot(&made))?,
         ),
     ))
@@ -255,6 +260,25 @@ fn chart_row(key: &str) -> std::result::Result<Row, String> {
         stimp_m: stimp.parse().map_err(|_| fail())?,
         receiver_m: receiver.parse().map_err(|_| fail())?,
     })
+}
+
+/// The chart as the call found it: every mark of every row.
+fn chart_before(chart: &Dict) -> std::result::Result<Chart, String> {
+    let mut kept = Chart::default();
+    for (key, marks) in read::dict_at(chart, "rows")?.entries() {
+        let name = key.as_str().ok_or("chart row key: expected a string")?;
+        let row = chart_row(name)?;
+        for (mark, values) in read::dict(marks)?.entries() {
+            let Variant::PackedFloat64Array(values) = values else {
+                return Err(format!("chart row {name:?}: expected a finish and a carry"));
+            };
+            let [finish, carry] = values[..] else {
+                return Err(format!("chart row {name:?}: expected a finish and a carry"));
+            };
+            kept.insert(&row, read::real(mark)?, (finish, carry));
+        }
+    }
+    Ok(kept)
 }
 
 /// The chart marks the call added, as recorded and as played again, each a row, a mark, a finish

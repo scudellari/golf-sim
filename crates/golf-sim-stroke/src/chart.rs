@@ -108,3 +108,51 @@ pub fn level_input(world: &World<'_>, lie: BallLie, club: ClubId, address: Addre
         flagstick_in: false,
     }
 }
+
+/// A mark played for a row: the swing length, and where it rests and lands, as (finish, carry).
+type PlayedMark = (Real, (Real, Real));
+
+/// The player's chart as the caddie keeps it: the marks played so far, by row. A mark is played
+/// once, the first time a plan reads near it, and never changed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chart {
+    rows: Vec<(Row, Vec<PlayedMark>)>,
+}
+
+impl Chart {
+    /// The (finish, carry) kept for `row` at `mark`.
+    pub fn get(&self, row: &Row, mark: Real) -> Option<(Real, Real)> {
+        self.rows
+            .iter()
+            .find(|(kept, _)| same_row(kept, row))
+            .and_then(|(_, marks)| marks.iter().find(|(at, _)| *at == mark))
+            .map(|&(_, values)| values)
+    }
+
+    /// Keeps `values` for `row` at `mark`, unless the mark is already kept.
+    pub fn insert(&mut self, row: &Row, mark: Real, values: (Real, Real)) {
+        let at = match self.rows.iter().position(|(kept, _)| same_row(kept, row)) {
+            Some(at) => at,
+            None => {
+                self.rows.push((row.clone(), Vec::new()));
+                self.rows.len() - 1
+            }
+        };
+        let marks = &mut self.rows[at].1;
+        if !marks.iter().any(|(at, _)| *at == mark) {
+            marks.push((mark, values));
+        }
+    }
+}
+
+/// True when two rows share a chart row. The reference keys a row by its setup's values and
+/// writes the green speed to the centimetre and the receiving ground to the decimetre.
+fn same_row(a: &Row, b: &Row) -> bool {
+    a.club == b.club
+        && a.setup.same_as(&b.setup)
+        && a.from == b.from
+        && a.sit == b.sit
+        && a.onto == b.onto
+        && format!("{:.2}", a.stimp_m) == format!("{:.2}", b.stimp_m)
+        && format!("{:.1}", a.receiver_m) == format!("{:.1}", b.receiver_m)
+}

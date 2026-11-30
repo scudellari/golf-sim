@@ -25,12 +25,16 @@
 //! line is below the club's launch, and the ball has room behind it for the strike. A buried lie or
 //! no such club calls for a wedge out, at the target or, when the caddie may choose, to playable
 //! ground. Failing a wedge, the sand wedge's face opens and splashes over the lowest lip.
+//!
+//! The caddie (`advise`) plans with the same rules from estimates: his read of the target and the
+//! player's yardage chart in place of the stroke played to rest. He putts from the fringe by a
+//! rule, because he does not play the putt to see whether it gets there.
 
 use std::collections::BTreeMap;
 
 use golf_sim_base::{
     ClubId, Real, Seed, Surface, Vec2, Vec3, fm,
-    num::{clampf, deg_to_rad, roundi, snappedf},
+    num::{clampf, deg_to_rad, inverse_lerp, lerpf, roundi, snappedf},
     sort::sort_custom,
 };
 use golf_sim_conditions::{
@@ -42,8 +46,10 @@ use golf_sim_physics::{facade as sim, samplers::GroundSampler, values::EndReason
 use crate::{
     address::{Address, Setting},
     bag::{self, Group},
-    caddie::{self, Escape, SPLASH_RANGE_M, ShotKind, is_equal_approx},
-    chart,
+    caddie::{
+        self, CaddieRead, Escape, FRINGE_PUTT_M, SPLASH_RANGE_M, ShotKind, Term, is_equal_approx,
+    },
+    chart::{self, Chart, MARKS, Row},
     delivery::{DeliveryInput, speed_fraction},
     stroke::{self, StrokeInput},
     tuning as t,
@@ -222,8 +228,8 @@ pub struct ShotPlan {
     pub escape: Escape,
 }
 
-/// One stroke the plan played: its club, shot type and fitted setup, and where it landed and came
-/// to rest along the aim.
+/// One stroke the plan played, or the caddie read from the chart: its club, shot type and fitted
+/// setup, and where it landed and came to rest along the aim.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Try {
     pub club: ClubId,
@@ -237,8 +243,28 @@ pub struct Try {
 
 /// The plan for `ask`, and every stroke it played on the way, in order.
 pub fn plan(ask: &Ask<'_, '_>) -> (ShotPlan, Vec<Try>) {
-    let (plan, tries, _) = run(ask, None);
+    let (plan, tries, _, _) = run(ask, None, None);
     (plan, tries)
+}
+
+/// The caddie's plan for `ask`: the same planner, but every distance comes from his read of the
+/// stroke and the player's `chart`, and no stroke of the day is played. It returns the plan, every
+/// stroke it read or played on the way, in order, and the read the plan carries. A stroke read
+/// from the chart comes after the chart marks it played.
+pub fn advise(ask: &Ask<'_, '_>, chart: &mut Chart) -> (ShotPlan, Vec<Try>, CaddieRead) {
+    let read = caddie::read(ask.world, &ask.lie, ask.aim, ask.target, &Term::ALL, None);
+    let caddie = Caddie {
+        chart,
+        read,
+        shot_reads: Vec::new(),
+        sand_escape: false,
+    };
+    let (plan, tries, _, read) = run(ask, None, Some(caddie));
+    (
+        plan,
+        tries,
+        read.expect("an advised plan carries the caddie's read"),
+    )
 }
 
 /// A replay asked the planner for a stroke that `strokes` does not hold next.
@@ -252,7 +278,7 @@ pub struct Diverged {
 /// planner asks for, in order, must be the given stroke's club and setup, and rests where that
 /// one did. It checks the planner's choices apart from the physics of the strokes it plays.
 pub fn replay(ask: &Ask<'_, '_>, strokes: &[Try]) -> Result<(ShotPlan, Vec<Try>), Diverged> {
-    let (plan, tries, diverged) = run(ask, Some(strokes));
+    let (plan, tries, diverged, _) = run(ask, Some(strokes), None);
     match diverged {
         Some(at) => Err(Diverged { at }),
         None if tries.len() != strokes.len() => Err(Diverged { at: tries.len() }),
@@ -260,9 +286,10 @@ pub fn replay(ask: &Ask<'_, '_>, strokes: &[Try]) -> Result<(ShotPlan, Vec<Try>)
     }
 }
 
-type Run = (ShotPlan, Vec<Try>, Option<usize>);
+/// The plan, its strokes, where a replay diverged, and the caddie's read of the plan's shot.
+type Run = (ShotPlan, Vec<Try>, Option<usize>, Option<CaddieRead>);
 
-fn run(ask: &Ask<'_, '_>, strokes: Option<&[Try]>) -> Run {
+fn run(ask: &Ask<'_, '_>, strokes: Option<&[Try]>, caddie: Option<Caddie<'_>>) -> Run {
     let mut planner = Planner {
         ask,
         aim: ask.aim,
@@ -270,15 +297,72 @@ fn run(ask: &Ask<'_, '_>, strokes: Option<&[Try]>) -> Run {
         strokes,
         diverged: None,
         tries: Vec::new(),
+        caddie,
     };
     let mut plan = planner.plan();
     if !plan.target.is_finite() {
         plan.target = ask.target;
     }
-    (plan, planner.tries, planner.diverged)
+    let read = planner
+        .caddie
+        .as_mut()
+        .map(|caddie| caddie.read_for(ask, ask.aim, ask.target, plan.kind));
+    (plan, planner.tries, planner.diverged, read)
 }
 
-struct Planner<'p, 'a, 'w> {
+/// The caddie's side of a plan: the player's chart, and his read of the stroke in play.
+struct Caddie<'c> {
+    chart: &'c mut Chart,
+    /// The read to the target in play, made before a shot type is chosen.
+    read: CaddieRead,
+    /// The reads of the shot types that read their own lie, each made the first time it is needed.
+    shot_reads: Vec<(ShotKind, CaddieRead)>,
+    /// A wedge or splash out of the sand to a way out, which reads the sand.
+    sand_escape: bool,
+}
+
+impl Caddie<'_> {
+    /// The read a stroke of `kind` goes by. From the sand, and for a chip or pitch from the short
+    /// rough, it is a read of that shot, or of a splash for a sand escape from a lie that is not
+    /// buried; otherwise the read made before the shot was chosen.
+    fn read_for(
+        &mut self,
+        ask: &Ask<'_, '_>,
+        aim: Vec3,
+        target: Vec3,
+        kind: ShotKind,
+    ) -> CaddieRead {
+        let lie = &ask.lie;
+        if lie.surface != Surface::Bunker
+            && !caddie::short_grass_shot(lie.surface, self.read.measured_m, Some(kind))
+        {
+            return self.read.clone();
+        }
+        let read_kind = if self.sand_escape && lie.sit != Sit::Down {
+            ShotKind::Bunker
+        } else {
+            kind
+        };
+        if let Some((_, read)) = self.shot_reads.iter().find(|(at, _)| *at == read_kind) {
+            return read.clone();
+        }
+        let read = caddie::read(ask.world, lie, aim, target, &Term::ALL, Some(read_kind));
+        self.shot_reads.push((read_kind, read.clone()));
+        read
+    }
+}
+
+/// The level practice ground a chart row is played on: a lie of `from` onto ground of `onto` with
+/// a green speed, starting `receiver_m` ahead.
+struct Level {
+    from: Surface,
+    sit: Sit,
+    onto: Surface,
+    stimp_m: Real,
+    receiver_m: Real,
+}
+
+struct Planner<'p, 'a, 'w, 'c> {
     ask: &'p Ask<'a, 'w>,
     /// The aim and target in play: the ask's, or a hack-out's toward the ground it goes to.
     aim: Vec3,
@@ -288,9 +372,11 @@ struct Planner<'p, 'a, 'w> {
     /// The index of the first stroke a replay asked for that was not the given one.
     diverged: Option<usize>,
     tries: Vec<Try>,
+    /// The caddie's chart and read, for a plan without strokes of the day.
+    caddie: Option<Caddie<'c>>,
 }
 
-impl Planner<'_, '_, '_> {
+impl Planner<'_, '_, '_, '_> {
     fn plan(&mut self) -> ShotPlan {
         let ask = self.ask;
         let spot = ask.lie.spot;
@@ -300,7 +386,13 @@ impl Planner<'_, '_, '_> {
         if surface == Surface::Green || (surface == Surface::Fringe && on_green) {
             let putt = self.putt(distance);
             // The fringe's longer grass can stop a putt short, and then the ball is chipped.
-            if surface == Surface::Green || putt.finish_m >= distance * (1.0 - FIT_SHARE) {
+            // The caddie does not play the putt to see; he putts through a short enough fringe.
+            let gets_there = if self.caddie.is_some() {
+                self.short_of_green(distance) <= FRINGE_PUTT_M
+            } else {
+                putt.finish_m >= distance * (1.0 - FIT_SHARE)
+            };
+            if surface == Surface::Green || gets_there {
                 return putt;
             }
         }
@@ -432,7 +524,9 @@ impl Planner<'_, '_, '_> {
         let mut plan = self.fitted(ShotKind::Full, club, &stock, distance, distance, first);
         if club == ClubId::SandWedge && plan.address.swing_length < NEAR_FULL {
             let pitch = self.pitch_setup(ClubId::SandWedge);
-            if first_address.is_none_or(|first| !pitch.same_as(&first)) {
+            let charted_rough = self.caddie.is_some()
+                && caddie::short_grass_shot(self.ask.lie.surface, distance, Some(ShotKind::Pitch));
+            if first_address.is_none_or(|first| !pitch.same_as(&first)) || charted_rough {
                 plan = self.fitted(
                     ShotKind::Pitch,
                     ClubId::SandWedge,
@@ -503,12 +597,19 @@ impl Planner<'_, '_, '_> {
         let mut short: Option<Try> = None;
         let mut long: Option<Try> = None;
         let mut exponent: Real = 2.0;
+        // The caddie reads a chip or pitch from the short rough off the same grass, where a short
+        // swing can go nowhere. He then splits the difference with a longer swing he has read,
+        // where a played fit stops.
+        // A chip or pitch fit aims at the target itself, so `want_m` is its distance.
+        let charted_rough = self.caddie.is_some()
+            && caddie::short_grass_shot(self.ask.lie.surface, want_m, Some(kind));
         let off = |played: &Try| (played.finish_m - want_m).abs();
         for k in 0..FIT_TRIES {
             if off(&last) < off(&nearest) {
                 nearest = last.clone();
             }
-            if last.playable_rest
+            // The caddie's estimates know nothing of where a ball rests, so he takes the nearest.
+            if (last.playable_rest || self.caddie.is_some())
                 && nearest_playable
                     .as_ref()
                     .is_none_or(|kept| off(&last) < off(kept))
@@ -530,7 +631,10 @@ impl Planner<'_, '_, '_> {
             {
                 long = Some(last.clone());
             }
-            if close(&last, want_m) || last.finish_m <= 0.0 || k == FIT_TRIES - 1 {
+            if close(&last, want_m)
+                || (last.finish_m <= 0.0 && (!charted_rough || long.is_none()))
+                || k == FIT_TRIES - 1
+            {
                 break;
             }
             let speed = speed_fraction(length, putter);
@@ -604,7 +708,7 @@ impl Planner<'_, '_, '_> {
                 match self.full_or_pitch(distance, &clubs, Some(face)) {
                     Pick::Plan(plan) => return plan,
                     // No club reaches. The farthest is swung in full only when it gets out.
-                    Pick::Farthest(club, full) if full.playable_rest => {
+                    Pick::Farthest(club, full) if full.playable_rest || self.caddie.is_some() => {
                         return plan_from(ShotKind::Full, club, &full, distance);
                     }
                     Pick::Farthest(..) => {}
@@ -650,8 +754,26 @@ impl Planner<'_, '_, '_> {
     }
 
     /// Where `setup` comes to rest from level sand of the ball's sit onto level fairway, which
-    /// bounds the search for a way out.
-    fn sand_reach(&mut self, club: ClubId, setup: &Address) -> Real {
+    /// bounds the search for a way out. The caddie reads it from the chart, and a buried wedge as
+    /// a share of its fairway yardage.
+    fn sand_reach(&mut self, club: ClubId, setup: &Address, kind: ShotKind) -> Real {
+        let sit = self.ask.lie.sit;
+        if self.caddie.is_some() {
+            let onto_fairway = |from, sit| Level {
+                from,
+                sit,
+                onto: Surface::Fairway,
+                stimp_m: 0.0,
+                receiver_m: chart::RECEIVER_M,
+            };
+            return if sit == Sit::Down && kind == ShotKind::Full {
+                let level = onto_fairway(Surface::Fairway, Sit::Normal);
+                self.yardage(club, setup, level).finish_m * caddie::BURIED_SAND_SHARE
+            } else {
+                let level = onto_fairway(Surface::Bunker, sit);
+                self.yardage(club, setup, level).finish_m
+            };
+        }
         let (world, lie) = chart::level(
             Surface::Bunker,
             self.ask.lie.sit,
@@ -674,7 +796,7 @@ impl Planner<'_, '_, '_> {
         for club in HACK_CLUBS {
             let setup = self.stock(club).with_value(Setting::SwingLength, 1.0);
             let limit = self.clears(club);
-            let reach = self.sand_reach(club, &setup);
+            let reach = self.sand_reach(club, &setup, ShotKind::Full);
             if face <= limit && (!choose || distance <= reach) {
                 let fit = self.fit(ShotKind::Full, club, &setup, distance, None, HACK_MIN_SWING);
                 let kept = if choose {
@@ -696,7 +818,7 @@ impl Planner<'_, '_, '_> {
                 let least = setup
                     .clone()
                     .with_value(Setting::SwingLength, HACK_MIN_SWING);
-                let shortest = self.sand_reach(club, &least);
+                let shortest = self.sand_reach(club, &least, ShotKind::Full);
                 let lines = SandLines {
                     faces: &mut faces,
                     limit,
@@ -734,12 +856,12 @@ impl Planner<'_, '_, '_> {
             );
             return plan_from(ShotKind::Bunker, ClubId::SandWedge, &fit.nearest, distance);
         }
-        let reach = self.sand_reach(ClubId::SandWedge, &splash);
+        let reach = self.sand_reach(ClubId::SandWedge, &splash, ShotKind::Bunker);
         // The splash needs speed to keep the open face's launch above the lip.
         let least = splash
             .clone()
             .with_value(Setting::SwingLength, HACK_MIN_SWING);
-        let shortest = self.sand_reach(ClubId::SandWedge, &least);
+        let shortest = self.sand_reach(ClubId::SandWedge, &least, ShotKind::Bunker);
         let lines = SandLines {
             faces: &mut faces,
             limit: Real::INFINITY,
@@ -793,6 +915,9 @@ impl Planner<'_, '_, '_> {
             let point = exit.line.point;
             let distance = flat(point, spot);
             let fit = self.turned_to(point, |planner| {
+                if let Some(caddie) = planner.caddie.as_mut() {
+                    caddie.sand_escape = true;
+                }
                 planner.fit(kind, exit.club, &exit.setup, distance, None, HACK_MIN_SWING)
             });
             if let Some(played) = fit.nearest_playable {
@@ -864,7 +989,21 @@ impl Planner<'_, '_, '_> {
         let to = point - self.ask.lie.spot;
         self.aim = Vec3::new(to.x, 0.0, to.z).normalized();
         self.target = point;
+        let ask = self.ask;
+        // The caddie reads the turned stroke afresh, as a new ask does.
+        let read = self.caddie.as_mut().map(|caddie| {
+            let turned = caddie::read(ask.world, &ask.lie, self.aim, point, &Term::ALL, None);
+            (
+                std::mem::replace(&mut caddie.read, turned),
+                std::mem::take(&mut caddie.shot_reads),
+                std::mem::replace(&mut caddie.sand_escape, false),
+            )
+        });
         let result = then(self);
+        if let (Some(caddie), Some((read, shot_reads, sand_escape))) = (self.caddie.as_mut(), read)
+        {
+            (caddie.read, caddie.shot_reads, caddie.sand_escape) = (read, shot_reads, sand_escape);
+        }
         (self.aim, self.target) = (aim, target);
         result
     }
@@ -1077,10 +1216,146 @@ impl Planner<'_, '_, '_> {
         plan_from(ShotKind::Full, club, &fit.nearest, distance)
     }
 
-    /// A centred, on-time swing with this setup from the ball, along the aim in play.
+    /// A centred, on-time swing with this setup from the ball, along the aim in play. The caddie
+    /// reads it from the chart instead.
     fn play(&mut self, club: ClubId, address: &Address, kind: ShotKind) -> Try {
+        if self.caddie.is_some() {
+            let estimate = self.estimate(club, address, kind);
+            self.tries.push(estimate.clone());
+            return estimate;
+        }
         let ask = self.ask;
         self.play_on(ask.world, ask.lie, self.aim, club, address, kind)
+    }
+
+    /// Where the caddie expects the stroke to rest and land: the chart's yardage for the setup,
+    /// from the nearest level lie onto the target's kind of ground, shortened by his read. A
+    /// target that plays 10% long is reached by the swing that goes 10% farther on the level.
+    fn estimate(&mut self, club: ClubId, address: &Address, kind: ShotKind) -> Try {
+        let ask = self.ask;
+        let (aim, target) = (self.aim, self.target);
+        let caddie = self.caddie.as_mut().expect("an estimate is the caddie's");
+        let sand_escape = caddie.sand_escape;
+        let read = caddie.read_for(ask, aim, target, kind);
+        let lie = ask.lie;
+        let putter = bag::group(club) == Group::Putter;
+        let rough_shot = caddie::short_grass_shot(lie.surface, read.measured_m, Some(kind));
+        let putt_through = putter && lie.surface != Surface::Green;
+        let (mut from, mut sit, mut keep) = (Surface::Fairway, Sit::Normal, 1.0);
+        if lie.is_teed() {
+            from = Surface::Tee;
+        } else if putt_through
+            || (!putter
+                && (kind == ShotKind::Bunker
+                    || rough_shot
+                    || (sand_escape && lie.sit != Sit::Down)))
+        {
+            (from, sit) = (lie.surface, lie.sit);
+        } else if putter {
+            from = Surface::Green;
+        } else if lie.surface == Surface::Bunker && lie.sit == Sit::Down {
+            keep = caddie::BURIED_SAND_SHARE;
+        }
+        let at_target = ask.world.ground().sample_ground(target.x, target.z);
+        let mut onto = if at_target.surface == Surface::Green {
+            Surface::Green
+        } else {
+            Surface::Fairway
+        };
+        let mut receiver_m = chart::RECEIVER_M;
+        if rough_shot && kind == ShotKind::Pitch {
+            // A short pitch can die on its first bounce. Fit its roll on the same grass.
+            onto = from;
+        } else if rough_shot || putt_through {
+            // A chip, or a putt from off the green, counts green roll only from the green's edge.
+            receiver_m = self.short_of_green(read.measured_m);
+        }
+        let stimp_m = if onto == Surface::Green {
+            snappedf(at_target.green_speed_m, 0.05)
+        } else {
+            0.0
+        };
+        let level = Level {
+            from,
+            sit,
+            onto,
+            stimp_m,
+            receiver_m,
+        };
+        let mut estimate = self.yardage(club, address, level);
+        let scale = if read.plays_like_m > 0.0 {
+            read.measured_m / read.plays_like_m
+        } else {
+            1.0
+        };
+        estimate.kind = kind;
+        estimate.finish_m *= scale * keep;
+        estimate.carry_m *= scale * keep;
+        estimate
+    }
+
+    /// The chart's yardage for `address`, read between its two marks either side of the swing
+    /// length, each played the first time it is read.
+    fn yardage(&mut self, club: ClubId, address: &Address, level: Level) -> Try {
+        let fitted = address.clone().fit(club);
+        let row = Row {
+            club,
+            setup: fitted.clone().with_value(Setting::SwingLength, 1.0),
+            from: level.from,
+            sit: level.sit,
+            onto: level.onto,
+            stimp_m: level.stimp_m,
+            receiver_m: level.receiver_m,
+        };
+        let [low, high] = Setting::SwingLength.range(club);
+        let length = fitted.swing_length;
+        let (mut below, mut above) = (low, high);
+        for mark in MARKS {
+            if mark > low && mark <= length {
+                below = mark;
+            }
+            if mark >= length && mark < above {
+                above = mark;
+            }
+        }
+        let lo = self.chart_mark(&row, below);
+        let hi = self.chart_mark(&row, above);
+        let share = if above > below {
+            inverse_lerp(below, above, length)
+        } else {
+            0.0
+        };
+        Try {
+            club,
+            kind: ShotKind::Full,
+            address: fitted,
+            finish_m: lerpf(lo.0, hi.0, share),
+            carry_m: lerpf(lo.1, hi.1, share),
+            playable_rest: false,
+        }
+    }
+
+    /// Where `row`'s setup at `mark` rests and lands in still standard air on its level ground,
+    /// played once and then kept in the chart.
+    fn chart_mark(&mut self, row: &Row, mark: Real) -> (Real, Real) {
+        let caddie = self.caddie.as_ref().expect("a chart mark is the caddie's");
+        if let Some(kept) = caddie.chart.get(row, mark) {
+            return kept;
+        }
+        let (world, lie) = chart::level(row.from, row.sit, row.onto, row.stimp_m, row.receiver_m);
+        let setup = row.setup.clone().with_value(Setting::SwingLength, mark);
+        let played = self.play_on(
+            &world,
+            lie,
+            chart::LEVEL_AIM,
+            row.club,
+            &setup,
+            ShotKind::Full,
+        );
+        let values = (played.finish_m, played.carry_m);
+        let caddie = self.caddie.as_mut().expect("a chart mark is the caddie's");
+        caddie.chart.insert(row, mark, values);
+        values
     }
 
     /// A centred, on-time swing with this setup from `lie` in `world` along `aim`, played to rest

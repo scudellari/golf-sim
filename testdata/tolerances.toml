@@ -57,17 +57,20 @@ rel = 1e-5
 f32_steps = 8
 discrete_share = 0.0
 
-# The caddie's read and line, and the yardage chart marks a call added. A mark is a whole
-# nominal stroke to rest on level ground; the public marks agree within 3e-4 m.
+# The caddie's read and line, his plan and the strokes it read or played, and the yardage chart
+# marks a call added. A mark is a whole nominal stroke to rest on level ground; the public marks
+# agree within 3e-4 m. The plan reads its distances between marks, so they take the marks' bounds,
+# and so does a splash out that is planned to its reach.
 ["stroke/advise"]
 abs = 1e-6
 rel = 1e-5
 f32_steps = 8
 discrete_share = 0.0
-fields = { "chart[*].finish_m" = { abs = 1e-3 }, "chart[*].carry_m" = { abs = 1e-3 } }
+fields = { "chart[*].finish_m" = { abs = 1e-3 }, "chart[*].carry_m" = { abs = 1e-3 }, "plan.target_m" = { abs = 1e-3 }, "plan.target" = { abs = 1e-3 }, "plan.finish_m" = { abs = 1e-3 }, "plan.carry_m" = { abs = 1e-3 }, "plan.tries[*].finish_m" = { abs = 1e-3 }, "plan.tries[*].carry_m" = { abs = 1e-3 } }
 
 # The caddie's plan through the physics and every stroke it played, in order. Each stroke is a
 # whole nominal stroke to rest on the course, so its rest and carry take the stroke layer's bounds.
+# The planned target is a point, so its bounds scale with its largest component.
 ["stroke/plan"]
 abs = 1e-6
 rel = 1e-5

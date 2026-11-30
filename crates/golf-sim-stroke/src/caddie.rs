@@ -56,7 +56,11 @@ const HACK_SHARE: [[Real; 3]; 2] = [[0.65, 0.65, 0.55], [0.35, 0.35, 0.3]];
 /// A stand at least this dense reads as thick.
 const THICK_DENSITY: Real = 0.45;
 /// From the fringe the caddie putts when no more fringe than this lies before the green.
-const FRINGE_PUTT_M: Real = 1.0;
+pub const FRINGE_PUTT_M: Real = 1.0;
+/// The share of a wedge's fairway yardage the caddie counts on from a buried lie in the sand. A
+/// full wedge from 12 mm down in level sand carried about 34% (sand wedge) or 37% (lob wedge) of
+/// its fairway carry, and he rounds down so the wedge he plans gets out.
+pub const BURIED_SAND_SHARE: Real = 0.30;
 /// A read from this far out is rounded to 5 yd, and one nearer to the yard.
 const FAR_M: Real = 50.0 * YARD;
 /// A chip or pitch from short grass inside this distance reads no lie.
