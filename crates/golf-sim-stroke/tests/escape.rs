@@ -1,0 +1,648 @@
+//! Plans out of sand and heavy grass on sloped practice planes, against the reference planner's
+//! plans and strokes for the same ground. The recorded cases do not reach a way out of the sand,
+//! nor a line out of heavy grass that the room either side decides, so these scenarios do: wedges
+//! whose every line rolls back into the sand or into water, splashes over the lowest face, a
+//! buried ball whose wedge reaches the target, a wedge out past a strip of sand, and a hack-out
+//! that passes up a narrow strip. Each try must make the same choice, and rest within the stroke
+//! layer's 0.05 m and land within its 0.1 m.
+
+use golf_sim_base::{ClubId, Real, Surface, Vec2, Vec3};
+use golf_sim_conditions::{
+    lies::{BallLie, Sit},
+    world::World,
+};
+use golf_sim_physics::{
+    facade::standard_air,
+    plane::{ConstantAir, PlaneGround},
+    samplers::GroundSample,
+};
+use golf_sim_stroke::{
+    caddie::{Escape, ShotKind},
+    plan::{self, Ask},
+};
+
+const REST_M: Real = 0.05;
+const CARRY_M: Real = 0.1;
+
+struct Scenario {
+    name: &'static str,
+    /// The ground at the ball, and of the plane.
+    lie: Surface,
+    /// The sand rises at this grade toward `uphill`, as (x, z).
+    grade: Real,
+    uphill: [Real; 2],
+    /// Rectangles of other ground, as [min x, min z, max x, max z].
+    patches: &'static [([Real; 4], Surface)],
+    sit: Sit,
+    /// The target's x and z, on the plane.
+    target: [Real; 2],
+    choose_way_out: bool,
+    kind: ShotKind,
+    club: ClubId,
+    swing_length: Real,
+    finish_m: Real,
+    planned_to: [Real; 3],
+    escape: Escape,
+    /// Each stroke played: club, shot type, swing length, face, rest and landing along the aim,
+    /// and whether it rested on playable ground.
+    tries: &'static [(ClubId, ShotKind, Real, Real, Real, Real, bool)],
+}
+
+/// The reference planner's plans from a ball at the origin aimed along -z, with the player's
+/// Stocks and slots untuned.
+#[rustfmt::skip]
+const SCENARIOS: &[Scenario] = &[
+    Scenario {
+        name: "wedge_out_sideways",
+        lie: Surface::Bunker,
+        grade: 1.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-500.0, -500.0, -6.0, 500.0], Surface::Fairway)],
+        sit: Sit::Normal,
+        target: [0.0, -150.0],
+        choose_way_out: true,
+        kind: ShotKind::Bunker,
+        club: ClubId::SandWedge,
+        swing_length: 1.0,
+        finish_m: 34.8046264648438,
+        planned_to: [43.1365699768066, -1.88555941349478e-06, 1.88555941349478e-06],
+        escape: Escape::NoWayOut { toward: Surface::Bunker, in_penalty_area: false },
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 69.1766815185547, 63.4544792175293, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 54.2578430175781, 46.0431442260742, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 57.7305145263672, 52.0933837890625, true),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 45.5186347961426, 37.9166030883789, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, -125.058471679688, 40.1323509216309, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, -129.493041992188, 33.6059684753418, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, -29.6743774414062, 43.041919708252, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, -22.9960403442383, 51.3323020935059, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 78.1120986938477, 54.9595260620117, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 68.7914962768555, 39.9895324707031, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 88.0339126586914, 65.5470275878906, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 76.6867904663086, 47.4426651000977, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.174532925199433, 43.1365699768066, 38.7793045043945, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.174532925199433, 34.5149307250977, 29.0904083251953, true),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 75.735221862793, 41.7705574035645, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 0.8, 0.174532925199433, 65.5353546142578, 30.7148590087891, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -31.2155227661133, 33.3756141662598, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -132.080520629883, 26.5471000671387, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -223.800170898438, 21.8571071624756, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -304.995971679688, 19.2003326416016, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -16.0117130279541, Real::NAN, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -422.863250732422, 20.7979335784912, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -487.759796142578, 8.97636318206787, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -17.7398738861084, 4.62835550308228, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 34.8046264648438, 40.6911582946777, false),
+        ],
+    },
+    Scenario {
+        name: "splash_up_the_face",
+        lie: Surface::Bunker,
+        grade: 1.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-500.0, -500.0, 500.0, -8.0], Surface::Fairway)],
+        sit: Sit::Normal,
+        target: [60.0, -150.0],
+        choose_way_out: true,
+        kind: ShotKind::Bunker,
+        club: ClubId::SandWedge,
+        swing_length: 1.0,
+        finish_m: 34.8046264648438,
+        planned_to: [43.1365699768066, -1.88555941349478e-06, 1.88555941349478e-06],
+        escape: Escape::NoWayOut { toward: Surface::Bunker, in_penalty_area: false },
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 69.1766815185547, 63.4544792175293, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 54.2578430175781, 46.0431442260742, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 57.7305145263672, 52.0933837890625, true),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 45.5186347961426, 37.9166030883789, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 27.974401473999, 40.1323509216309, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 22.2115058898926, 33.6059684753418, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 43.085823059082, 51.3322868347168, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 35.5217819213867, 43.041919708252, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 22.2115058898926, 33.6059684753418, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 27.974401473999, 40.1323509216309, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 43.085823059082, 51.3322868347168, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 35.5217819213867, 43.041919708252, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.174532925199433, 43.1365699768066, 38.7793045043945, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.174532925199433, 34.5149307250977, 29.0904083251953, true),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 9.0984354019165, 22.2401809692383, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 14.4798450469971, 26.5471000671387, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 0.437228202819824, 17.4093132019043, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 4.84996223449707, 21.8571071624756, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -6.72562408447266, 13.8605175018311, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -2.78834342956543, 19.2003326416016, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -16.0117130279541, Real::NAN, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -16.0117130279541, Real::NAN, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -4.86947154998779, 20.3876037597656, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -3.09768009185791, 20.7979335784912, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -15.2743072509766, 8.04951000213623, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -14.0786228179932, 8.97636318206787, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -18.1836624145508, 3.99254488945007, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -17.7398738861084, 4.62835550308228, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -18.9250621795654, 2.10807275772095, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 34.8046264648438, 40.6911582946777, false),
+        ],
+    },
+    Scenario {
+        name: "no_playable_ground",
+        lie: Surface::Bunker,
+        grade: 1.0,
+        uphill: [0.0, -1.0],
+        patches: &[],
+        sit: Sit::Normal,
+        target: [0.0, -150.0],
+        choose_way_out: true,
+        kind: ShotKind::Bunker,
+        club: ClubId::SandWedge,
+        swing_length: 1.0,
+        finish_m: 34.8046264648438,
+        planned_to: [43.1365699768066, -1.88555941349478e-06, 1.88555941349478e-06],
+        escape: Escape::NoWayOut { toward: Surface::Bunker, in_penalty_area: false },
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 69.1766815185547, 63.4544792175293, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 54.2578430175781, 46.0431442260742, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 57.7305145263672, 52.0933837890625, true),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 45.5186347961426, 37.9166030883789, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.174532925199433, 43.1365699768066, 38.7793045043945, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.174532925199433, 34.5149307250977, 29.0904083251953, true),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 34.8046264648438, 40.6911582946777, false),
+        ],
+    },
+    Scenario {
+        name: "buried_to_the_target",
+        lie: Surface::Bunker,
+        grade: 0.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-500.0, -500.0, 500.0, -5.0], Surface::Fairway)],
+        sit: Sit::Down,
+        target: [0.0, -60.0],
+        choose_way_out: true,
+        kind: ShotKind::Full,
+        club: ClubId::SandWedge,
+        swing_length: 0.8,
+        finish_m: 35.7787284851074,
+        planned_to: [0.0, 0.0, -36.0],
+        escape: Escape::HackOut { to: Surface::Fairway },
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 44.5691261291504, 28.5687274932861, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 35.7787284851074, 20.8460597991943, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.9495468139648, 26.6323013305664, true),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 32.5918579101562, 19.4692401885986, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 44.5691261291504, 28.5687274932861, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.87, 0.0, 38.8639488220215, 23.4610786437988, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 35.7787284851074, 20.8460597991943, true),
+        ],
+    },
+    Scenario {
+        name: "player_chose_uphill",
+        lie: Surface::Bunker,
+        grade: 1.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-500.0, -500.0, 500.0, -8.0], Surface::Fairway)],
+        sit: Sit::Normal,
+        target: [0.0, -80.0],
+        choose_way_out: false,
+        kind: ShotKind::Bunker,
+        club: ClubId::SandWedge,
+        swing_length: 1.0,
+        finish_m: -18.9250621795654,
+        planned_to: [0.0, 80.0, -80.0],
+        escape: Escape::None,
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 69.1766815185547, 63.4544792175293, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 57.7305145263672, 52.0933837890625, true),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, -18.9250621795654, 2.10807275772095, false),
+        ],
+    },
+    Scenario {
+        name: "buried_splash_into_a_band",
+        lie: Surface::Bunker,
+        grade: 0.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-500.0, -30.0, 500.0, -18.0], Surface::Fairway), ([-500.0, -500.0, 500.0, -30.5], Surface::Water)],
+        sit: Sit::Down,
+        target: [0.0, -150.0],
+        choose_way_out: true,
+        kind: ShotKind::Full,
+        club: ClubId::SandWedge,
+        swing_length: 0.87,
+        finish_m: 23.9693031311035,
+        planned_to: [23.1403522491455, 0.0, -27.577600479126],
+        escape: Escape::HackOut { to: Surface::Fairway },
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 44.5691261291504, 28.5687274932861, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 35.7787284851074, 20.8460597991943, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.9495468139648, 26.6323013305664, true),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 32.5918579101562, 19.4692401885986, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 32.1831169128418, 28.5687274932861, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.96, 0.0, 30.5239963531494, 26.9553394317627, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.95, 0.0, 30.3573913574219, 26.558012008667, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 31.4703769683838, 26.6323013305664, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.97, 0.0, 30.6541633605957, 25.5177841186523, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.95, 0.0, 30.654016494751, 24.7840270996094, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.93, 0.0, 30.5108242034912, 24.0558376312256, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.9, 0.0, 30.503454208374, 22.9741554260254, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.87, 0.0, 30.5031757354736, 21.9059715270996, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.85, 0.0, 30.5005683898926, 21.20139503479, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.83, 0.0, 30.5006580352783, 20.5033111572266, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 31.4703750610352, 26.6322956085205, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.97, 0.0, 31.2269744873047, 25.5177707672119, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.91, 0.0, 30.9787158966064, 23.3332614898682, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.86, 0.0, 30.9757270812988, 21.5529365539551, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.81, 0.0, 30.9032459259033, 19.8121452331543, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 30.8411197662354, 19.4692478179932, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 32.1831245422363, 28.568733215332, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.96, 0.0, 30.7678337097168, 26.9553489685059, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.94, 0.0, 31.4951972961426, 26.1630859375, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.87, 0.0, 30.9734745025635, 23.4610862731934, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.82, 0.0, 30.9774017333984, 21.5840740203857, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 30.9717254638672, 20.8460540771484, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 31.4703750610352, 26.6322956085205, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.97, 0.0, 31.2269744873047, 25.5177707672119, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.91, 0.0, 30.9787158966064, 23.3332614898682, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.86, 0.0, 30.9757270812988, 21.5529365539551, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.81, 0.0, 30.9032459259033, 19.8121452331543, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 30.8411197662354, 19.4692478179932, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 32.1831245422363, 28.568733215332, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.96, 0.0, 30.7678337097168, 26.9553489685059, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.94, 0.0, 31.4951972961426, 26.1630859375, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.87, 0.0, 30.9734745025635, 23.4610862731934, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.82, 0.0, 30.9774017333984, 21.5840740203857, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 30.9717254638672, 20.8460540771484, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 39.8206558227539, 28.5687351226807, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.94, 0.0, 39.6401824951172, 26.1630935668945, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 21.0256900787354, 20.8460636138916, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.87, 0.0, 23.9693031311035, 23.4610824584961, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.91, 0.0, 39.4361572265625, 24.99294090271, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.88, 0.0, 39.1957473754883, 23.8416690826416, false),
+        ],
+    },
+    Scenario {
+        name: "buried_direct",
+        lie: Surface::Bunker,
+        grade: 0.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-500.0, -500.0, 500.0, -5.0], Surface::Fairway)],
+        sit: Sit::Down,
+        target: [0.0, -40.0],
+        choose_way_out: true,
+        kind: ShotKind::Full,
+        club: ClubId::SandWedge,
+        swing_length: 0.9,
+        finish_m: 40.1782875061035,
+        planned_to: [0.0, 0.0, -40.0],
+        escape: Escape::None,
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Bunker, 0.7, 0.174532925199433, 22.1611003875732, 13.880560874939, true),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 33.3394737243652, 23.6796493530273, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 44.5691261291504, 28.5687274932861, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 44.5691261291504, 28.5687274932861, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.93, 0.0, 41.4904861450195, 25.7706146240234, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.9, 0.0, 40.1782875061035, 24.6076774597168, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 35.7787284851074, 20.8460597991943, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.9495468139648, 26.6323013305664, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.9495468139648, 26.6323013305664, true),
+            (ClubId::LobWedge, ShotKind::Full, 0.99, 0.0, 40.5426864624023, 26.2587814331055, true),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 32.5918579101562, 19.4692401885986, true),
+        ],
+    },
+    Scenario {
+        name: "band_for_the_splash",
+        lie: Surface::Bunker,
+        grade: 0.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-500.0, -26.0, 500.0, -16.0], Surface::Fairway), ([-500.0, -500.0, 500.0, -26.5], Surface::Water)],
+        sit: Sit::Down,
+        target: [0.0, -150.0],
+        choose_way_out: true,
+        kind: ShotKind::Full,
+        club: ClubId::LobWedge,
+        swing_length: 0.96,
+        finish_m: 39.3241119384766,
+        planned_to: [26.8115558624268, 0.0, -22.4975681304932],
+        escape: Escape::HackOut { to: Surface::Fairway },
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 44.5691261291504, 28.5687274932861, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 35.7787284851074, 20.8460597991943, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.9495468139648, 26.6323013305664, true),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 32.5918579101562, 19.4692401885986, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 28.5687274932861, 28.5687274932861, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.94, 0.0, 26.3531551361084, 26.1630802154541, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 26.6323013305664, 26.6323013305664, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.99, 0.0, 26.4033050537109, 26.2587814331055, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.97, 0.0, 28.7133235931396, 25.5177841186523, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.82, 0.0, 26.5079860687256, 20.156852722168, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 26.5050449371338, 19.4692401885986, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 31.4703788757324, 26.632303237915, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.97, 0.0, 30.6541519165039, 25.5177745819092, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.95, 0.0, 30.6539916992188, 24.784008026123, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.93, 0.0, 30.6046180725098, 24.0558319091797, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.9, 0.0, 30.6021156311035, 22.9741649627686, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.87, 0.0, 30.6065273284912, 21.9059734344482, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.84, 0.0, 30.6013488769531, 20.851505279541, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.81, 0.0, 30.5263824462891, 19.8121471405029, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 32.1831092834473, 28.568717956543, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.96, 0.0, 30.6287021636963, 26.9553489685059, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.94, 0.0, 31.4952030181885, 26.1630878448486, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.87, 0.0, 30.6110172271729, 23.461067199707, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.84, 0.0, 30.6011924743652, 22.3295345306396, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.81, 0.0, 30.6072616577148, 21.2141170501709, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 30.6022510528564, 20.8460521697998, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 31.4703788757324, 26.632303237915, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.97, 0.0, 30.6541519165039, 25.5177745819092, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.95, 0.0, 30.6539916992188, 24.784008026123, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.93, 0.0, 30.6046180725098, 24.0558319091797, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.9, 0.0, 30.6021156311035, 22.9741649627686, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.87, 0.0, 30.6065273284912, 21.9059734344482, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.84, 0.0, 30.6013488769531, 20.851505279541, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.81, 0.0, 30.5263824462891, 19.8121471405029, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 32.1831092834473, 28.568717956543, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.96, 0.0, 30.6287021636963, 26.9553489685059, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.94, 0.0, 31.4952030181885, 26.1630878448486, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.87, 0.0, 30.6110172271729, 23.461067199707, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.84, 0.0, 30.6011924743652, 22.3295345306396, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.81, 0.0, 30.6072616577148, 21.2141170501709, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 30.6022510528564, 20.8460521697998, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 28.7606506347656, 28.5687313079834, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 28.7606506347656, 28.5687313079834, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 26.7769107818604, 26.6323051452637, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 26.7769107818604, 26.6323051452637, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.5555267333984, 26.6323146820068, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.91, 0.0, 23.4758968353271, 23.3332767486572, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.96, 0.0, 39.3241119384766, 25.1501388549805, true),
+            (ClubId::LobWedge, ShotKind::Full, 0.93, 0.0, 24.1991577148438, 24.0558452606201, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.95, 0.0, 25.0458431243896, 24.7840194702148, true),
+        ],
+    },
+    Scenario {
+        name: "buried_direct_past_water",
+        lie: Surface::Bunker,
+        grade: 0.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-500.0, -40.2, 500.0, -5.0], Surface::Fairway), ([-500.0, -42.0, 500.0, -40.4], Surface::Water), ([-500.0, -500.0, 500.0, -42.2], Surface::Fairway)],
+        sit: Sit::Down,
+        target: [0.0, -40.0],
+        choose_way_out: true,
+        kind: ShotKind::Full,
+        club: ClubId::SandWedge,
+        swing_length: 0.8,
+        finish_m: 35.7787284851074,
+        planned_to: [0.0, 0.0, -36.0],
+        escape: Escape::HackOut { to: Surface::Fairway },
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Bunker, 0.7, 0.174532925199433, 22.1611003875732, 13.880560874939, true),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 33.3394737243652, 23.6796493530273, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 44.5691261291504, 28.5687274932861, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 40.4078102111816, 28.5687274932861, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 35.7787284851074, 20.8460597991943, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.9495468139648, 26.6323013305664, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.3543395996094, 26.6323013305664, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 32.5918579101562, 19.4692401885986, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 40.4078102111816, 28.5687274932861, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.93, 0.0, 40.4017448425293, 25.7706146240234, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 35.7787284851074, 20.8460597991943, true),
+        ],
+    },
+    Scenario {
+        name: "buried_direct_short_of_water",
+        lie: Surface::Bunker,
+        grade: 0.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-500.0, -39.0, 500.0, -5.0], Surface::Fairway), ([-500.0, -500.0, 500.0, -39.2], Surface::Water)],
+        sit: Sit::Down,
+        target: [0.0, -38.5],
+        choose_way_out: true,
+        kind: ShotKind::Full,
+        club: ClubId::SandWedge,
+        swing_length: 0.87,
+        finish_m: 38.8639488220215,
+        planned_to: [0.0, 0.0, -38.5],
+        escape: Escape::None,
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Bunker, 0.7, 0.174532925199433, 22.1611003875732, 13.880560874939, true),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 33.3394737243652, 23.6796493530273, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 44.5691261291504, 28.5687274932861, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 39.2095489501953, 28.5687274932861, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.99, 0.0, 39.2099571228027, 28.1619472503662, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.96, 0.0, 39.2022972106934, 26.9553394317627, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.93, 0.0, 39.2009010314941, 25.7706146240234, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.9, 0.0, 39.2014846801758, 24.6076774597168, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.87, 0.0, 38.8639488220215, 23.4610786437988, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 35.7787284851074, 20.8460597991943, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.9495468139648, 26.6323013305664, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 39.2037467956543, 26.6323013305664, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.99, 0.0, 39.2002601623535, 26.2587814331055, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.96, 0.0, 39.0724143981934, 25.1501197814941, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 32.5918579101562, 19.4692401885986, true),
+        ],
+    },
+    Scenario {
+        name: "buried_direct_in_a_gap",
+        lie: Surface::Bunker,
+        grade: 0.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-500.0, -40.5, 500.0, -5.0], Surface::Fairway), ([-500.0, -41.5, 500.0, -40.7], Surface::Water), ([-500.0, -500.0, 500.0, -41.7], Surface::Fairway)],
+        sit: Sit::Down,
+        target: [0.0, -40.0],
+        choose_way_out: true,
+        kind: ShotKind::Full,
+        club: ClubId::SandWedge,
+        swing_length: 0.9,
+        finish_m: 40.1782875061035,
+        planned_to: [0.0, 0.0, -40.0],
+        escape: Escape::None,
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Bunker, 0.7, 0.174532925199433, 22.1611003875732, 13.880560874939, true),
+            (ClubId::SandWedge, ShotKind::Bunker, 1.0, 0.174532925199433, 33.3394737243652, 23.6796493530273, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 44.5691261291504, 28.5687274932861, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 40.709644317627, 28.5687274932861, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.99, 0.0, 40.7076187133789, 28.1619472503662, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.96, 0.0, 40.7027702331543, 26.9553394317627, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.93, 0.0, 40.697566986084, 25.7706146240234, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.9, 0.0, 40.1782875061035, 24.6076774597168, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 35.7787284851074, 20.8460597991943, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.9495468139648, 26.6323013305664, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.597412109375, 26.6323013305664, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 32.5918579101562, 19.4692401885986, true),
+        ],
+    },
+    Scenario {
+        name: "buried_out_past_a_sand_strip",
+        lie: Surface::Bunker,
+        grade: 0.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-500.0, -29.6, 500.0, -5.0], Surface::Fairway), ([-500.0, -60.0, 500.0, -30.4], Surface::Fairway), ([-500.0, -500.0, 500.0, -60.5], Surface::Water)],
+        sit: Sit::Down,
+        target: [0.0, -150.0],
+        choose_way_out: true,
+        kind: ShotKind::Full,
+        club: ClubId::SandWedge,
+        swing_length: 0.89,
+        finish_m: 37.1483497619629,
+        planned_to: [6.25133419036865, 0.0, -35.4530792236328],
+        escape: Escape::HackOut { to: Surface::Fairway },
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 44.5691261291504, 28.5687274932861, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 35.7787284851074, 20.8460597991943, true),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 40.9495468139648, 26.6323013305664, true),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 32.5918579101562, 19.4692401885986, true),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 44.5691299438477, 28.568733215332, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.87, 0.0, 34.0474052429199, 23.4610862731934, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.9, 0.0, 40.178279876709, 24.6076717376709, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.89, 0.0, 37.1483497619629, 24.2239189147949, true),
+            (ClubId::SandWedge, ShotKind::Full, 0.88, 0.0, 33.9369659423828, 23.8416786193848, true),
+        ],
+    },
+    Scenario {
+        name: "heavy_grass_narrow_strip_or_wide_side",
+        lie: Surface::DeepRough,
+        grade: 0.0,
+        uphill: [0.0, -1.0],
+        patches: &[([-4.5, -120.0, 4.5, -10.0], Surface::Fairway), ([-300.0, -20.0, -15.0, 300.0], Surface::Fairway)],
+        sit: Sit::Normal,
+        target: [0.0, -200.0],
+        choose_way_out: true,
+        kind: ShotKind::Full,
+        club: ClubId::LobWedge,
+        swing_length: 0.81,
+        finish_m: 54.8287086486816,
+        planned_to: [-54.1644248962402, 0.0, -9.55065250396729],
+        escape: Escape::HackOut { to: Surface::Fairway },
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 81.7885513305664, 69.2330627441406, false),
+            (ClubId::SandWedge, ShotKind::Full, 0.8, 0.0, 63.7454109191895, 49.7153778076172, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 69.1161422729492, 57.2669258117676, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.8, 0.0, 54.1260147094727, 41.4416770935059, false),
+            (ClubId::SandWedge, ShotKind::Full, 1.0, 0.0, 81.7885665893555, 69.2330551147461, false),
+            (ClubId::LobWedge, ShotKind::Full, 1.0, 0.0, 69.1161422729492, 57.2669258117676, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.87, 0.0, 59.133472442627, 46.6649284362793, false),
+            (ClubId::LobWedge, ShotKind::Full, 0.81, 0.0, 54.8287086486816, 42.168815612793, false),
+        ],
+    },
+    Scenario {
+        name: "steep_side_splash_near",
+        lie: Surface::Bunker,
+        grade: 0.6,
+        uphill: [1.0, 0.0],
+        patches: &[([-500.0, -500.0, 500.0, -12.0], Surface::Green)],
+        sit: Sit::Normal,
+        target: [0.0, -30.0],
+        choose_way_out: true,
+        kind: ShotKind::Bunker,
+        club: ClubId::SandWedge,
+        swing_length: 0.44,
+        finish_m: 42.2818908691406,
+        planned_to: [0.0, 0.0, -30.0],
+        escape: Escape::None,
+        tries: &[
+            (ClubId::SandWedge, ShotKind::Bunker, 0.7, 0.174532925199433, 59.9374198913574, 23.4245338439941, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 0.42, 0.174532925199433, 11.705771446228, 11.7319097518921, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 0.6, 0.174532925199433, 53.687931060791, 19.0061225891113, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 0.48, 0.174532925199433, 45.2046737670898, 14.0408134460449, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 0.45, 0.174532925199433, 43.0172729492188, 12.8702783584595, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 0.44, 0.174532925199433, 42.2818908691406, 12.4869165420532, false),
+            (ClubId::SandWedge, ShotKind::Bunker, 0.43, 0.174532925199433, 14.9210891723633, 12.1074781417847, false),
+        ],
+    },
+
+];
+
+fn near(a: Real, b: Real, within: Real) -> bool {
+    (a.is_nan() && b.is_nan()) || (a - b).abs() <= within
+}
+
+#[test]
+fn plans_out_of_sand_and_heavy_grass_make_the_reference_choices_through_its_strokes() {
+    let mut failures = Vec::new();
+    for s in SCENARIOS {
+        let sample = |surface| GroundSample {
+            surface,
+            ..GroundSample::default()
+        };
+        let mut ground = PlaneGround::sloped(
+            sample(s.lie),
+            Vec3::new(s.uphill[0], 0.0, s.uphill[1]),
+            s.grade,
+        );
+        for &([min_x, min_z, max_x, max_z], surface) in s.patches {
+            ground.add_patch(
+                Vec2::new(min_x, min_z),
+                Vec2::new(max_x, max_z),
+                sample(surface),
+            );
+        }
+        let target = Vec3::new(
+            s.target[0],
+            ground.height_at(s.target[0], s.target[1]),
+            s.target[1],
+        );
+        let lie = BallLie::on(s.lie, s.sit, Vec3::ZERO);
+        let world = World::practice(ground, ConstantAir::new(standard_air()), lie, None, 0.0);
+        let ask = Ask {
+            world: &world,
+            lie,
+            aim: Vec3::new(0.0, 0.0, -1.0),
+            target,
+            stocks: Default::default(),
+            shots: Default::default(),
+            choose_way_out: s.choose_way_out,
+        };
+        let (made, tries) = plan::plan(&ask);
+        let mut fail = |what: String| failures.push(format!("{}: {what}", s.name));
+        if tries.len() != s.tries.len() {
+            fail(format!(
+                "{} tries, the reference {}",
+                tries.len(),
+                s.tries.len()
+            ));
+        }
+        for (at, (made, &(club, kind, length, face, finish, carry, playable))) in
+            tries.iter().zip(s.tries).enumerate()
+        {
+            let same_choice = made.club == club
+                && made.kind == kind
+                && near(made.address.swing_length, length, 1e-9)
+                && near(made.address.face_open_rad, face, 1e-9);
+            if !same_choice {
+                fail(format!(
+                    "try {at} is {:?} {:?} at {}, the reference {club:?} {kind:?} at {length}",
+                    made.club, made.kind, made.address.swing_length
+                ));
+                break;
+            }
+            if !near(made.finish_m, finish, REST_M)
+                || !near(made.carry_m, carry, CARRY_M)
+                || made.playable_rest != playable
+            {
+                fail(format!(
+                    "try {at} rests at {} and lands at {} (playable {}), the reference {finish}, {carry} ({playable})",
+                    made.finish_m, made.carry_m, made.playable_rest
+                ));
+            }
+        }
+        let planned_to = Vec3::new(s.planned_to[0], s.planned_to[1], s.planned_to[2]);
+        if made.kind != s.kind
+            || made.club != s.club
+            || !near(made.address.swing_length, s.swing_length, 1e-9)
+            || made.escape != s.escape
+            || !near(made.finish_m, s.finish_m, REST_M)
+            || (made.target - planned_to).length() > REST_M
+        {
+            fail(format!(
+                "plan {:?} {:?} at {} to {:?} ({:?}) resting at {}, the reference {:?} {:?} at {} to {planned_to:?} ({:?}) at {}",
+                made.kind,
+                made.club,
+                made.address.swing_length,
+                made.target,
+                made.escape,
+                made.finish_m,
+                s.kind,
+                s.club,
+                s.swing_length,
+                s.escape,
+                s.finish_m
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
