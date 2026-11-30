@@ -447,9 +447,15 @@ pub(crate) fn check_initial_rounding(expected: &Variant, raw: &Variant) -> Resul
     };
     for point in points.iter().take_while(|point| point.time <= first.time) {
         if let Some(field) = point.rounding_difference() {
+            let detail = point
+                .numeric(&field)
+                .map_or(String::new(), |(a, b, bound)| {
+                    format!(" (delta {:.6e}, rounding bound {bound:.6e})", (a - b).abs())
+                });
             return Err(format!(
-                "first checkpoint exceeds float rounding at {}",
-                point.field(&field)
+                "first checkpoint exceeds float rounding at {} at {:.9} s{detail}",
+                point.field(&field),
+                point.time
             ));
         }
     }
