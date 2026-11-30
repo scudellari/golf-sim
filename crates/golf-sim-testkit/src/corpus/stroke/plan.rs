@@ -11,7 +11,7 @@ use golf_sim_base::{
     variant::{Array, Dict, Variant},
 };
 use golf_sim_course::course::Course;
-use golf_sim_physics::facade as sim;
+use golf_sim_physics::{facade as sim, values::ShotEvent};
 use golf_sim_stroke::{
     address::{Address, Setting},
     caddie::{Escape, ShotKind},
@@ -23,7 +23,7 @@ use golf_sim_stroke::{
 use crate::{
     corpus::{
         FixtureRun, Result,
-        physics::reference_precision::{self, Flight, Precision},
+        physics::reference_precision::{self, FirstEvent, Flight, Precision},
         projection::{Projected, rows},
         read, world,
     },
@@ -246,15 +246,15 @@ fn stroke_input(ask: &Ask<'_, '_>, made: &Try) -> StrokeInput {
     }
 }
 
-/// Where `input` rests when its flight to the first event (the apex or a trunk contact) is
-/// replayed at `precision` and the core flies on from there. None when that event cannot be
+/// The first event of `input`'s flight (the apex or a trunk contact) replayed at `precision`, and
+/// where the stroke rests when the core flies on from there. None when that event cannot be
 /// replayed.
 fn split_flight(
     ask: &Ask<'_, '_>,
     course: Option<&Course>,
     input: &StrokeInput,
     precision: Precision,
-) -> Option<Rest> {
+) -> Option<(FirstEvent, Rest)> {
     let launch = stroke::nominal_launch(input, ask.world);
     let air = ask.world.air_mean(input.ball_position());
     let ball = sim::standard_ball();
@@ -286,14 +286,24 @@ fn split_flight(
         &mut NoProbe,
     );
     shot.launch = Some(launch);
-    Some(Rest {
+    let rest = Rest {
         finish_m: shot.total_along_m(),
         carry_m: if shot.touchdowns.is_empty() {
             Real::NAN
         } else {
             shot.carry_m()
         },
-    })
+    };
+    Some((event, rest))
+}
+
+/// True when the core's own event is the replayed one, to the bit.
+fn same_event(core: &ShotEvent, replayed: &FirstEvent) -> bool {
+    core.kind == replayed.kind
+        && core.time_s == replayed.time_s
+        && core.position == replayed.position
+        && core.velocity == replayed.velocity
+        && core.spin == replayed.spin
 }
 
 /// `made`, a stroke that rests outside the bound from the reference's same stroke, with the
@@ -302,7 +312,9 @@ fn split_flight(
 /// at the event moves both splits alike, so it cancels. Some when the moved rest lies within
 /// `PROVEN_REST_M` of the reference's. The stroke must be the one the planner played from the
 /// plan's lie along its aim, to the bit; one it played along a turned aim or on level sand is
-/// refused unless the world is symmetric under that change. `playable_rest` is not played again.
+/// refused unless the world is symmetric under that change. The double-precision replay must
+/// give the core's own first event to the bit, so the replay still mirrors the core's flight.
+/// `playable_rest` is not played again.
 fn proven(
     ask: &Ask<'_, '_>,
     course: Option<&Course>,
@@ -310,18 +322,28 @@ fn proven(
     reference: &Try,
 ) -> Option<(Try, String)> {
     let input = stroke_input(ask, made);
-    if stroke::nominal_rest(&input, ask.world).total_along_m() != made.finish_m {
+    let core = stroke::nominal_rest(&input, ask.world);
+    if core.total_along_m() != made.finish_m {
         return None;
     }
-    let double = split_flight(ask, course, &input, Precision::Double)?;
-    let rounded = split_flight(ask, course, &input, Precision::Reference)?;
+    let (event, double) = split_flight(ask, course, &input, Precision::Double)?;
+    if !core
+        .events
+        .get(1)
+        .is_some_and(|core| same_event(core, &event))
+    {
+        return None;
+    }
+    let (_, rounded) = split_flight(ask, course, &input, Precision::Reference)?;
     let finish_m = made.finish_m + (rounded.finish_m - double.finish_m);
     let gap = (finish_m - reference.finish_m).abs();
     (gap <= PROVEN_REST_M).then(|| {
         let change = format!(
             "the stroke rests {:.3} m from the reference's; with the reference's rounding to its \
-             first event it rests {gap:.4} m from it",
-            (made.finish_m - reference.finish_m).abs()
+             first event it rests {gap:.4} m from it (restarted there, the core's own flight rests \
+             {:.4} m from its stroke)",
+            (made.finish_m - reference.finish_m).abs(),
+            (double.finish_m - made.finish_m).abs()
         );
         (
             Try {
@@ -361,6 +383,11 @@ fn prove_strokes(
         {
             plan.finish_m = played.finish_m;
             plan.carry_m = played.carry_m;
+            departures.push(FieldDeparture {
+                id: id.into(),
+                field: "finish_m".into(),
+                change: format!("the plan took tries[{at}]"),
+            });
         }
         *made = played;
         departures.push(FieldDeparture {
@@ -526,8 +553,12 @@ mod tests {
         let (_, tries) = plan::plan(&ask);
         let made = &tries[0];
         let input = stroke_input(&ask, made);
-        let double = split_flight(&ask, None, &input, Precision::Double).unwrap();
-        let rounded = split_flight(&ask, None, &input, Precision::Reference).unwrap();
+        let (_, double) = split_flight(&ask, None, &input, Precision::Double).unwrap();
+        let (_, rounded) = split_flight(&ask, None, &input, Precision::Reference).unwrap();
+        assert!(
+            (double.finish_m - made.finish_m).abs() < 0.005,
+            "restarted at the apex, the core's flight rests near its own stroke"
+        );
         let reference = Try {
             finish_m: made.finish_m + (rounded.finish_m - double.finish_m) + PROVEN_REST_M * 0.9,
             ..made.clone()
@@ -603,8 +634,8 @@ mod tests {
         let fields: Vec<&str> = departures.iter().map(|d| d.field.as_str()).collect();
         assert_eq!(
             fields,
-            ["tries[0]", "tries[1]"],
-            "nothing after a different choice"
+            ["tries[0]", "finish_m", "tries[1]"],
+            "the plan departs with its stroke, and nothing after a different choice does"
         );
         assert_eq!(
             [tries[0].finish_m, tries[1].finish_m, tries[3].finish_m],
