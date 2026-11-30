@@ -11,6 +11,12 @@ use golf_sim_physics::{
 use crate::tolerance::Layer;
 
 const STEP: Real = f32::EPSILON as Real;
+/// The reference advances a ball's position in single precision, so its heights gather rounding
+/// over a hop's steps. On high ground that can move a slow touchdown past its row. The proof tries
+/// heights within this many single-precision steps of the recorded one, in quarters of a step: a
+/// fixed cap that covers a slow hop's few steps, not a bound derived per hop.
+const HEIGHT_STEPS: Real = 4.0;
+const HEIGHT_SUBSTEPS: Real = 4.0;
 const CLOCK_EPSILON: Real = 1e-9;
 const TIME_BOUND: Real = 1e-6;
 
@@ -461,7 +467,7 @@ pub(crate) fn verify_response(
     computed: &Variant,
     limits: &Layer,
     step_scale: Real,
-    replay: impl FnOnce(IntegrationCheckpoint) -> Result<Variant, String>,
+    replay: impl Fn(IntegrationCheckpoint) -> Result<Variant, String>,
 ) -> Result<Option<VerifiedResponse>, String> {
     let reference = shot_fields(expected)?;
     let actual = shot_fields(computed)?;
@@ -508,19 +514,64 @@ pub(crate) fn verify_response(
         .as_ref()
         .map_or((expected, &resumed), |(a, b)| (a, b));
     if let Some(after) = first_failure(a, b, prefix, limits) {
-        return Err(if failure.message == after.message {
-            failure.message
+        let height =
+            match height_rounding(expected, checkpoint, limits, prefix, step_scale, &replay) {
+                Ok(()) => {
+                    return Ok(Some(VerifiedResponse {
+                        threshold: "height rounding",
+                        first_over_bound: failure.message,
+                    }));
+                }
+                Err(reason) => reason,
+            };
+        let restart = if failure.message == after.message {
+            String::new()
         } else {
-            format!(
-                "{}; restarting at {:?}: {}",
-                failure.message, checkpoint.kind, after.message
-            )
-        });
+            format!("; restarting at {:?}: {}", checkpoint.kind, after.message)
+        };
+        return Err(format!(
+            "{}{restart}; height rounding: {height}",
+            failure.message
+        ));
     }
     Ok(Some(VerifiedResponse {
         threshold,
         first_over_bound: failure.message,
     }))
+}
+
+/// Replays from the checkpoint with its height moved within the height bound, nearest first, and
+/// accepts the reference when one height reproduces it under the ordinary rows.
+fn height_rounding(
+    expected: &Variant,
+    checkpoint: IntegrationCheckpoint,
+    limits: &Layer,
+    prefix: &str,
+    step_scale: Real,
+    replay: &impl Fn(IntegrationCheckpoint) -> Result<Variant, String>,
+) -> Result<(), String> {
+    let height = checkpoint.position.y;
+    let step = STEP * height.abs().max(1.0) / HEIGHT_SUBSTEPS;
+    let mut nearest = None;
+    for offset in (1..=(HEIGHT_STEPS * HEIGHT_SUBSTEPS) as i32).flat_map(|n| [n, -n]) {
+        let mut moved = checkpoint;
+        moved.position.y = height + Real::from(offset) * step;
+        let replayed = replay(moved)?;
+        let aligned = align_outputs(expected, &replayed, limits, prefix, step_scale);
+        let (a, b) = aligned
+            .as_ref()
+            .map_or((expected, &replayed), |(a, b)| (a, b));
+        match first_failure(a, b, prefix, limits) {
+            None => return Ok(()),
+            Some(failure) => {
+                nearest.get_or_insert(failure.message);
+            }
+        }
+    }
+    Err(format!(
+        "no height within {HEIGHT_STEPS} steps reproduces it; {}",
+        nearest.unwrap_or_default()
+    ))
 }
 
 pub(crate) fn first_response_difference(
@@ -904,6 +955,116 @@ mod tests {
             let error = verify_response(&mutated, &computed, &limits, 1.0, replay).unwrap_err();
             assert!(error.contains(key), "{error}");
         }
+    }
+
+    #[test]
+    fn a_slow_hop_on_high_ground_is_proved_within_the_height_rounding() {
+        use golf_sim_base::trace::NoProbe;
+        use golf_sim_physics::{
+            integrator::{self, Options},
+            plane::{ConstantAir, PlaneGround},
+            samplers::GroundSample,
+            values::Launch,
+        };
+
+        let height = 330.0;
+        let ground = PlaneGround::new(GroundSample::default(), Vec3::new(0.0, height, 0.0));
+        let air = ConstantAir::new(golf_sim_physics::facade::standard_air());
+        let launch = Launch {
+            position: Vec3::new(0.0, height + t::BALL.radius_m, 0.0),
+            velocity: Vec3::new(4.0, 2.0, 0.0),
+            ..Launch::default()
+        };
+        let options = Options::default();
+        let replay = |state| {
+            let shot = integrator::run_with_checkpoint(
+                &launch,
+                &t::BALL,
+                &air,
+                &ground,
+                None,
+                options,
+                state,
+            )
+            .ok_or("missing checkpoint")?;
+            Ok(super::super::shot_snapshot(&shot))
+        };
+        let core = integrator::run(
+            &launch,
+            &t::BALL,
+            &air,
+            &ground,
+            None,
+            options,
+            &mut NoProbe,
+        );
+        let computed = super::super::shot_snapshot(&core);
+        let limits = Layer::for_fixture(std::path::Path::new(""), "physics/strokes").unwrap();
+        // A reference that left bounce `index` `steps` single-precision steps higher, with
+        // `scale_up` times its upward speed, and recorded the bounce as the core plays it, as a
+        // rounded record would. It also returns whether a plain restart misses it.
+        let reference = |index: usize, steps: Real, scale_up: Real| {
+            let event = &core.events[index];
+            let mut state = IntegrationCheckpoint {
+                event_index: index,
+                kind: EventKind::Bounce,
+                time_s: event.time_s,
+                position: event.position,
+                velocity: event.velocity,
+                spin: event.spin,
+            };
+            state.position.y += steps * STEP * height;
+            state.velocity.y *= scale_up;
+            let mut expected = replay(state).unwrap();
+            let Variant::Dict(fields) = &mut expected else {
+                unreachable!()
+            };
+            let Some(Variant::Array(events)) = fields.get_mut("events") else {
+                unreachable!()
+            };
+            let Some(Variant::Dict(bounce)) = events.items.get_mut(index) else {
+                unreachable!()
+            };
+            *bounce.get_mut("position").unwrap() =
+                vector_variant([event.position.x, event.position.y, event.position.z]);
+            *bounce.get_mut("velocity").unwrap() =
+                vector_variant([event.velocity.x, event.velocity.y, event.velocity.z]);
+            let restarted = replay(IntegrationCheckpoint {
+                position: event.position,
+                velocity: event.velocity,
+                ..state
+            })
+            .unwrap();
+            let misses = first_failure(&expected, &restarted, "", &limits).is_some();
+            (expected, misses)
+        };
+        let index = (0..core.events.len())
+            .find(|&index| {
+                core.events[index].kind == EventKind::Bounce && reference(index, 6.0, 1.0).1
+            })
+            .expect("a bounce whose plain restart misses a 6-step reference");
+
+        let proof = verify_response(
+            &reference(index, 6.0, 1.0).0,
+            &computed,
+            &limits,
+            1.0,
+            replay,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(proof.threshold, "height rounding");
+
+        let (far, misses) = reference(index, 8.0, 1.0);
+        assert!(misses);
+        assert!(verify_response(&far, &computed, &limits, 1.0, replay).is_err());
+        let (wrong, misses) = reference(index, 2.0, 1.005);
+        assert!(misses);
+        let error = verify_response(&wrong, &computed, &limits, 1.0, replay).unwrap_err();
+        assert!(
+            error.contains("height rounding: no height within 4 steps reproduces it; touchdowns"),
+            "{error}"
+        );
     }
 
     #[test]

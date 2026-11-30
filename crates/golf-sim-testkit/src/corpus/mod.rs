@@ -745,7 +745,7 @@ impl FixtureRun {
             threshold: proof.threshold,
             actual: if drift { raw } else { actual },
             change: format!(
-                "float rounding at {}; first difference {first}; first over-bound {}",
+                "float rounding ({}); first difference {first}; first over-bound {}",
                 proof.threshold, proof.first_over_bound
             ),
         }))
@@ -799,17 +799,27 @@ impl FixtureRun {
         };
         let replayed =
             replay(None).map_err(|error| format!("replay from recorded launch: {error}"))?;
-        physics::playback::verify_response(expected, &replayed, limits, 1.0, |checkpoint| {
-            replay(Some(checkpoint))
-        })
-        .map_err(|failure| format!("replay from recorded launch: {failure}"))?;
+        let flight =
+            physics::playback::verify_response(expected, &replayed, limits, 1.0, |checkpoint| {
+                replay(Some(checkpoint))
+            })
+            .map_err(|failure| format!("replay from recorded launch: {failure}"))?;
         strike
             .map_err(|failure| format!("strike: {failure}; replay from recorded launch passed"))?;
+        let height = flight.is_some_and(|proof| proof.threshold == "height rounding");
         Ok(Proof {
-            threshold: "recorded launch",
+            threshold: if height {
+                "recorded launch, height rounding"
+            } else {
+                "recorded launch"
+            },
             actual: if drift { actual } else { replayed },
-            change: "launch rounding at the strike, flight verified from the recorded launch"
-                .into(),
+            change: if height {
+                "launch rounding at the strike, flight verified from the recorded launch within the height rounding"
+            } else {
+                "launch rounding at the strike, flight verified from the recorded launch"
+            }
+            .into(),
         })
     }
 
