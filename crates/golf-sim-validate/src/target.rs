@@ -10,10 +10,6 @@ pub struct TargetFile {
     pub url: String,
     pub datasets: Vec<String>,
     pub verdict: crate::Verdict,
-    /// Every row is reported and none fails, even where the source states a spread. The
-    /// ledger's `use` says why.
-    #[serde(default)]
-    pub reported_only: bool,
     #[serde(default)]
     pub fits: Vec<Fit>,
     pub conditions: Conditions,
@@ -102,6 +98,10 @@ pub struct Target {
     pub role: Role,
     #[serde(default)]
     pub held_out: Vec<String>,
+    /// Quantities that are reported and never fail, though the source states a spread: a model
+    /// gap the ledger's `use` names, kept visible until a law change targets it.
+    #[serde(default)]
+    pub reported_only: Vec<String>,
     pub inputs: Quantities,
     pub measured: Quantities,
     #[serde(default)]
@@ -125,6 +125,13 @@ impl Target {
         for name in &self.held_out {
             if !self.measured.contains_key(name) {
                 return Err(format!("held-out quantity {name:?} has no measurement"));
+            }
+        }
+        for name in &self.reported_only {
+            if !self.measured.contains_key(name) {
+                return Err(format!(
+                    "reported-only quantity {name:?} has no measurement"
+                ));
             }
         }
         if let Some(earlier) = &self.earlier {

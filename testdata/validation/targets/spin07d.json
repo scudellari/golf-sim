@@ -7,7 +7,6 @@
   "randa-reports"
  ],
  "verdict": "cite",
- "reported_only": true,
  "conditions": {
   "air_temp_c": 25.0,
   "pressure_pa": 101325.0,
@@ -33,6 +32,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 21.793,
@@ -58,6 +58,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 21.793,
@@ -83,6 +84,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 21.793,
@@ -108,6 +110,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 21.793,
@@ -133,6 +136,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -158,6 +162,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -183,6 +188,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -208,6 +214,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -233,6 +240,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -258,6 +266,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -283,6 +292,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -308,6 +318,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 23.622,
@@ -333,6 +344,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -358,6 +370,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -383,6 +396,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -408,6 +422,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -433,6 +448,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -458,6 +474,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -483,6 +500,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
@@ -508,6 +526,7 @@
    "kind": "green_rollout",
    "submodel": "runout_greens",
    "use": "held-out",
+   "reported_only": ["first_bounce_yd"],
    "inputs": {
     "surface": "green",
     "speed_mps": 25.146,
