@@ -155,6 +155,10 @@ impl Model for FlightModel<'_> {
             ("carry_yd".into(), Quantity::Number(carry_yd)),
             ("apex_yd".into(), Quantity::Number(units::to_yards(apex))),
             ("descent_deg".into(), Quantity::Number(descent_deg)),
+            (
+                "land_spin_rpm".into(),
+                Quantity::Number(landing.spin.length() / units::RPM),
+            ),
         ]);
         if target.measured.contains_key("carry_gain_yd") {
             let baseline = fly(
