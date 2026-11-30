@@ -82,3 +82,23 @@ fn vertical_ray_hits_ground_and_refuses_origins_below_it() {
     let below_ground = Vec3::new(0.0, ground - 0.5, 0.0);
     assert!(course.ray_hit(below_ground, direction, 5.0).is_none());
 }
+
+#[test]
+fn a_point_just_past_a_far_edge_is_outside_with_no_edge_band() {
+    use golf_sim_base::{Vec2, geometry::is_point_in_polygon};
+    use golf_sim_course::zones::contains;
+
+    let tile = [
+        Vec2::new(1000.0, 828.0),
+        Vec2::new(1010.0, 828.0),
+        Vec2::new(1010.0, 858.0),
+        Vec2::new(1000.0, 858.0),
+    ];
+    let past = Vec2::new(1005.5228, 827.9983);
+    assert!(
+        is_point_in_polygon(past, &tile),
+        "the Godot rule's edge band reaches 1.7 mm"
+    );
+    assert!(!contains(&tile, past));
+    assert!(contains(&tile, Vec2::new(1005.5228, 828.0017)));
+}

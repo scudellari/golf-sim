@@ -4,11 +4,13 @@ use golf_sim_base::{
     Real, Surface, Vec2, Vec3,
     digest::object,
     fm,
-    geometry::is_point_in_polygon,
     trace::NoProbe,
     variant::{Array, Components, FloatWidth, Variant},
 };
-use golf_sim_course::course::{Course, LegalKind, Tree, Wall};
+use golf_sim_course::{
+    course::{Course, LegalKind, Tree, Wall},
+    zones,
+};
 use golf_sim_physics::{
     integrator::{self, Options},
     plane::{ConstantAir, PlaneGround},
@@ -343,7 +345,7 @@ impl GroundSampler for CourseGround<'_> {
         self.zones
             .iter()
             .rev()
-            .find(|(_, polygon)| is_point_in_polygon(horizontal(at), polygon))
+            .find(|(_, polygon)| zones::contains(polygon, horizontal(at)))
             .map_or(Zone::OutOfBounds, |(zone, _)| *zone)
     }
 

@@ -141,7 +141,9 @@ pub(crate) fn polygon_edges(outline: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec
         .zip(outline.iter().copied())
 }
 
-pub(crate) fn contains(outline: &[Vec2], p: Vec2) -> bool {
+/// Whether the point is inside the outline by the even-odd rule, with no band at the edges: the
+/// zone test of play and of the reference's `SimZoneMap.contains`.
+pub fn contains(outline: &[Vec2], p: Vec2) -> bool {
     let mut inside = false;
     for (previous, current) in polygon_edges(outline) {
         if (current.y > p.y) != (previous.y > p.y)
