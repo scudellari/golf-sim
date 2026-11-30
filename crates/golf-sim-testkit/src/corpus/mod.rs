@@ -477,8 +477,11 @@ impl FixtureRun {
             self.runner,
             Runner::PhysicsFacade | Runner::PhysicsStrokes | Runner::StrokeFacade
         );
-        case_fields::validate(self.runner, case)?;
-        let resolved = match self.unsupported_sampler(case) {
+        let unsupported = self.unsupported_sampler(case);
+        if unsupported.is_none() {
+            case_fields::validate(self.runner, case)?;
+        }
+        let resolved = match unsupported {
             Some(reason) => Err(Box::new(NoCourse::Outcome(CaseOutcome::Refused(reason)))),
             None => {
                 if precision_runner && let Err(error) = precision::validate_case(self.runner, case)
@@ -808,7 +811,7 @@ impl FixtureRun {
             return physics::impact::unsupported_ground(input);
         }
         let (air, ground, ground_kinds): (_, _, &[_]) = match self.runner {
-            Runner::WorldConstant | Runner::StrokeFacade => {
+            Runner::WorldConstant | Runner::StrokeDelivery | Runner::StrokeFacade => {
                 let world = child(input, "world")?;
                 (
                     child(world, "air"),
@@ -943,6 +946,31 @@ mod malformed_cases {
     fn run(path: &Path, header: &Dict, cases: Vec<Variant>) -> Result<CheckReport> {
         let fixture = FixtureRun::from_fixture(path, None, &[], fixture_with_cases(header, cases))?;
         CheckReport::from_result(fixture.check())
+    }
+
+    #[test]
+    fn a_delivery_from_a_world_with_an_unsupported_air_sampler_is_refused() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/stroke/delivery/fixture.bin");
+        let Variant::Dict(header) = corpus::read_with_local(&path, None).unwrap() else {
+            unreachable!()
+        };
+        let mut case = projection::rows(&header).next().unwrap().clone();
+        let Some(Variant::Dict(input)) = case.get_mut("input") else {
+            unreachable!()
+        };
+        let Some(Variant::Dict(world)) = input.get_mut("world") else {
+            unreachable!()
+        };
+        *world.get_mut("air").unwrap() =
+            golf_sim_base::digest::object([("kind", "test_sampler".into())]);
+        let mut fixture =
+            FixtureRun::from_fixture(&path, None, &[], fixture_with_cases(&header, vec![]))
+                .unwrap();
+        let CaseOutcome::Refused(reason) = fixture.run(&case, false, None).unwrap() else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(reason, "unsupported air sampler \"test_sampler\"");
     }
 
     fn check_id_mutations(header: &Dict, sample: &Dict) {
