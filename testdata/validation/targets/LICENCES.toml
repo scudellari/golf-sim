@@ -52,7 +52,7 @@ checked = "https://pmc.ncbi.nlm.nih.gov/articles/PMC6044256"
 terms = "\"Open Access This article is distributed under the terms of the Creative Commons Attribution 4.0 International License.\""
 attribution = "Lift coefficients from Li, Tsubokura and Tsunoda, Flow Turbulence Combust 99(3) 837-864 (2017), https://doi.org/10.1007/s10494-017-9859-1, CC BY 4.0."
 changes = "Three values taken from the text."
-use = "Reverse-Magnus check, held out."
+use = "Reverse-Magnus check, reported only: a large-eddy simulation, not a measurement, so it carries no earlier prediction and never fails."
 files = ["li17.json"]
 checked_on = "2026-11-26"
 
