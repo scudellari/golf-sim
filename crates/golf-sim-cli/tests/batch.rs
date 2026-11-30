@@ -89,7 +89,8 @@ fn exact_golfer_matches_most_reference_scores() {
     let mut expected = BTreeMap::new();
     for case in cases.items.iter().map(|case| case.as_dict().unwrap()) {
         let id = case.get("id").unwrap().as_str().unwrap();
-        // The reference's Easy and Caddie golfers play its shot plan, which is not ported.
+        // The reference's Easy golfer plays its physics shot plan, and its Caddie golfer swings on the
+        // caddie's mark from its caddie read and yardage chart. The core ports neither.
         if id.ends_with("/easy") || id.ends_with("/caddie") {
             planned += 1;
             continue;

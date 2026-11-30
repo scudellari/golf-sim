@@ -230,7 +230,7 @@ pub(super) fn validate(runner: Runner, case: &Dict) -> Result {
             Vector3("spin"),
             Vector3("velocity"),
         ],
-        // Physics 0.10.0 leaves the speeds and the ball unread, and names them so.
+        // The reference's physics 0.10.0 leaves the speeds and the ball unread, and names them so.
         (Runner::PhysicsFlight, "ball_flight.decay_spin") => &[
             Vector3("_after"),
             Dictionary("_ball"),

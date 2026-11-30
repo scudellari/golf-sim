@@ -27,9 +27,8 @@ The reference implementation now plays its recorded holes at the Easy and Tour i
 ## Consequences
 
 - The hole checks compare every Tour case, and the reports say how many Easy cases wait for the shot plan.
-- The pins fail when the shot plan is ported or when the recording changes its number of Easy plays. The change that ports the plan removes the refusal and compares the Easy cases.
-- The pins also fail when the caddie read and yardage chart are ported. The change that ports them removes the Caddie refusal and compares those addresses.
+- The pins fail when the recording changes its number of Easy or Caddie plays. The refusals are keyed on the level, so porting a missing part changes nothing by itself: the change that ports the shot plan, or the caddie read and yardage chart, removes its refusal, and the pins move with it.
 
 ## Amendment (2026-11-30)
 
-The reference now also records its holes at the Caddie level: 15 plays in `records/holes`, and 61 address cases each in `hole/advice` and `hole/observe`. Its Caddie advice and views come from the caddie read and the yardage chart, so the core's views differ from them by whole clubs and metres. The Caddie reason above was added for those address cases only. The 15 Caddie plays replay and pass in `records/holes`. The same recording has 51 Easy address cases in each address fixture, one more than before.
+The reference now also records its holes at the Caddie level: 15 plays in `records/holes`, and 61 address cases each in `hole/advice` and `hole/observe`. Its Caddie advice and views come from the caddie read and the yardage chart, so all 61 of the core's views differ from them by whole clubs and metres. Only 5 of the 61 advice cases differ, each in its club; the other 56 agree by coincidence, not because the core reads what the reference reads, so they are refused with the views. The Caddie reason above was added for those address cases only. The 15 Caddie plays replay and pass in `records/holes`. The same recording has 51 Easy address cases in each address fixture, one more than before.

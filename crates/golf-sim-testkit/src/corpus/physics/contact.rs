@@ -276,8 +276,9 @@ pub(in crate::corpus) fn run(case: &Dict, drift_report: bool) -> Result<Variant,
             let Variant::Dict(output) = &mut actual else {
                 return Err("expected turf contact output".into());
             };
-            // Each outgoing vector is the incoming one plus the impulse's change, so a small
-            // component can carry the rounding of the larger operands.
+            // Each outgoing vector is the incoming one plus the impulse's change, scaled by the
+            // speed kept, so a small component can carry the rounding of the larger operands;
+            // the scale is why the operand is the whole change, outgoing minus incoming.
             for (key, unit) in [("velocity", "m/s"), ("spin", "rad/s")] {
                 let Some(Variant::Vector3(vector)) = output.get_mut(key) else {
                     return Err(format!("expected outgoing {key}"));
