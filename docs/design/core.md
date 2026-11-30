@@ -384,7 +384,7 @@ The glibc floor costs nothing in determinism, because the core takes no maths fr
 
 ## Units
 
-The core is built in small units. Each unit lands on its own on `main` with its tests, and each has a check that proves it done. Units in the same track touch different files, so they run at the same time. Every unit that writes code here is marked **codex**: it is fully specified, checked by tests, and runs headless and offline. The one unit marked **claude** runs the workflows on GitHub and cuts the first release.
+The core is built in small units. Each unit lands on its own on `main` with its tests, and each has a check that proves it done. Units in the same track touch different files, so they run at the same time. A unit's Label names who builds it. Every unit that writes code here is fully specified, checked by tests, and runs headless and offline. The one unit with the other label runs the workflows on GitHub and cuts the first release.
 
 Every unit follows the determinism rules and builds offline. A porting unit's issue names the files, the fixtures it compares against, the measured-data targets it must pass, and the commands that prove it. A unit that needs data from the earlier implementation waits for it, and the table names that wait as reference data from the consuming game.
 
