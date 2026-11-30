@@ -8,7 +8,7 @@ pub mod relief_ground;
 use std::{collections::VecDeque, sync::Arc};
 
 use golf_sim_base::{
-    Error, Real,
+    Error, Real, Vec3,
     trace::{NoProbe, Trace},
 };
 use golf_sim_conditions::{lies::BallLie, world::World};
@@ -20,8 +20,10 @@ use golf_sim_stroke::{
     stroke::{self, StrokeInput},
 };
 
+use apply::Commit;
+
 use crate::{
-    action::Action,
+    action::{Action, StrokeChoice},
     records::hole::{Entry, HoleRecord, Refusal, StrokeFacts},
     setup::{HoleSetup, Mode},
 };
@@ -31,7 +33,7 @@ pub struct Step {
     pub stroke: Option<StrokeResult>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Hole {
     course: Arc<Course>,
     record: HoleRecord,
@@ -60,7 +62,7 @@ impl Hole {
         let entries = std::mem::take(&mut record.entries);
         let mut hole = Self::from_header(course, record)?;
         for entry in entries {
-            hole.apply(entry, true)?;
+            hole.apply(entry, Commit::Replay)?;
         }
         Ok(hole)
     }
@@ -98,7 +100,22 @@ impl Hole {
     pub fn act(&mut self, action: Action) -> Result<Step, prompt::ActionRefusal> {
         self.check_action_prompt(&action)?;
         let entry = self.resolve(action)?;
-        Ok(self.apply(entry, false)?)
+        Ok(self.apply(entry, Commit::Live)?)
+    }
+
+    /// Play `choice` as [`Hole::act`] does and return its result unchanged, but continue
+    /// the hole from `rest`: the lie, the rules and the record's rest and lie take it in
+    /// place of the simulated rest. The record keeps the seeded rests, so [`Hole::resume`]
+    /// refuses it where a rest was moved.
+    pub fn act_seeded(
+        &mut self,
+        choice: StrokeChoice,
+        rest: Vec3,
+    ) -> Result<Step, prompt::ActionRefusal> {
+        let action = Action::Stroke(choice);
+        self.check_action_prompt(&action)?;
+        let entry = self.resolve(action)?;
+        Ok(self.apply(entry, Commit::Seeded { rest })?)
     }
 
     pub fn record(&self) -> &HoleRecord {
@@ -155,11 +172,15 @@ impl Hole {
         if self.record.setup.settings.info_mode == mode {
             return self.advice();
         }
-        let mut record = self.record.clone();
-        record.setup.settings.info_mode = mode;
+        let mut hole = self.untraced();
+        hole.record.setup.settings.info_mode = mode;
+        hole.advice()
+    }
+
+    fn untraced(&self) -> Self {
         Self {
             course: self.course.clone(),
-            record,
+            record: self.record.clone(),
             rules: self.rules.clone(),
             clock_s: self.clock_s,
             attempt: self.attempt,
@@ -170,7 +191,6 @@ impl Hole {
             trace_limit: 0,
             traces: VecDeque::new(),
         }
-        .advice()
     }
 
     pub(crate) fn last_stroke(&self) -> Option<(&StrokeFacts, StrokeResult)> {

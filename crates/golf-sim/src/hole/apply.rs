@@ -1,5 +1,7 @@
 //! Resolve actions and commit live or recorded entries.
 
+use std::borrow::Cow;
+
 use golf_sim_base::{
     ClubId, Error, PromptKind, Real, Seed, Vec2, Vec3,
     corpus::first_difference,
@@ -18,7 +20,7 @@ use golf_sim_rules::{
 use golf_sim_stroke::{
     address::{Address, Setting},
     delivery::DeliveryInput,
-    results::{DropResult, StrokeResult},
+    results::{DropResult, StrokeOutcome, StrokeResult},
     stroke::{self, StrokeInput},
 };
 use golf_sim_swing::{
@@ -43,8 +45,16 @@ const KNEE_HEIGHT_M: Real = 0.50;
 const RELIEF_BALL_RADIUS_M: Real = 0.02135;
 const NO_POINT: Vec3 = Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY);
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Commit {
+    Live,
+    Seeded { rest: Vec3 },
+    Replay,
+}
+
 struct CommittedStroke {
     clock_s: Real,
+    rest: Vec3,
     lie: BallLie,
     rules: RulesStep,
     result: StrokeResult,
@@ -127,12 +137,12 @@ impl Hole {
         })))
     }
 
-    pub(super) fn apply(&mut self, mut entry: Entry, replay: bool) -> Result<Step, Refusal> {
+    pub(super) fn apply(&mut self, mut entry: Entry, commit: Commit) -> Result<Step, Refusal> {
         let _span = log::hole(self.record.setup.hole as u32).entered();
         let stroke = match &mut entry {
-            Entry::Stroke(stroke) => Some(self.apply_stroke(stroke, replay)?),
+            Entry::Stroke(stroke) => Some(self.apply_stroke(stroke, commit)?),
             Entry::Decision(decision) => {
-                self.apply_decision(decision, replay)?;
+                self.apply_decision(decision, commit == Commit::Replay)?;
                 None
             }
         };
@@ -143,8 +153,9 @@ impl Hole {
     fn apply_stroke(
         &mut self,
         entry: &mut StrokeEntry,
-        replay: bool,
+        commit: Commit,
     ) -> Result<StrokeResult, Refusal> {
+        let replay = commit == Commit::Replay;
         if entry.facts.attempt != self.attempt as i64 {
             return Err(self.diverged("attempt"));
         }
@@ -174,26 +185,30 @@ impl Hole {
         }
         input.gust_time_s = entry.facts.gust_time_s;
         let execution = entry.facts.execution;
+        let seed = match commit {
+            Commit::Seeded { rest } => Some(rest),
+            Commit::Live | Commit::Replay => None,
+        };
         let (committed, trace) = if self.trace_limit == 0 {
-            (self.play(&input, execution, &world, &mut NoProbe), None)
+            (
+                self.play(&input, execution, &world, seed, &mut NoProbe),
+                None,
+            )
         } else {
             let mut trace = Trace::default();
-            let committed = self.play(&input, execution, &world, &mut trace);
+            let committed = self.play(&input, execution, &world, seed, &mut trace);
             (committed, Some(trace))
         };
         let CommittedStroke {
             clock_s,
+            rest,
             lie,
             rules,
             result,
         } = committed;
         if replay {
             self.compare("clock_s", entry.facts.clock_s.into(), clock_s.into())?;
-            self.compare(
-                "rest",
-                vector3(entry.facts.rest),
-                vector3(result.outcome.rest),
-            )?;
+            self.compare("rest", vector3(entry.facts.rest), vector3(rest))?;
             self.compare("lie", lie_value(entry.facts.lie), lie_value(lie))?;
         }
         if let Some(refusal) = rules.refusal {
@@ -201,7 +216,7 @@ impl Hole {
         }
 
         entry.facts.clock_s = clock_s;
-        entry.facts.rest = result.outcome.rest;
+        entry.facts.rest = rest;
         entry.facts.lie = lie;
         self.clock_s = clock_s;
         self.attempt += 1;
@@ -248,20 +263,27 @@ impl Hole {
         input: &StrokeInput,
         execution: Execution,
         world: &World<'_>,
+        seed: Option<Vec3>,
         probe: &mut P,
     ) -> CommittedStroke {
         let result = stroke::play(input, execution, world, probe);
+        let outcome = seed.map_or(Cow::Borrowed(&result.outcome), |rest| {
+            Cow::Owned(StrokeOutcome {
+                rest,
+                ..result.outcome.clone()
+            })
+        });
         // The constant day has no wear overlay. Marks accompany the result for a generated day.
         let clock_s = self.clock_s + CLOCK_STEP_S;
         let next = self.world_at(clock_s);
         let lie = next.settle(
-            result.outcome.rest,
+            outcome.rest,
             input.delivery.attempt_seed.derive("sit"),
             probe,
         );
         let rules = transitions::after_stroke(
             &self.rules,
-            &result.outcome,
+            &outcome,
             next.legal().expect("course world"),
             next.cup_position(),
             Some(self.attempt),
@@ -277,8 +299,10 @@ impl Hole {
                 ruling.penalty_strokes,
             );
         }
+        let rest = outcome.rest;
         CommittedStroke {
             clock_s,
+            rest,
             lie,
             rules,
             result,

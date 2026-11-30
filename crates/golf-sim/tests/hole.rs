@@ -163,6 +163,42 @@ fn replay_names_the_first_changed_result() {
 }
 
 #[test]
+fn a_seeded_stroke_continues_from_the_given_rest() {
+    let course = Course::open(&testdata().join("courses/test-course")).unwrap();
+    let setup = HoleSetup::standard(&course, 1, Seed(7));
+    let aim = setup.cup(&course).unwrap().position;
+    let drive = StrokeChoice::stock(ClubId::Driver, aim).with_swing(Swing::Exact {
+        power: 0.5,
+        timing_fault: 0.0,
+        strike_m: None,
+    });
+    let mut live = Hole::start(course.clone(), setup.clone()).unwrap();
+    let played = live
+        .act(Action::Stroke(drive.clone()))
+        .unwrap()
+        .stroke
+        .unwrap();
+    let rest = played.outcome.rest + Vec3::new(1.5, 0.0, -2.0);
+
+    let mut seeded = Hole::start(course.clone(), setup).unwrap();
+    let result = seeded.act_seeded(drive, rest).unwrap().stroke.unwrap();
+    assert_eq!(result, played);
+    let lie = seeded.ball_lie().unwrap();
+    assert_eq!([lie.spot.x, lie.spot.z], [rest.x, rest.z]);
+    assert_ne!(Some(lie), live.ball_lie());
+    let Some(Entry::Stroke(stroke)) = seeded.record().entries.last() else {
+        panic!("expected stroke")
+    };
+    assert_eq!(stroke.facts.rest, rest);
+    assert_eq!(stroke.facts.lie, lie);
+    let refusal = Hole::resume(course, &seeded.record().to_bytes().unwrap()).unwrap_err();
+    assert!(
+        matches!(&refusal, Refusal::Invalid(Error::Diverged { entry: 0, path }) if path == "rest.x"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
 fn replay_judges_stamped_presses_again() {
     let course = Course::open(&testdata().join("courses/test-course")).unwrap();
     let mut setup = HoleSetup::standard(&course, 1, Seed(7));

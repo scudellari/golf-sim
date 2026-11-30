@@ -157,19 +157,7 @@ impl Hole {
     fn accepts_decision(&self, action: &Action) -> bool {
         // A ruling can offer a drop whose area has no usable ground. Ask the
         // same decision path as act, including its ground checks.
-        let mut trial = Self {
-            course: self.course.clone(),
-            record: self.record.clone(),
-            rules: self.rules.clone(),
-            clock_s: self.clock_s,
-            attempt: self.attempt,
-            ball_lie: self.ball_lie,
-            last_lie: self.last_lie,
-            rest_lie: self.rest_lie,
-            original_lie: self.original_lie,
-            trace_limit: 0,
-            traces: Default::default(),
-        };
+        let mut trial = self.untraced();
         tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
             trial.act(action.clone()).is_ok()
         })
