@@ -723,7 +723,9 @@ impl FixtureRun {
             );
         };
         let expected = case.get("output").ok_or("missing stroke output")?;
-        let rounding = physics::playback::check_initial_rounding(expected, &raw);
+        let rounding = physics::playback::check_initial_rounding(expected, &raw, |precision| {
+            physics::replay_first_event(case, course, None, precision)
+        });
         let limits = self
             .stroke_limits
             .as_ref()

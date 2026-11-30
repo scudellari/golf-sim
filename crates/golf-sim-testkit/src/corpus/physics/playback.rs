@@ -8,6 +8,7 @@ use golf_sim_physics::{
     integrator::Checkpoint as IntegrationCheckpoint, tunables as t, values::EventKind,
 };
 
+use super::reference_precision::{FirstEvent, Precision};
 use crate::tolerance::Layer;
 
 const STEP: Real = f32::EPSILON as Real;
@@ -437,7 +438,16 @@ fn checkpoints(a: &Dict, b: &Dict) -> Vec<Checkpoint> {
     result
 }
 
-pub(crate) fn check_initial_rounding(expected: &Variant, raw: &Variant) -> Result<String, String> {
+/// Checks every checkpoint up to the first that differs against single-precision rounding. The
+/// first event after launch may instead be reproduced: `replay` plays the flight to it with the
+/// core's operations, which in double precision must give the core's event exactly and at the
+/// reference's precision the reference's: vectors to the bit, and a time to the bit or to its
+/// single-precision rounding. The event's other fields must equal the core's.
+pub(crate) fn check_initial_rounding(
+    expected: &Variant,
+    raw: &Variant,
+    replay: impl Fn(Precision) -> Result<FirstEvent, String>,
+) -> Result<String, String> {
     let points = checkpoints(shot_fields(expected)?, shot_fields(raw)?);
     let Some((first, detail)) = points
         .iter()
@@ -445,21 +455,104 @@ pub(crate) fn check_initial_rounding(expected: &Variant, raw: &Variant) -> Resul
     else {
         return Err("no differing trajectory checkpoint".into());
     };
+    let mut reproduced = false;
     for point in points.iter().take_while(|point| point.time <= first.time) {
-        if let Some(field) = point.rounding_difference() {
-            let detail = point
-                .numeric(&field)
-                .map_or(String::new(), |(a, b, bound)| {
-                    format!(" (delta {:.6e}, rounding bound {bound:.6e})", (a - b).abs())
-                });
+        let Some(field) = point.rounding_difference() else {
+            continue;
+        };
+        let detail = point
+            .numeric(&field)
+            .map_or(String::new(), |(a, b, bound)| {
+                format!(" (delta {:.6e}, rounding bound {bound:.6e})", (a - b).abs())
+            });
+        let failure = format!(
+            "first checkpoint exceeds float rounding at {} at {:.9} s{detail}",
+            point.field(&field),
+            point.time
+        );
+        if point.path != "events[1]" {
+            return Err(failure);
+        }
+        reproduce_first_event(&point.a, &point.b, &replay)
+            .map_err(|why| format!("{failure}; {why}"))?;
+        reproduced = true;
+    }
+    Ok(if reproduced {
+        format!("{detail}; events[1] reproduced at the reference's precision")
+    } else {
+        detail
+    })
+}
+
+fn reproduce_first_event(
+    reference: &Variant,
+    core: &Variant,
+    replay: &impl Fn(Precision) -> Result<FirstEvent, String>,
+) -> Result<(), String> {
+    let (Some(reference_fields), Some(core_fields)) = (reference.as_dict(), core.as_dict()) else {
+        return Err("events[1] is not a Dictionary".into());
+    };
+    for (key, value) in reference_fields.entries() {
+        let compared = ["kind", "time_s", "position", "velocity", "spin"];
+        if let Variant::String(name) = key
+            && !compared.contains(&name.as_str())
+            && core_fields.get(name) != Some(value)
+        {
+            return Err(format!("events[1].{name} differs from the core"));
+        }
+    }
+    for (precision, recorded, name) in [
+        (Precision::Double, core, "the core"),
+        (Precision::Reference, reference, "the reference"),
+    ] {
+        let event = replay(precision).map_err(|why| format!("no replay of events[1]: {why}"))?;
+        if let Some(field) = event_difference(recorded, &event, precision) {
             return Err(format!(
-                "first checkpoint exceeds float rounding at {} at {:.9} s{detail}",
-                point.field(&field),
-                point.time
+                "the replay at {precision:?} precision differs from {name} at events[1].{field}"
             ));
         }
     }
-    Ok(detail)
+    Ok(())
+}
+
+/// The first field where a recorded event and a replayed one differ. At the reference's precision
+/// a recorded number may also be the single-precision rounding of the replayed one.
+fn event_difference(
+    recorded: &Variant,
+    event: &FirstEvent,
+    precision: Precision,
+) -> Option<String> {
+    let Some(fields) = recorded.as_dict() else {
+        return Some("$".into());
+    };
+    let same = |recorded: Real, replayed: Real| {
+        recorded == replayed
+            || (precision == Precision::Reference && recorded == Real::from(replayed as f32))
+    };
+    if code(fields, "kind") != Some(event.kind as i64) {
+        return Some("kind".into());
+    }
+    if !time(fields).is_some_and(|time| same(time, event.time_s)) {
+        return Some("time_s".into());
+    }
+    for (key, value) in [
+        ("position", event.position),
+        ("velocity", event.velocity),
+        ("spin", event.spin),
+    ] {
+        let Some(Variant::Vector3(recorded)) = fields.get(key) else {
+            return Some(key.into());
+        };
+        for (axis, (recorded, replayed)) in ["x", "y", "z"]
+            .iter()
+            .zip(recorded.values.iter().zip([value.x, value.y, value.z]))
+        {
+            if !same(*recorded, replayed) {
+                return Some(format!("{key}.{axis}"));
+            }
+        }
+    }
+    None
 }
 
 #[derive(Debug)]
@@ -943,7 +1036,7 @@ mod tests {
         let expected = replay(state).unwrap();
         let computed = super::super::shot_snapshot(&computed);
         let limits = Layer::for_fixture(std::path::Path::new(""), "physics/strokes").unwrap();
-        assert!(check_initial_rounding(&expected, &computed).is_ok());
+        assert!(check_initial_rounding(&expected, &computed, |_| Err("unused".into())).is_ok());
         let proof = verify_response(&expected, &computed, &limits, 1.0, replay)
             .unwrap()
             .unwrap();
@@ -1086,5 +1179,102 @@ mod tests {
         .unwrap_err();
         assert!(failure.starts_with("positions[1].y"));
         assert!(failure.contains("free flight"));
+    }
+
+    #[test]
+    fn the_first_event_is_proved_by_its_replay_at_the_reference_precision() {
+        use golf_sim_base::trace::NoProbe;
+        use golf_sim_physics::{
+            integrator::{self, Options},
+            plane::{ConstantAir, PlaneGround},
+            samplers::GroundSample,
+            values::{Launch, LaunchReadout},
+        };
+
+        use super::super::reference_precision::{Flight, first_event};
+
+        let height = 330.0;
+        let ground = PlaneGround::new(GroundSample::default(), Vec3::new(0.0, height, 0.0));
+        let air = ConstantAir::new(golf_sim_physics::facade::standard_air());
+        let at = Vec3::new(950.0, height + 0.03, 550.0);
+        let launch = Launch::from_readout(
+            &t::BALL,
+            at,
+            Vec3::new(0.0, 0.0, 1.0),
+            LaunchReadout {
+                ball_speed_mps: 62.0,
+                launch_angle_rad: 0.22,
+                spin_rate_rad_s: 400.0,
+                ..LaunchReadout::default()
+            },
+        );
+        let options = Options::default();
+        let (air, ground) = (&air, &ground);
+        let replay_of = |launch: Launch| {
+            move |precision| {
+                first_event(
+                    &Flight {
+                        launch: &launch,
+                        ball: &t::BALL,
+                        air,
+                        ground,
+                        cup: None,
+                        trunks: &[],
+                        t0: options.time_s,
+                        step_scale: options.step_scale,
+                    },
+                    precision,
+                )
+            }
+        };
+        let core = integrator::run(&launch, &t::BALL, air, ground, None, options, &mut NoProbe);
+        assert_eq!(core.events[1].kind, EventKind::Apex);
+        let computed = &super::super::shot_snapshot(&core);
+        // A reference whose first event is the replay of `launch` at its precision.
+        let recorded = |launch: Launch| {
+            let event = replay_of(launch)(Precision::Reference).unwrap();
+            let mut shot = computed.clone();
+            let Variant::Dict(fields) = &mut shot else {
+                unreachable!()
+            };
+            let Some(Variant::Array(events)) = fields.get_mut("events") else {
+                unreachable!()
+            };
+            let Variant::Dict(apex) = &mut events.items[1] else {
+                unreachable!()
+            };
+            let single = |v: Vec3| vector_variant([v.x, v.y, v.z].map(|x| Real::from(x as f32)));
+            *apex.get_mut("time_s").unwrap() = event.time_s.into();
+            *apex.get_mut("position").unwrap() = single(event.position);
+            *apex.get_mut("velocity").unwrap() = single(event.velocity);
+            *apex.get_mut("spin").unwrap() = single(event.spin);
+            shot
+        };
+        let expected = recorded(launch);
+        let replay = replay_of(launch);
+        let failure =
+            check_initial_rounding(&expected, computed, |_| Err("no replay".into())).unwrap_err();
+        assert!(failure.contains("events[1]"), "{failure}");
+        let proof = check_initial_rounding(&expected, computed, replay).unwrap();
+        assert!(
+            proof.contains("reproduced at the reference's precision"),
+            "{proof}"
+        );
+
+        let mut faster = launch;
+        faster.velocity.y *= 1.0 + 1e-4;
+        let mut higher = launch;
+        higher.position.y += 8.0 * STEP * higher.position.y;
+        for wrong in [faster, higher] {
+            let failure = check_initial_rounding(&recorded(wrong), computed, replay).unwrap_err();
+            assert!(failure.contains("differs from the reference"), "{failure}");
+        }
+        let wrong_core = replay_of(faster);
+        let failure = check_initial_rounding(&expected, computed, |precision| match precision {
+            Precision::Double => wrong_core(precision),
+            Precision::Reference => replay(precision),
+        })
+        .unwrap_err();
+        assert!(failure.contains("differs from the core"), "{failure}");
     }
 }

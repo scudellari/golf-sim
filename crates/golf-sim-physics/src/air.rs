@@ -4,7 +4,7 @@ use golf_sim_base::{Real, Vec3, fm, num::clampf};
 
 use crate::{samplers::AirSample, tunables as t};
 
-const MIN_ROUGHNESS_M: Real = 1e-4;
+pub const MIN_ROUGHNESS_M: Real = 1e-4;
 
 pub fn valid(air: &AirSample) -> bool {
     if !air.temperature_c.is_finite()

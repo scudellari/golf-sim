@@ -22,6 +22,7 @@ use golf_sim_physics::{
 use super::{
     flight::air_sample,
     impact::{ball, club, delivery, ground_sample, lie},
+    reference_precision::{self, FirstEvent, Flight, Precision},
 };
 use crate::corpus::{
     read::{self, FieldError, Read},
@@ -803,13 +804,21 @@ pub(in crate::corpus) fn verify_delivery(
         })
 }
 
-pub(in crate::corpus) fn replay_checkpoint(
+struct Integration<'a> {
+    launch: Launch,
+    ball: BallSpec,
+    air: ConstantAir,
+    ground: Box<dyn GroundSampler + 'a>,
+    cup: Option<Cup>,
+    options: golf_sim_physics::integrator::Options,
+}
+
+fn integration<'a>(
     case: &Dict,
-    course: Option<&Course>,
+    course: Option<&'a Course>,
     recorded: Option<&Launch>,
-    checkpoint: golf_sim_physics::integrator::Checkpoint,
-) -> Result<Variant, String> {
-    use golf_sim_physics::integrator::{self, Options};
+) -> Result<Integration<'a>, String> {
+    use golf_sim_physics::integrator::Options;
 
     let input = read::dict_at(case, "input")?;
     let real = |key| read::input_at(input, key, read::real);
@@ -849,9 +858,34 @@ pub(in crate::corpus) fn replay_checkpoint(
         }
         _ => return Err("case does not integrate a shot".into()),
     };
-    let shot =
-        integrator::run_with_checkpoint(&launch, &ball, &air, &*ground, cup, options, checkpoint)
-            .ok_or("checkpoint unavailable in the core replay")?;
+    Ok(Integration {
+        launch,
+        ball,
+        air,
+        ground,
+        cup,
+        options,
+    })
+}
+
+pub(in crate::corpus) fn replay_checkpoint(
+    case: &Dict,
+    course: Option<&Course>,
+    recorded: Option<&Launch>,
+    checkpoint: golf_sim_physics::integrator::Checkpoint,
+) -> Result<Variant, String> {
+    let Integration {
+        launch,
+        ball,
+        air,
+        ground,
+        cup,
+        options,
+    } = integration(case, course, recorded)?;
+    let shot = golf_sim_physics::integrator::run_with_checkpoint(
+        &launch, &ball, &air, &*ground, cup, options, checkpoint,
+    )
+    .ok_or("checkpoint unavailable in the core replay")?;
     let context = super::trajectory::FlightContext {
         ball: &ball,
         air: &air,
@@ -860,6 +894,31 @@ pub(in crate::corpus) fn replay_checkpoint(
         dt: golf_sim_physics::tunables::FLIGHT_DT * options.step_scale,
     };
     compare_trajectory(case, &shot, context, false)
+}
+
+/// Replays a stroke's flight to its first event, with the core's operations at `precision`.
+pub(in crate::corpus) fn replay_first_event(
+    case: &Dict,
+    course: Option<&Course>,
+    recorded: Option<&Launch>,
+    precision: Precision,
+) -> Result<FirstEvent, String> {
+    let stroke = integration(case, course, recorded)?;
+    if stroke.options.release {
+        return Err("a release starts on the ground".into());
+    }
+    let trunks = reference_precision::trunks(course);
+    let flight = Flight {
+        launch: &stroke.launch,
+        ball: &stroke.ball,
+        air: &stroke.air,
+        ground: &*stroke.ground,
+        cup: stroke.cup,
+        trunks: &trunks,
+        t0: stroke.options.time_s,
+        step_scale: stroke.options.step_scale,
+    };
+    reference_precision::first_event(&flight, precision)
 }
 
 pub(in crate::corpus) fn replay(
