@@ -74,6 +74,8 @@ fn roll(speed: Real, dir: Vec3, ground: &PlaneGround, cup: Option<Cup>) -> ShotR
     simulate(launch, &calm(), ground, cup)
 }
 
+// A whole stroke predicts these kinds, whether the earlier value came from the earlier
+// implementation or pins golf-sim's own; the contact test takes the fit model's rows.
 fn in_scope(target: &Target) -> bool {
     matches!(
         target.kind,
@@ -81,7 +83,7 @@ fn in_scope(target: &Target) -> bool {
     ) && target
         .earlier
         .as_ref()
-        .is_some_and(|earlier| earlier.via == EarlierVia::Production)
+        .is_some_and(|earlier| earlier.via != EarlierVia::FitModel)
 }
 
 struct StrokeModel;
