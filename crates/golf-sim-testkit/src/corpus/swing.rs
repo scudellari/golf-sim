@@ -8,7 +8,7 @@ use golf_sim_base::{
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
 use golf_sim_swing::{
-    execution::Execution,
+    execution::{DEFAULT_PURE_FAULT, Execution},
     session::{Phase, SwingSession, SwingView},
     spec::{StrikeMode, SwingSpec},
 };
@@ -35,6 +35,16 @@ const MAX_DURATION_S: Real = 10.0;
 const METER_RATES_PER_S: [Real; 2] = [0.1, 10.0];
 const TEMPO_RATIOS: [Real; 2] = [0.5, 10.0];
 
+/// A recorded execution's pure zone: the default when the reference left it out, as it does for
+/// the default.
+pub(super) fn pure_fault(execution: &Dict) -> Read<Real> {
+    if execution.get("pure_fault").is_some() {
+        read::real_within_at(execution, "pure_fault", 0.0, 1.0)
+    } else {
+        Ok(DEFAULT_PURE_FAULT)
+    }
+}
+
 pub(super) fn spec(input: &Dict) -> Read<SwingSpec> {
     let within = |key, [min, max]: [Real; 2]| read::real_within_at(input, key, min, max);
     let power = |key| within(key, [0.0, MAX_POWER]);
@@ -49,6 +59,7 @@ pub(super) fn spec(input: &Dict) -> Read<SwingSpec> {
         ring_max_s: duration("ring_max_s")?,
         window_early_s: duration("window_early_s")?,
         window_late_s: duration("window_late_s")?,
+        pure_fault: DEFAULT_PURE_FAULT,
         timeout_after_s: duration("timeout_after_s")?,
         strike_mode: read::at(input, "strike_mode", |code| {
             choice(&[StrikeMode::Reticle, StrikeMode::None], code)
@@ -116,17 +127,23 @@ fn apply(session: &mut SwingSession, event: &Event) {
 }
 
 fn execution_snapshot(execution: Execution) -> Variant {
-    record! {
-        power: execution.power,
-        timing_error_s: execution.timing_error_s,
-        timing_fault: execution.timing_fault,
-        timed_out: Variant::Bool(execution.timed_out),
-        has_strike: Variant::Bool(execution.strike_m.is_some()),
-        strike_m: vector(execution.strike_m.unwrap_or(Vec2::ZERO)),
-        impact_usec: execution.impact_usec,
-        backswing_s: execution.backswing_s,
-        ring_s: execution.ring_s,
-    }
+    let pure_fault = (execution.pure_fault != DEFAULT_PURE_FAULT)
+        .then(|| ("pure_fault", execution.pure_fault.into()));
+    object(
+        [
+            ("power", execution.power.into()),
+            ("timing_error_s", execution.timing_error_s.into()),
+            ("timing_fault", execution.timing_fault.into()),
+            ("timed_out", Variant::Bool(execution.timed_out)),
+            ("has_strike", Variant::Bool(execution.strike_m.is_some())),
+            ("strike_m", vector(execution.strike_m.unwrap_or(Vec2::ZERO))),
+            ("impact_usec", execution.impact_usec.into()),
+            ("backswing_s", execution.backswing_s.into()),
+            ("ring_s", execution.ring_s.into()),
+        ]
+        .into_iter()
+        .chain(pure_fault),
+    )
 }
 
 fn phase_code(phase: Phase) -> i64 {

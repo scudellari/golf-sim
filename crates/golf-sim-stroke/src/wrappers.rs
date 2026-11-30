@@ -98,7 +98,7 @@ pub fn quality(club: ClubId, execution: Execution, launch: &Launch, fat: bool) -
     {
         StrikeQuality::Mishit
     } else if miss <= t::PURE_RADIUS_M
-        && execution.timing_fault.abs() <= t::PURE_FAULT
+        && execution.timing_fault.abs() <= execution.pure_fault
         && launch.interference <= t::PURE_INTERFERENCE
     {
         StrikeQuality::Pure

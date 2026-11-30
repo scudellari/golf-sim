@@ -91,6 +91,7 @@ pub fn exact(spec: &SwingSpec, swing: Swing, start_usec: i64) -> Execution {
         power,
         timing_error_s,
         timing_fault,
+        pure_fault: spec.pure_fault,
         timed_out: false,
         strike_m: strike_m.filter(|_| spec.strike_mode == StrikeMode::Reticle),
         impact_usec,

@@ -219,6 +219,7 @@ impl SwingSession {
             power: power.meter,
             timing_error_s,
             timing_fault: timing_error_s / window_s,
+            pure_fault: self.spec.pure_fault,
             timed_out,
             strike_m: self.reticle(impact_usec, Some(power)),
             impact_usec,

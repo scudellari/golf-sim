@@ -463,7 +463,6 @@ pub const PUTT_DRIFT_SCALE: Real = 0.25;
 pub const WIND_ALOFT_NOTICEABLE_MPS: Real = 2.0;
 
 pub const PURE_RADIUS_M: Real = 0.006;
-pub const PURE_FAULT: Real = 0.35;
 pub const PURE_INTERFERENCE: Real = 0.1;
 pub const MISHIT_RADIUS_M: Real = 0.018;
 pub const FAT_ENTRY_M: Real = 0.025;

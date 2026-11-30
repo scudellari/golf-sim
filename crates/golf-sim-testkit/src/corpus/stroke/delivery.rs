@@ -89,6 +89,7 @@ fn execution(execution: &Dict) -> Read<Execution> {
     Ok(Execution {
         power: number("power")?,
         timing_fault: number("timing_fault")?,
+        pure_fault: swing::pure_fault(execution)?,
         timed_out: read::boolean_at(execution, "timed_out")?,
         strike_m: read::boolean_at(execution, "has_strike")?.then_some(strike),
         timing_error_s: 0.0,

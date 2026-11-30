@@ -15,7 +15,7 @@ use golf_sim_physics::{
     samplers::AirSample,
     values::{Launch, ShotEvent, ShotResult, Touchdown},
 };
-use golf_sim_swing::execution::Execution;
+use golf_sim_swing::execution::{DEFAULT_PURE_FAULT, Execution};
 
 use crate::{
     address::{Address, Setting},
@@ -299,7 +299,9 @@ impl StrokeRepro {
                 timing_fault: execution.real("timing_fault")?,
                 timed_out: execution.boolean("timed_out")?,
                 strike_m,
-                // Format 1 stores only the fields delivery uses.
+                // Format 1 stores only the fields delivery uses. The core judges every swing
+                // against the default pure zone.
+                pure_fault: DEFAULT_PURE_FAULT,
                 timing_error_s: 0.0,
                 impact_usec: 0,
                 backswing_s: 0.0,

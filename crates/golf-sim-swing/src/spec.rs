@@ -2,6 +2,8 @@
 
 use golf_sim_base::{Real, Vec2, num::clampf};
 
+use crate::execution::DEFAULT_PURE_FAULT;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StrikeMode {
     #[default]
@@ -19,6 +21,7 @@ pub struct SwingSpec {
     pub ring_max_s: Real,
     pub window_early_s: Real,
     pub window_late_s: Real,
+    pub pure_fault: Real,
     pub timeout_after_s: Real,
     pub strike_mode: StrikeMode,
     pub drift_bias_m: Vec2,
@@ -40,6 +43,7 @@ impl Default for SwingSpec {
             ring_max_s: 0.42,
             window_early_s: 0.033,
             window_late_s: 0.033,
+            pure_fault: DEFAULT_PURE_FAULT,
             timeout_after_s: 0.30,
             strike_mode: StrikeMode::Reticle,
             drift_bias_m: Vec2::ZERO,

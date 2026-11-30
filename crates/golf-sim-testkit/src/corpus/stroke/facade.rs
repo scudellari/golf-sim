@@ -31,6 +31,7 @@ use super::delivery::{address, delivery_input};
 use crate::corpus::{
     read::{self, FieldError, Read},
     rules::choice,
+    swing,
 };
 
 const ABSENT: Vec3 = Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY);
@@ -161,6 +162,7 @@ fn recorded_execution(args: &Dict) -> Read<Execution> {
         Ok(Execution {
             power: number("power")?,
             timing_fault: number("timing_fault")?,
+            pure_fault: swing::pure_fault(execution)?,
             timed_out: read::boolean_at(execution, "timed_out")?,
             strike_m: if read::boolean_at(execution, "has_strike")? {
                 Some(read::vec2_at(execution, "strike_m")?)

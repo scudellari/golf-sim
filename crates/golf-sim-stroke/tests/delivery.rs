@@ -263,3 +263,33 @@ fn strike_reading_distinguishes_splash_and_fat_contact() {
     request.delivery.sole_height_m = -0.012;
     assert!(!wrappers::fat(&request, &launch, &air, &ground));
 }
+
+#[test]
+fn a_pure_swing_is_on_time_within_the_spec_pure_zone() {
+    let launch = Launch {
+        contact: Contact::Face,
+        strike_up_m: -0.0055,
+        ..Launch::default()
+    };
+    let late = |spec: &SwingSpec| {
+        let execution = exact(
+            spec,
+            Swing::Exact {
+                power: 1.0,
+                timing_fault: 0.2,
+                strike_m: None,
+            },
+            0,
+        );
+        (
+            execution.pure_fault,
+            wrappers::quality(ClubId::SandWedge, execution, &launch, false),
+        )
+    };
+    assert_eq!(late(&SwingSpec::default()), (0.35, StrikeQuality::Pure));
+    let meter = SwingSpec {
+        pure_fault: 0.10,
+        ..SwingSpec::default()
+    };
+    assert_eq!(late(&meter), (0.10, StrikeQuality::Solid));
+}

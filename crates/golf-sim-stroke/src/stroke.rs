@@ -70,6 +70,16 @@ pub fn footprint(club: ClubId, address: &Address) -> StanceFootprint {
 }
 
 pub fn swing_spec(input: &StrokeInput, assists: Assists) -> SwingSpec {
+    sized_swing_spec(input, assists, t::BASE_WINDOW_S, t::MIN_WINDOW_S)
+}
+
+/// The swing spec with a base timing window before difficulty and a floor under each side.
+pub fn sized_swing_spec(
+    input: &StrokeInput,
+    assists: Assists,
+    base_window_s: Real,
+    window_floor_s: Real,
+) -> SwingSpec {
     let delivery = &input.delivery;
     let lie = &delivery.lie;
     let address = &delivery.address;
@@ -83,7 +93,7 @@ pub fn swing_spec(input: &StrokeInput, assists: Assists) -> SwingSpec {
         * slopes
         * length
         / grip;
-    let window = t::BASE_WINDOW_S / difficulty * assists.window_scale;
+    let window = base_window_s / difficulty * assists.window_scale;
     let lean = (lie.slope_along_rad * t::SLOPE_FAULT_BIAS_PER_RAD)
         .clamp(-t::FAULT_BIAS_LIMIT, t::FAULT_BIAS_LIMIT);
     let drift = if delivery.club == ClubId::Putter {
@@ -98,8 +108,8 @@ pub fn swing_spec(input: &StrokeInput, assists: Assists) -> SwingSpec {
         meter_rate_per_s: t::METER_RATE_PER_S,
         ring_min_s: t::RING_MIN_S,
         ring_max_s: t::RING_MAX_S,
-        window_early_s: (window * (1.0 + lean)).max(t::MIN_WINDOW_S),
-        window_late_s: (window * (1.0 - lean)).max(t::MIN_WINDOW_S),
+        window_early_s: (window * (1.0 + lean)).max(window_floor_s),
+        window_late_s: (window * (1.0 - lean)).max(window_floor_s),
         timeout_after_s: t::TIMEOUT_AFTER_S,
         strike_mode: assists.strike_mode,
         drift_bias_m: Vec2::new(delivery.expected_toe_m(), 0.0),

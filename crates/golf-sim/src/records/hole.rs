@@ -21,7 +21,10 @@ use golf_sim_base::{
 use golf_sim_conditions::lies::{BallLie, DivotLie, Sit};
 use golf_sim_course::course::Course;
 use golf_sim_stroke::address::{Address, Setting};
-use golf_sim_swing::{execution::Execution, hands::Swing};
+use golf_sim_swing::{
+    execution::{DEFAULT_PURE_FAULT, Execution},
+    hands::Swing,
+};
 
 use crate::setup::{HoleSetup, PlaySettings, dictionary, vector3};
 
@@ -492,28 +495,43 @@ impl StrokeFacts {
 }
 
 fn execution_dict(execution: Execution) -> Dict {
-    dictionary([
-        ("power", execution.power.into()),
-        ("timing_error_s", execution.timing_error_s.into()),
-        ("timing_fault", execution.timing_fault.into()),
-        ("timed_out", Variant::Bool(execution.timed_out)),
-        ("has_strike", Variant::Bool(execution.strike_m.is_some())),
-        (
-            "strike_m",
-            vector2(execution.strike_m.unwrap_or(Vec2::ZERO)),
-        ),
-        ("impact_usec", execution.impact_usec.into()),
-        ("backswing_s", execution.backswing_s.into()),
-        ("ring_s", execution.ring_s.into()),
-    ])
+    // The reference writes a pure zone only when it is not the default one.
+    let pure_fault = (execution.pure_fault != DEFAULT_PURE_FAULT)
+        .then(|| ("pure_fault", execution.pure_fault.into()));
+    dictionary(
+        [
+            ("power", execution.power.into()),
+            ("timing_error_s", execution.timing_error_s.into()),
+            ("timing_fault", execution.timing_fault.into()),
+            ("timed_out", Variant::Bool(execution.timed_out)),
+            ("has_strike", Variant::Bool(execution.strike_m.is_some())),
+            (
+                "strike_m",
+                vector2(execution.strike_m.unwrap_or(Vec2::ZERO)),
+            ),
+            ("impact_usec", execution.impact_usec.into()),
+            ("backswing_s", execution.backswing_s.into()),
+            ("ring_s", execution.ring_s.into()),
+        ]
+        .into_iter()
+        .chain(pure_fault),
+    )
 }
 
 fn read_execution(fields: Fields<'_>) -> Result<Execution, Error> {
     let strike = fields.vector2("strike_m")?;
+    let pure_fault = if fields.dict.get("pure_fault").is_some() {
+        Some(fields.real("pure_fault")?)
+            .filter(|share| (0.0..=1.0).contains(share))
+            .ok_or_else(|| wrong_type(fields.key("pure_fault"), "share from 0 to 1"))?
+    } else {
+        DEFAULT_PURE_FAULT
+    };
     Ok(Execution {
         power: fields.real("power")?,
         timing_error_s: fields.real("timing_error_s")?,
         timing_fault: fields.real("timing_fault")?,
+        pure_fault,
         timed_out: fields.boolean("timed_out")?,
         strike_m: fields.boolean("has_strike")?.then_some(strike),
         impact_usec: fields.integer("impact_usec")?,
