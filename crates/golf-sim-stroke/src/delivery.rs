@@ -71,7 +71,7 @@ impl DeliveryInput {
 }
 
 /// The share of a full swing's club speed that a press at `power` gives.
-pub fn speed_fraction(power: Real, putter: bool) -> Real {
+pub(crate) fn speed_fraction(power: Real, putter: bool) -> Real {
     if power > 1.0 {
         1.0 + t::OVERSWING_SPEED_GAIN * (power - 1.0)
     } else if putter {

@@ -176,6 +176,7 @@ fn hack_outs_on_the_test_course_make_the_reference_choices_through_its_strokes()
             || !near(made.address.swing_length, s.swing_length, 1e-9)
             || made.escape != s.escape
             || !near(made.finish_m, s.finish_m, REST_M)
+            || (made.target - planned_to).length().is_nan()
             || (made.target - planned_to).length() > REST_M
         {
             fail(format!(

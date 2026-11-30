@@ -942,8 +942,8 @@ impl Planner<'_, '_, '_> {
             let entry_step = entry as i64;
             let last = kinds.len() as i64 - 1;
             let at = (entry_step + into).clamp(shortest, reach).min(last);
-            // Every full swing can roll back behind the ball, so the step can be negative. That
-            // line is short of its entry and reads no ground at the step.
+            // When every full swing rolls back behind the ball, the reach and so the step are
+            // negative. That line is short of its entry and reads no ground at the step.
             let at = at.max(0) as usize;
             let mut run = 0;
             while at + run + 1 < kinds.len() && playable(kinds[at + run + 1]) {
