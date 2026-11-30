@@ -575,3 +575,196 @@ pub fn escape_advice(plan: &PlanLine, lie: &BallLie) -> String {
 fn bag_label(club: ClubId) -> &'static str {
     crate::bag::label(club)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MPH_TO_MPS: Real = MPH;
+
+    fn blank(measured_m: Real) -> CaddieRead {
+        CaddieRead {
+            measured_m,
+            parts: Vec::new(),
+            step_m: 5.0 * YARD,
+            plays_like_m: Real::NAN,
+            drift: "",
+            summary: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_wind_is_named_in_clubs_and_the_crosswind_in_a_sentence() {
+        let aim = Vec3::new(0.0, 0.0, -1.0);
+        for (blowing, words) in [
+            (
+                Vec3::new(0.0, 0.0, -15.0),
+                "about a two-club wind behind you",
+            ),
+            (
+                Vec3::new(0.0, 0.0, -20.0),
+                "two and a half clubs of wind behind you",
+            ),
+            (
+                Vec3::new(0.0, 0.0, 15.0),
+                "about a three-club wind into you",
+            ),
+            (
+                Vec3::new(0.0, 0.0, 60.0),
+                "six and a half clubs of wind into you",
+            ),
+        ] {
+            let mut r = blank(150.0);
+            wind(&mut r, blowing * MPH_TO_MPS, aim);
+            assert_eq!(
+                r.part(Term::Wind).map(|part| part.reason.as_str()),
+                Some(words)
+            );
+            assert_eq!(r.drift, "");
+        }
+        let mut r = blank(150.0);
+        wind(&mut r, Vec3::new(10.0, 0.0, 0.0) * MPH_TO_MPS, aim);
+        assert!(r.parts.is_empty());
+        assert_eq!(r.drift, "It'll move left to right.");
+    }
+
+    #[test]
+    fn each_lie_reads_its_rule_and_the_heavy_grass_its_name() {
+        let lie = |surface, sit| BallLie::on(surface, sit, Vec3::ZERO);
+        let mut divot = lie(Surface::Fairway, Sit::Normal);
+        divot.divot = DivotLie::Fresh;
+        let mut marsh = lie(Surface::DeepRough, Sit::Normal);
+        marsh.grass_density = 0.55;
+        let mut fescue = lie(Surface::DeepRough, Sit::Down);
+        fescue.grass_density = 0.3;
+        for (lie, name, distance, kind, expected) in [
+            (divot, "", 150.0, None, Some((0.05, "out of a divot"))),
+            (
+                lie(Surface::Hardpan, Sit::Up),
+                "",
+                150.0,
+                None,
+                Some((0.05, "off hardpan")),
+            ),
+            (
+                lie(Surface::CartPath, Sit::Down),
+                "",
+                150.0,
+                None,
+                Some((0.05, "off the path")),
+            ),
+            (
+                lie(Surface::FirstCut, Sit::Down),
+                "",
+                150.0,
+                None,
+                Some((0.03, "sitting down in the first cut")),
+            ),
+            (lie(Surface::FirstCut, Sit::Normal), "", 150.0, None, None),
+            (
+                marsh,
+                "Marsh",
+                150.0,
+                None,
+                Some((1.0 / 0.35 - 1.0, "out of the marsh")),
+            ),
+            (
+                fescue,
+                "",
+                150.0,
+                None,
+                Some((1.0 / 0.55 - 1.0, "buried in the fescue")),
+            ),
+            (
+                lie(Surface::Bunker, Sit::Down),
+                "",
+                150.0,
+                Some(ShotKind::Full),
+                None,
+            ),
+            (lie(Surface::Bunker, Sit::Normal), "", 30.0, None, None),
+            (
+                lie(Surface::Bunker, Sit::Down),
+                "",
+                150.0,
+                None,
+                Some((0.15, "off the sand, sitting down")),
+            ),
+            (
+                lie(Surface::Rough, Sit::Up),
+                "",
+                40.0,
+                Some(ShotKind::Chip),
+                None,
+            ),
+        ] {
+            let mut r = blank(distance);
+            lie_rule(&mut r, &lie, name, kind);
+            let read = r
+                .part(Term::Lie)
+                .map(|part| (part.metres, part.reason.as_str()));
+            let expected = expected.map(|(share, reason)| (share * distance, reason));
+            assert_eq!(read, expected, "{:?} {:?}", lie.surface, lie.sit);
+        }
+    }
+
+    #[test]
+    fn the_escapes_name_the_ground_the_drop_and_the_club() {
+        let sw = crate::bag::label(ClubId::SandWedge);
+        let plan = |kind, escape| PlanLine {
+            kind,
+            club: ClubId::SandWedge,
+            escape,
+        };
+        let heavy = BallLie::on(Surface::DeepRough, Sit::Normal, Vec3::ZERO);
+        let buried = BallLie::on(Surface::Bunker, Sit::Down, Vec3::ZERO);
+        for (plan, lie, line) in [
+            (
+                plan(
+                    ShotKind::Full,
+                    Escape::HackOut {
+                        to: Surface::FirstCut,
+                    },
+                ),
+                heavy,
+                format!(
+                    "No shot at the green from this grass. Hack it out to the first cut with the {sw}."
+                ),
+            ),
+            (
+                plan(
+                    ShotKind::Full,
+                    Escape::NoWayOut {
+                        toward: Surface::Water,
+                        in_penalty_area: true,
+                    },
+                ),
+                heavy,
+                format!(
+                    "No swing gets this out to short grass. Take a drop from the penalty area, or hack it forward with the {sw}."
+                ),
+            ),
+            (
+                plan(
+                    ShotKind::Bunker,
+                    Escape::NoWayOut {
+                        toward: Surface::Fairway,
+                        in_penalty_area: false,
+                    },
+                ),
+                buried,
+                format!(
+                    "It's sitting down in the sand. Take an unplayable, or splash toward the lowest face with the {sw}."
+                ),
+            ),
+            (
+                plan(ShotKind::Full, Escape::None),
+                buried,
+                format!("It's sitting down in the sand. Get it out with the {sw}."),
+            ),
+            (plan(ShotKind::Pitch, Escape::None), heavy, String::new()),
+        ] {
+            assert_eq!(escape_advice(&plan, &lie), line);
+        }
+    }
+}
