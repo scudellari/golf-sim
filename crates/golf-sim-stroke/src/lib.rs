@@ -1,5 +1,7 @@
 pub mod address;
 pub mod bag;
+pub mod caddie;
+pub mod chart;
 pub mod delivery;
 pub mod repro;
 pub mod results;

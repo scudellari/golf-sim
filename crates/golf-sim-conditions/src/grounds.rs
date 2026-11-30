@@ -235,6 +235,16 @@ pub enum Ground<'a> {
     Plane(PlaneGround),
 }
 
+impl Ground<'_> {
+    /// What the course calls the ground at `spot`, such as "Marsh", or None off a course.
+    pub fn material_name_at(&self, spot: Vec3) -> Option<&str> {
+        match self {
+            Self::Course(ground) => ground.course.material_name_at(spot),
+            _ => None,
+        }
+    }
+}
+
 impl<'a> From<PracticeGround> for Ground<'a> {
     fn from(ground: PracticeGround) -> Self {
         Self::Practice(ground)

@@ -154,7 +154,7 @@ The crates follow the dependency order of the domain, so the compiler enforces w
 | `golf-sim-course` | The course bundle reader, grids, materials, regions, obstacles, the legal map, `ray_hit` | base, physics |
 | `golf-sim-conditions` | The world, the samplers, wear, lies, the round plan, the generator, course analysis | base, physics, course |
 | `golf-sim-swing` | The meter judgment, exact swings and skill profiles | base |
-| `golf-sim-stroke` | The bag, the address, the delivery, a stroke, a preview, a drop | base, physics, course, conditions, swing |
+| `golf-sim-stroke` | The bag, the address, the delivery, a stroke, a preview, a drop, the caddie's read and the yardage chart | base, physics, course, conditions, swing |
 | `golf-sim-rules` | The hole's rules state, rulings, relief | base, physics, course, stroke |
 | `golf-sim` | `Hole`, `Round`, `Action`, records, observation, the console, the range | every crate above |
 | `golf-sim-validate` | The measured-data targets, the licence ledger and the residual report | base |
