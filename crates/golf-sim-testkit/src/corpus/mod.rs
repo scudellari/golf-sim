@@ -363,7 +363,7 @@ impl FixtureRun {
             ),
             Runner::RulesRelief => (rules::project(self, replay, drift)?, Some("relief")),
             Runner::RecordsHoles => (hole::records(self, replay, drift)?, Some("hole")),
-            Runner::StrokeAdvise => (stroke::advise(self, replay, drift)?, None),
+            Runner::StrokeAdvise => (stroke::advise(self, replay)?, None),
             Runner::StrokePlan => (stroke::plan(self, replay, drift)?, None),
             Runner::HoleAdvice | Runner::HoleObserve => {
                 (hole::addresses(self, replay, drift)?, None)
@@ -619,7 +619,7 @@ impl FixtureRun {
             Runner::PhysicsFacade | Runner::PhysicsStrokes | Runner::StrokeFacade => {
                 return self.stroke_outcome(case, course, drift);
             }
-            Runner::WorldConstant => world::replay(case, course, shared_ground, drift)?,
+            Runner::WorldConstant => world::replay(case, course, shared_ground)?,
             Runner::StrokeDelivery => stroke::delivery::run(case)?,
             Runner::SwingStreams => swing::run(case)?,
             Runner::RulesTransitions => rules::run(case, drift)?,
@@ -967,7 +967,7 @@ mod malformed_cases {
 
     use super::*;
 
-    fn fixture_with_cases(header: &Dict, cases: Vec<Variant>) -> Variant {
+    pub(super) fn fixture_with_cases(header: &Dict, cases: Vec<Variant>) -> Variant {
         Variant::Dict(Dict::new(
             header
                 .entries()
@@ -1684,5 +1684,54 @@ mod malformed_cases {
             "Ran {mutations_run} replay mutations, {type_swaps} of them integer and float swaps, without panics. Rejected {checks} mutations and {} invalid ids across {calls} passing cases.",
             4 * calls
         );
+    }
+}
+
+#[cfg(test)]
+mod stance {
+    use std::path::Path;
+
+    use super::*;
+
+    /// The reference once placed the feet in single precision, and a recorded slope that moved
+    /// by that rounding was taken as recorded. It places them in double precision now, so a
+    /// recorded slope a few microradians off must fail the comparison.
+    #[test]
+    fn a_recorded_stance_slope_gets_no_rounding_slack() {
+        let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        let path = testdata.join("world/constant/fixture.bin");
+        let Variant::Dict(header) = corpus::read_with_local(&path, None).unwrap() else {
+            unreachable!()
+        };
+        let key = "slope_along_rad";
+        let field = |case: &Dict, name: &str| case.get(name).unwrap().as_dict().unwrap().clone();
+        let mut case = projection::rows(&header)
+            .find(|case| {
+                let ground = field(&field(&field(case, "input"), "world"), "ground");
+                case.get("call").and_then(Variant::as_str) == Some("world.address_lie")
+                    && ground.get("kind").and_then(Variant::as_str) == Some("course_ground")
+                    && read::real_at(&field(case, "output"), key).unwrap().abs() > 1e-3
+            })
+            .expect("a course address lie steeper than 1e-3 rad")
+            .clone();
+        let check = |case: &Dict| {
+            let fixture = FixtureRun::from_fixture(
+                &path,
+                None,
+                &[testdata.join("courses")],
+                malformed_cases::fixture_with_cases(&header, vec![Variant::Dict(case.clone())]),
+            )
+            .unwrap();
+            CheckReport::from_result(fixture.check()).unwrap()
+        };
+        assert_eq!(check(&case).failure_count(), 0);
+        let recorded = read::real_at(&field(&case, "output"), key).unwrap();
+        let Some(Variant::Dict(output)) = case.get_mut("output") else {
+            unreachable!()
+        };
+        *output.get_mut(key).unwrap() = (recorded + 3e-6).into();
+        let report = check(&case);
+        assert_eq!(report.failure_count(), 1);
+        assert!(report.to_string().contains(key), "{report}");
     }
 }

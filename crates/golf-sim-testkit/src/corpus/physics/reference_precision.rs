@@ -1,8 +1,9 @@
 //! A stroke's flight from launch to its first event, replayed with the core's operations in the
 //! reference's precision. The reference keeps vectors in single precision and scalars in double
-//! precision, and rounds each vector operation's result. The replay does the same, operation for
-//! operation, so it reproduces the reference's first event to the bit, and in double precision it
-//! reproduces the core's. The first event is the apex or a trunk contact; any other contact before
+//! precision, and rounds each vector operation's result. It keeps the ball's position in double
+//! scalars and rounds it only where a query or an event takes a vector. The replay does the same,
+//! operation for operation, so it reproduces the reference's first event to the bit, and in double
+//! precision it reproduces the core's. The first event is the apex or a trunk contact; any other contact before
 //! the apex is refused.
 
 use golf_sim_base::{Real, Vec3, fm, num::smoothstep};
@@ -183,8 +184,8 @@ pub(crate) fn first_event(flight: &Flight<'_>, p: Precision) -> Result<FirstEven
         ..
     } = *flight;
     let dt = t::FLIGHT_DT * flight.step_scale;
-    let mut position = p.v(launch.position);
-    let (mut x, mut z) = (position.x, position.z);
+    let position = p.v(launch.position);
+    let (mut x, mut y, mut z) = (position.x, position.y, position.z);
     let mut velocity = p.v(launch.velocity);
     let mut spin = p.v(launch.spin);
     let lie = ground.sample_ground(x, z);
@@ -214,12 +215,13 @@ pub(crate) fn first_event(flight: &Flight<'_>, p: Precision) -> Result<FirstEven
         if time >= t::MAX_SHOT_TIME_S {
             return Err("no apex".into());
         }
-        let from = position;
+        let from = Vec3::new(x, y, z);
+        let query = p.v(from);
         let before = velocity;
-        if ground.canopy_density(from) > 0.0 {
+        if ground.canopy_density(query) > 0.0 {
             return Err("a canopy before the first event".into());
         }
-        let sample = flight.air.sample_air(flight.t0 + time, from);
+        let sample = flight.air.sample_air(flight.t0 + time, query);
         if !air::valid(&sample) {
             return Err("invalid air".into());
         }
@@ -236,7 +238,7 @@ pub(crate) fn first_event(flight: &Flight<'_>, p: Precision) -> Result<FirstEven
         let after = p.add(before, p.scale(gained, dt / 6.0));
         let swept = p.add(p.add(p.add(before, p.scale(v2, 2.0)), p.scale(v3, 2.0)), v4);
         let travel = p.scale(swept, dt / 6.0);
-        let to = p.v(Vec3::new(x + travel.x, from.y + travel.y, z + travel.z));
+        let to = Vec3::new(x + travel.x, from.y + travel.y, z + travel.z);
         let next = ground.sample_ground(x + travel.x, z + travel.z);
         if (to.y - next.height_m) * next.normal.y - ball.radius_m <= 0.0 {
             return Err("the ground before the apex".into());
@@ -247,19 +249,19 @@ pub(crate) fn first_event(flight: &Flight<'_>, p: Precision) -> Result<FirstEven
         {
             return Err("the cup before the apex".into());
         }
-        if let Some(hit) = ground.obstacle_hit(from, to, ball.radius_m) {
+        if let Some(hit) = ground.obstacle_hit(query, p.v(to), ball.radius_m) {
             if hit.kind != ObstacleKind::Trunk {
                 return Err(format!("a {:?} contact before the apex", hit.kind));
             }
             let (fraction, normal) = flight
                 .trunks
                 .iter()
-                .filter_map(|trunk| trunk_hit(p, trunk, from, to, ball.radius_m))
+                .filter_map(|trunk| trunk_hit(p, trunk, query, p.v(to), ball.radius_m))
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .ok_or("a trunk contact the replay misses")?;
             x += travel.x * fraction;
             z += travel.z * fraction;
-            let y = from.y + (to.y - from.y) * fraction;
+            let hit_y = from.y + (to.y - from.y) * fraction;
             velocity = p.lerp(before, after, fraction);
             let elapsed = dt * fraction;
             spin = p.scale(spin, fm::exp(-t::SPIN_DECAY_PER_S * elapsed));
@@ -267,7 +269,7 @@ pub(crate) fn first_event(flight: &Flight<'_>, p: Precision) -> Result<FirstEven
             let nudge = p.scale(normal, t::CONTACT_SLOP_M);
             x += nudge.x;
             z += nudge.z;
-            let position = p.v(Vec3::new(x, p.s(y) + nudge.y, z));
+            let position = p.v(Vec3::new(x, hit_y + nudge.y, z));
             let (velocity, spin) = trunk_response(p, velocity, spin, normal, ball);
             return Ok(FirstEvent {
                 kind: EventKind::Obstacle,
@@ -278,8 +280,8 @@ pub(crate) fn first_event(flight: &Flight<'_>, p: Precision) -> Result<FirstEven
             });
         }
         x += travel.x;
+        y = to.y;
         z += travel.z;
-        position = to;
         velocity = after;
         spin = p.scale(spin, fm::exp(-t::SPIN_DECAY_PER_S * dt));
         time += dt;

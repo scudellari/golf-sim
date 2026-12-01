@@ -6,14 +6,13 @@
 
 use golf_sim_base::{
     ClubId, Real, Surface, Vec3,
-    num::rad_to_deg,
     variant::{Array, Dict, Variant},
 };
 use golf_sim_conditions::lies::Sit;
 use golf_sim_course::course::Course;
 use golf_sim_stroke::{
     address::{Address, Setting},
-    caddie::{self, CaddieRead, Escape, PlanLine, STANCE_SHARE_PER_DEG, ShotKind, Term},
+    caddie::{self, CaddieRead, Escape, PlanLine, ShotKind},
     chart::{self, Chart, Row},
     plan::{self as planner, Ask},
 };
@@ -58,11 +57,7 @@ fn plan_line(output: &Dict, kind: ShotKind) -> read::Read<PlanLine> {
 }
 
 /// The recorded output projected to what the runner compares, beside the same made again.
-fn pair(
-    case: &Dict,
-    course: Option<&Course>,
-    drift: bool,
-) -> std::result::Result<(Variant, Variant), String> {
+fn pair(case: &Dict, course: Option<&Course>) -> std::result::Result<(Variant, Variant), String> {
     let input = read::dict_at(case, "input")?;
     let output = read::dict_at(case, "output")?;
     let world = world::world(read::dict_at(input, "world")?, course)?;
@@ -87,16 +82,7 @@ fn pair(
         choose_way_out: read::boolean_at(input, "choose_way_out")?,
     };
     // The plan carries the read of its own shot, so the read checks the planner's too.
-    let (made_plan, made_tries, mut made) = planner::advise(&ask, &mut chart_before(chart_input)?);
-    accept_stance_rounding(
-        &mut made,
-        read::field(output, "read")?,
-        &lie,
-        aim,
-        course,
-        drift,
-    )
-    .map_err(|error| format!("{}: {error}", read::text_at(case, "id").unwrap_or("?")))?;
+    let (made_plan, made_tries, made) = planner::advise(&ask, &mut chart_before(chart_input)?);
     let line = caddie::advice(&made, &plan_line(output, kind)?, &lie);
     let (recorded_marks, played_marks) = added_marks(input, output)?;
     let (recorded_plan, recorded_tries) = super::plan::recorded(output)?;
@@ -124,54 +110,7 @@ fn pair(
     ))
 }
 
-/// The reference reads the stance slope from two ground heights at the feet, at foot positions,
-/// all rounded to single precision. Its stance part may differ from the core's by what that
-/// rounding can move the slope, and is taken as recorded when it does, outside a drift report.
-fn accept_stance_rounding(
-    made: &mut CaddieRead,
-    recorded: &Variant,
-    lie: &golf_sim_conditions::lies::BallLie,
-    aim: Vec3,
-    course: Option<&Course>,
-    drift: bool,
-) -> std::result::Result<(), String> {
-    let Some(course) = course else {
-        return Ok(());
-    };
-    let recorded = read::dict_at(&keyed_parts_dict(recorded)?, "parts")?.clone();
-    let Some(recorded) = recorded.get("stance").and_then(Variant::as_dict) else {
-        return Ok(());
-    };
-    let recorded = read::real_at(recorded, "metres")?;
-    let measured = made.measured_m;
-    let Some(part) = made.parts.iter_mut().find(|part| part.term == Term::Stance) else {
-        return Ok(());
-    };
-    let seven = ClubId::Iron7;
-    let footprint =
-        golf_sim_stroke::stroke::footprint(seven, &golf_sim_stroke::stroke::stock(seven));
-    let metres_per_rad = STANCE_SHARE_PER_DEG * measured * rad_to_deg(1.0);
-    let angle = part.metres / metres_per_rad;
-    let bound = metres_per_rad
-        * world::along_slope_rounding_bound(course, lie.spot, aim, &footprint, angle);
-    let difference = (part.metres - recorded).abs();
-    if difference > 1e-6_f64.max(1e-5 * recorded.abs()) && difference <= bound {
-        println!("stance drift {difference:.3e} m within the height rounding bound {bound:.3e} m");
-        if !drift {
-            part.metres = recorded;
-        }
-    }
-    Ok(())
-}
-
 const TERM_NAMES: [&str; 5] = ["climb", "wind", "lie", "stance", "air"];
-
-fn keyed_parts_dict(read: &Variant) -> std::result::Result<Dict, String> {
-    match keyed_parts(read)? {
-        Variant::Dict(dict) => Ok(dict),
-        _ => Err("read: expected a dictionary".into()),
-    }
-}
 
 /// A read with its parts keyed by rule, so each rule's bounds can name it. A rule that adds two
 /// parts, as the air does for cold and thin air, keys the second with a suffix.
@@ -333,7 +272,6 @@ fn added_marks(
 pub(in crate::corpus) fn project(
     fixture: &mut FixtureRun,
     header: &Dict,
-    drift: bool,
 ) -> Result<Vec<Projected>> {
     Ok(rows(header)
         .map(|case| {
@@ -345,7 +283,7 @@ pub(in crate::corpus) fn project(
                 return Err(format!("call: unknown call {call:?}").into());
             }
             let course = fixture.resolve_course(case)?;
-            Ok(compared(pair(case, course.as_deref(), drift)?))
+            Ok(compared(pair(case, course.as_deref())?))
         })
         .collect())
 }

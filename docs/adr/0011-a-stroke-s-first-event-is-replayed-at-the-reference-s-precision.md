@@ -29,3 +29,7 @@ The reference holds vectors in single precision and scalars in double precision.
 - At a trunk contact the replay takes the contact height as the reference does, by interpolating between the step's two heights. The core adds the scaled travel instead. In double precision the two can differ in the last bit, and the proof then refuses an honest stroke. It never accepts a wrong one.
 - A replay of a launch whose upward speed is 0.01% off differs from the reference on every one of the 127 apex strokes. So does a launch 8 single-precision steps higher on 126 of them. On the other one, the apex is high enough that 8 steps of the launch height round away.
 - Rounding cannot hide a port error in the first event, because the replay must match to the bit.
+
+## Amendment (2026-11-30): the reference's ball height
+
+The reference now keeps the ball's position in double precision, height included, and rounds it to a vector only for an air, canopy or obstacle query and for a reported position. The replay does the same, so a step's height no longer gathers rounding. Recorded again, every key on the consumer's real course checks as before or better: physics/facade fails 129 strokes where it failed 148, and physics/strokes 78 where it failed 92. No stroke needs the height rounding proof any more.

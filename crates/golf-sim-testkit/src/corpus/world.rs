@@ -385,58 +385,6 @@ fn divot_snapshot(divot: &Divot) -> Variant {
     }
 }
 
-const SINGLE_STEP: Real = f32::EPSILON as Real;
-
-fn round_vector(point: Vec3) -> Vec3 {
-    Vec3::new(
-        Real::from(point.x as f32),
-        Real::from(point.y as f32),
-        Real::from(point.z as f32),
-    )
-}
-
-fn rounded_stance_point(ball: Vec3, aim: Vec3, offset: Vec2) -> Vec3 {
-    let forward = round_vector(Vec3::new(aim.x, 0.0, aim.z).normalized());
-    let right = forward.cross(Vec3::new(0.0, 1.0, 0.0));
-    let first = round_vector(ball + round_vector(forward * offset.x));
-    round_vector(first + round_vector(right * offset.y))
-}
-
-fn stance_height_error(course: &Course, ball: Vec3, aim: Vec3, offset: Vec2) -> Real {
-    let rounded = rounded_stance_point(ball, aim, offset);
-    let precise = StanceFootprint::to_world(offset, ball, aim);
-    let split = |p: Vec3| course.ground_split_at(Vec2::new(p.x, p.z));
-    let packed = split(rounded);
-    let exact = split(precise).height();
-    // The reference passes both the interpolation nodes and the split height
-    // through packed vectors. The stencil's weights have L1 norm at most
-    // 1.25 per axis. The offset carries the rounding of the weighted sums.
-    let height_error =
-        SINGLE_STEP * (1.25 * 1.25 * packed.datum_m.abs().max(1.0) + 8.0 * packed.offset_m.abs());
-    (packed.height() - exact).abs() + height_error
-}
-
-/// What the reference's single-precision foot placement and ground heights can move a slope of
-/// `angle` along the stance of `footprint`, in radians.
-pub(super) fn along_slope_rounding_bound(
-    course: &Course,
-    ball: Vec3,
-    aim: Vec3,
-    footprint: &StanceFootprint,
-    angle: Real,
-) -> Real {
-    let (lead, trail) = (footprint.lead_foot_m, footprint.trail_foot_m);
-    let heights = stance_height_error(course, ball, aim, lead)
-        + stance_height_error(course, ball, aim, trail);
-    slope_rounding_bound(heights, lead.x - trail.x, angle)
-}
-
-fn slope_rounding_bound(height_error_m: Real, span_m: Real, angle: Real) -> Real {
-    let grade = fm::tan(angle);
-    let error = height_error_m / span_m.abs() + 4.0 * SINGLE_STEP * grade.abs();
-    (fm::atan(grade + error) - angle).max(angle - fm::atan(grade - error))
-}
-
 fn exact_stance_slope(
     ball: Vec3,
     aim: Vec3,
@@ -462,19 +410,17 @@ fn matches_stance_slope(computed: Real, exact: Real) -> bool {
     (computed - exact).abs() <= 1e-11
 }
 
-fn compare_stance(
-    case: &Dict,
+/// The core's stance slopes must be the grade sampled between the footprint's points. The
+/// recorded slopes are compared like any other output: the reference places the feet in double
+/// precision, so no rounding of the foot positions is allowed for.
+fn check_stance_grade(
     course: &Course,
     ball: Vec3,
     aim: Vec3,
     footprint: &StanceFootprint,
-    output: &mut Variant,
-    drift_report: bool,
+    output: &Variant,
 ) -> Result<(), String> {
-    let expected = read::dict_at(case, "output")?;
-    let Variant::Dict(actual) = output else {
-        return Err("expected computed address lie dictionary".into());
-    };
+    let actual = read::dict(output)?;
     let centre = footprint.centre_m();
     for (key, a, b, span) in [
         (
@@ -490,7 +436,6 @@ fn compare_stance(
             -centre.y,
         ),
     ] {
-        let recorded = read::real_at(expected, key).map_err(|error| error.within("output"))?;
         let computed = read::real_at(actual, key)?;
         let exact = exact_stance_slope(ball, aim, [a, b], span, |point| {
             course.ground_split_at(point).height()
@@ -499,23 +444,6 @@ fn compare_stance(
             return Err(format!(
                 "{key}: core {computed:.e} differs from sampled grade {exact:.e}"
             ));
-        }
-        let error = (recorded - computed).abs();
-        if error <= 1e-6_f64.max(1e-5 * recorded.abs().max(computed.abs())) || span.abs() <= 0.05 {
-            continue;
-        }
-        let heights =
-            stance_height_error(course, ball, aim, a) + stance_height_error(course, ball, aim, b);
-        let bound = slope_rounding_bound(heights, span, exact);
-        let id = read::text_at(case, "id")?;
-        println!(
-            "case {id}: {key} drift {error:.3e} rad, stance placement and height rounding bound {bound:.3e} rad"
-        );
-        if !drift_report && error <= bound {
-            let recorded = read::field(expected, key)?.clone();
-            *actual
-                .get_mut(key)
-                .ok_or_else(|| format!("{key}: missing from the computed address lie"))? = recorded;
         }
     }
     Ok(())
@@ -540,7 +468,6 @@ pub(super) fn replay(
     case: &Dict,
     course: Option<&Course>,
     shared_ground: Option<&CourseGround<'_>>,
-    drift_report: bool,
 ) -> Result<Variant, String> {
     let in_input = |error: FieldError| error.within("input");
     let input = read::dict_at(case, "input")?;
@@ -614,17 +541,9 @@ pub(super) fn replay(
             ];
             let name = course.and_then(|course| course.material_name_at(ball.spot));
             fields.push(("ball_ground_name", name.unwrap_or_default().into()));
-            let mut output = object(fields);
+            let output = object(fields);
             if let Some(course) = course {
-                compare_stance(
-                    case,
-                    course,
-                    ball.spot,
-                    aim,
-                    &footprint,
-                    &mut output,
-                    drift_report,
-                )?;
+                check_stance_grade(course, ball.spot, aim, &footprint, &output)?;
             }
             output
         }
@@ -770,7 +689,7 @@ mod tests {
                 },
             },
         };
-        let replay_case = |case: &Variant| replay(dict(case), None, None, false);
+        let replay_case = |case: &Variant| replay(dict(case), None, None);
         assert_eq!(
             replay_case(&case).unwrap(),
             ball_snapshot(BallLie {
@@ -883,12 +802,12 @@ mod tests {
             unreachable!()
         };
         *expected.get_mut(field_name).unwrap() = name.into();
-        let output = replay(&case, Some(&course), None, false).unwrap();
+        let output = replay(&case, Some(&course), None).unwrap();
         assert_eq!(
             dict(&output).get(field_name).and_then(Variant::as_str),
             Some(name)
         );
-        let output = replay(&case, Some(&legacy), None, false).unwrap();
+        let output = replay(&case, Some(&legacy), None).unwrap();
         assert_eq!(
             dict(&output).get(field_name).and_then(Variant::as_str),
             Some("")
@@ -896,7 +815,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rounding_envelope_cannot_hide_an_incorrect_grade() {
+    fn a_stance_slope_must_be_the_sampled_grade() {
         let exact = exact_stance_slope(
             Vec3::new(100.0, 12.0, 200.0),
             Vec3::new(1.0, 0.0, 0.0),
@@ -905,32 +824,6 @@ mod tests {
             |p| 0.25 * p.x + 0.1 * p.y,
         );
         assert!(matches_stance_slope(fm::atan(0.25), exact));
-        let biased = exact + 1e-5;
-        assert!((biased - exact).abs() < slope_rounding_bound(1e-4, 0.8, exact));
-        assert!(!matches_stance_slope(biased, exact));
-    }
-
-    #[test]
-    fn stance_height_rounding_scales_with_position_and_span() {
-        let ball = Vec3::new(2048.0, 0.0, 0.0);
-        let aim = Vec3::new(1.0, 0.0, 0.0);
-        let lead = Vec2::new(0.17, 0.0);
-        let trail = Vec2::new(-0.17, 0.0);
-        let height = |point: Vec3| (point.x - ball.x) * 0.1;
-        let mut height_error = 0.0;
-        let mut gap = 0.0;
-        for (offset, sign) in [(lead, 1.0), (trail, -1.0)] {
-            let exact = height(StanceFootprint::to_world(offset, ball, aim));
-            let rounded = height(rounded_stance_point(ball, aim, offset));
-            height_error += (exact - rounded).abs();
-            gap += sign * rounded;
-        }
-        let span = lead.x - trail.x;
-        let exact_angle = fm::atan(0.1);
-        let drift = (fm::atan(gap / span) - exact_angle).abs();
-        assert!(drift > 1e-6);
-        let bound = slope_rounding_bound(height_error, span, exact_angle);
-        assert!(drift <= bound);
-        assert!(bound < 1e-4);
+        assert!(!matches_stance_slope(exact + 1e-9, exact));
     }
 }

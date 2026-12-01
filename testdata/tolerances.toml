@@ -252,7 +252,9 @@ felt_mps = { rel = 1e-4 }
 ground_mps = { rel = 1e-4 }
 wind_mps = { rel = 1e-4 }
 wind_aloft_mps = { rel = 1e-4 }
-# Address slopes are differences between ground samples at course coordinates.
+# Address slopes are read at the hole's ball, which is the core's own rest and may lie up to
+# 0.05 m from the reference's. The rows allow 8 single-precision steps of the ball's coordinates,
+# about 1e-4 rad a few hundred metres out.
 slope_along_rad = { f32_steps = 8, scale_from = ["input.ball_lie.spot"] }
 slope_across_rad = { f32_steps = 8, scale_from = ["input.ball_lie.spot"] }
 ball_slope_along_rad = { f32_steps = 8, scale_from = ["input.ball_lie.spot"] }
