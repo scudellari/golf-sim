@@ -112,20 +112,11 @@ pub(super) fn queries(
                 }
             }
         }
-        Some("legal.area_at" | "legal.penalty_at" | "zone_map.crossings")
+        Some("legal.area_at" | "legal.penalty_at")
             if golf_sim_base::corpus::first_difference(expected, &actual).is_some() =>
         {
-            let reason = if call == Some("zone_map.crossings") {
-                queries
-                    .rounded_crossing(input, expected, &actual)?
-                    .then_some("reference zone classification on a vertex crossing")
-            } else {
-                queries
-                    .rounded_penalty(input, expected, &actual)?
-                    .then_some("reference rounded the closest penalty edge onto the ball")
-            };
-            if let Some(reason) = reason {
-                println!("case {id}: {reason}");
+            if queries.rounded_penalty(input, expected, &actual)? {
+                println!("case {id}: reference rounded the closest penalty edge onto the ball");
                 if !drift {
                     actual = expected.clone();
                 }
@@ -699,68 +690,6 @@ fn zone_rounding_gap(
         .min_by(Real::total_cmp)
 }
 
-fn matches_crossings(
-    polygons: &[(Zone, &[Vec2])],
-    from: Vec2,
-    to: Vec2,
-    from_zone: i32,
-    computed: &Dict,
-) -> bool {
-    let (Some(Variant::PackedFloat64Array(fractions)), Some(Variant::PackedInt32Array(zones))) =
-        (computed.get("fractions"), computed.get("zones"))
-    else {
-        return false;
-    };
-    let travel = to - from;
-    let length = travel.length();
-    let mut breaks = Vec::new();
-    if length > 0.0 {
-        for (_, outline) in polygons {
-            for (&a, &b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
-                let side_a = travel.cross(a - from);
-                let side_b = travel.cross(b - from);
-                if side_a == side_b || side_a * side_b > 0.0 {
-                    continue;
-                }
-                let edge_point = a.lerp(b, side_a / (side_a - side_b));
-                let t = (edge_point - from).dot(travel) / travel.length_squared();
-                if 0.0 < t && t <= 1.0 + 8.0 * Real::EPSILON {
-                    breaks.push(t.min(1.0));
-                }
-            }
-        }
-    }
-    breaks.sort_unstable_by(Real::total_cmp);
-    let mut remaining = breaks.as_slice();
-    let mut expected = Vec::new();
-    let mut zone = from_zone;
-    while let Some((&t, rest)) = remaining.split_first() {
-        #[allow(
-            clippy::indexing_slicing,
-            reason = "partition_point on `rest` returns at most `rest.len()`"
-        )]
-        let () = remaining = &rest[rest.partition_point(|u| (u - t) * length < 1e-6)..];
-        let stop = remaining.first().copied().unwrap_or(1.0);
-        let after = if (stop - t) * length < 1e-6 {
-            t + 1e-6 / length
-        } else {
-            (t + stop) * 0.5
-        };
-        let entered =
-            classified_zone(from.lerp(to, after), polygons, exact_polygon_contains) as i32;
-        if zone != entered {
-            expected.push((t, entered));
-            zone = entered;
-        }
-    }
-    fractions.len() == expected.len()
-        && zones.len() == expected.len()
-        && expected
-            .iter()
-            .zip(fractions.iter().zip(zones))
-            .all(|(&(t, zone), (&fraction, &kind))| (fraction - t).abs() <= 1e-10 && kind == zone)
-}
-
 fn outside_penalties<'a>(point: Vec2, outlines: impl Iterator<Item = &'a [Vec2]>) -> bool {
     outlines.into_iter().all(|outline| {
         !exact_polygon_contains(point, outline)
@@ -890,50 +819,6 @@ impl<'a> Queries<'a> {
             }
         }
         Ok(false)
-    }
-
-    fn rounded_crossing(&self, input: &Dict, expected: &Variant, actual: &Variant) -> Read<bool> {
-        let recorded = read::dict(expected).map_err(in_output)?;
-        let computed = read::dict(actual)?;
-        let (Some(Variant::PackedFloat64Array(fractions)), Some(Variant::PackedInt32Array(zones))) =
-            (recorded.get("fractions"), recorded.get("zones"))
-        else {
-            return Ok(false);
-        };
-        let ([at], [zone]) = (fractions.as_slice(), zones.as_slice()) else {
-            return Ok(false);
-        };
-        if !matches!(computed.get("fractions"), Some(Variant::PackedFloat64Array(f)) if f.is_empty())
-        {
-            return Ok(false);
-        }
-        let from = read::input_at(input, "from", read::vec3)?;
-        let to = read::input_at(input, "to", read::vec3)?;
-        let polygons = self.zone_polygons();
-        let plan = |v: Vec3| Vec2::new(v.x, v.z);
-        let Some(Variant::Int(from_zone)) = input.get("from_zone") else {
-            return Ok(false);
-        };
-        if !matches_crossings(
-            &polygons,
-            plan(from),
-            plan(to),
-            from_zone.value() as i32,
-            computed,
-        ) {
-            return Ok(false);
-        }
-        let vertex = plan(from.lerp(to, *at));
-        let probe = round_plan(plan(from.lerp(to, (at + 1.0) * 0.5)));
-        Ok(
-            classified_zone(probe, &polygons, reference_zone_contains) as i32 == *zone
-                && polygons
-                    .iter()
-                    .any(|(_, outline)| reference_edge_gap(probe, outline).is_some())
-                && polygons
-                    .iter()
-                    .any(|(_, outline)| outline.contains(&vertex)),
-        )
     }
 
     fn rounded_trunk(&self, input: &Dict, hit: &Dict) -> Read<bool> {
@@ -1767,32 +1652,6 @@ mod tests {
         };
         assert!(matches_solid_entry(first, from, to, &hit(0.4)).unwrap());
         assert!(!matches_solid_entry(first, from, to, &hit(0.8)).unwrap());
-    }
-
-    #[test]
-    fn a_missing_zone_entry_cannot_use_reference_rounding() {
-        let outline = [
-            Vec2::new(1.0, -1.0),
-            Vec2::new(3.0, -1.0),
-            Vec2::new(3.0, 1.0),
-            Vec2::new(1.0, 1.0),
-        ];
-        let polygons = [(Zone::PenaltyArea, outline.as_slice())];
-        let check = |fractions, zones| {
-            let crossings = object([
-                ("fractions", Variant::PackedFloat64Array(fractions)),
-                ("zones", Variant::PackedInt32Array(zones)),
-            ]);
-            matches_crossings(
-                &polygons,
-                Vec2::ZERO,
-                Vec2::new(2.0, 0.0),
-                Zone::OutOfBounds as i32,
-                crossings.as_dict().unwrap(),
-            )
-        };
-        assert!(check(vec![0.5], vec![Zone::PenaltyArea as i32]));
-        assert!(!check(vec![], vec![]));
     }
 
     #[test]

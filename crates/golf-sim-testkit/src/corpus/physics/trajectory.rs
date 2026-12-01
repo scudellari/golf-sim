@@ -180,10 +180,10 @@ impl FlightContext<'_> {
             let next = position + step.travel;
             let finish = time + self.dt;
             let abs_velocity = velocity.x.abs().max(velocity.y.abs()).max(velocity.z.abs());
-            // A step forms four stage velocities and the weighted update. Keep the
-            // vector arithmetic budget separate from the world-height accumulation.
+            // A step forms four stage velocities and the weighted update. The reference keeps
+            // the height in double precision, so only the velocity rounding moves it.
             velocity_error += 16.0 * STEP * abs_velocity;
-            height_error += 0.5 * STEP * next.y.abs() + self.dt * velocity_error;
+            height_error += self.dt * velocity_error;
             let last = finish >= contact_time;
             let allowed_height = if rounded { height_error } else { 1e-8 };
             if !last && next.y < level - allowed_height {
