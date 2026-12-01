@@ -288,7 +288,8 @@ pub struct Try {
     pub carry_m: Real,
     /// From sand: the stroke came to rest on playable ground, in bounds and not lost.
     pub playable_rest: bool,
-    /// The flat line the stroke was played or read along. The reference does not record it.
+    /// The flat line the stroke was played or read along. The reference does not record it, so
+    /// a recorded stroke holds zero.
     pub aim: Vec3,
 }
 
@@ -1855,8 +1856,8 @@ fn power_for(speed_fraction: Real, putter: bool) -> Real {
 }
 
 /// The turn left of its line that aims a full swing off for the crosswind, so the wind brings it
-/// back: the drift over its carry, seen from where it comes to rest. The line runs to the ground the
-/// caddie `chosen`, or along the aim.
+/// back: the drift over its carry, seen from where it comes to rest. The line runs to the ground
+/// the caddie `chosen`, or along the aim.
 fn aim_off(ask: &Ask<'_, '_>, plan: &ShotPlan, chosen: bool) -> Real {
     if !plan.carry_m.is_finite()
         || plan.carry_m <= 0.0

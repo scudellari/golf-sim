@@ -231,6 +231,9 @@ pub(super) fn shots(input: &Dict) -> read::Read<BTreeMap<ShotKind, Address>> {
 
 /// How far a proven stroke may rest from the reference's: the stroke layer's bound on a rest.
 const PROVEN_REST_M: Real = 0.05;
+/// How far a restart at the first event may move a stroke's landing when the proof takes the
+/// restarted flight as the stroke: only its roll may differ.
+const RESTART_LANDING_M: Real = 1e-3;
 
 /// Where a flight came to rest and first landed, along its aim.
 struct Rest {
@@ -318,11 +321,12 @@ fn same_event(core: &ShotEvent, replayed: &FirstEvent) -> bool {
 /// reference's rounding before its first event: its rest and landing moved by the difference
 /// between its split flights in the reference's precision and in double precision. The restart
 /// at the event moves both splits alike, so it cancels. Some when the moved rest lies within
-/// `PROVEN_REST_M` of the reference's. A bounce can make the restart itself move the rest; then
-/// the split flight in the reference's precision is the stroke, and it must lie within the bound. The stroke must be the one the planner played from the
-/// plan's lie along its aim, to the bit; one it played along a turned aim or on level sand is
-/// refused unless the world is symmetric under that change. The double-precision replay must
-/// give the core's own first event to the bit, so the replay still mirrors the core's flight.
+/// `PROVEN_REST_M` of the reference's. The restart can move the rest of a stroke whose roll is
+/// on a knife edge. When it leaves the landing within `RESTART_LANDING_M` of the stroke's, the
+/// split flight in the reference's precision is the stroke, and its landing and rest must lie
+/// within the bound of the reference's. The stroke is replayed along the line it was played on,
+/// from the plan's lie. The double-precision replay must give the core's own first event to the
+/// bit, so the replay still mirrors the core's flight.
 /// `playable_rest` is not played again.
 fn proven(
     ask: &Ask<'_, '_>,
@@ -365,7 +369,9 @@ fn proven(
         ));
     }
     let flown_on = (rounded.finish_m - reference.finish_m).abs();
-    (flown_on <= PROVEN_REST_M).then(|| {
+    let landed_alike = (double.carry_m - made.carry_m).abs() <= RESTART_LANDING_M
+        && (rounded.carry_m - reference.carry_m).abs() <= PROVEN_REST_M;
+    (landed_alike && flown_on <= PROVEN_REST_M).then(|| {
         let change = format!(
             "the stroke rests {apart:.3} m from the reference's; flown on by the core from the \
              reference's rounding at its first event it rests {flown_on:.4} m from it, and the \
