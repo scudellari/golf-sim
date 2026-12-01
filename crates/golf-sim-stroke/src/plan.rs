@@ -588,7 +588,7 @@ impl Planner<'_, '_, '_, '_> {
         let line_start = spot + side * (LAY_UP_DRIFT_PER_MPS * across * carry);
         let rest = self.on_ground(line_start + direction * finish);
         line.point = self.on_ground(spot + direction * finish);
-        line.left_m = flat(rest, self.ask.target);
+        line.left_m = flat(rest, self.target);
         if !self.lies_clear(rest) {
             return line;
         }

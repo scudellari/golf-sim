@@ -112,7 +112,12 @@ fn projection(
         ("kind".into(), kind_code(kind).into()),
         ("club_id".into(), club.name().into()),
         ("address".into(), setup(address)),
-        ("target_m".into(), target_m.into()),
+        // A lay-up plans to where its stroke rests, so its distance is its finish's and takes the
+        // finish's bound; any other plan's distance is held to the default.
+        (
+            "target_m".into(),
+            if target_m == finish_m { 0.0 } else { target_m }.into(),
+        ),
         ("finish_m".into(), finish_m.into()),
         ("carry_m".into(), carry_m.into()),
         // A point, so its bounds scale with its largest component.
