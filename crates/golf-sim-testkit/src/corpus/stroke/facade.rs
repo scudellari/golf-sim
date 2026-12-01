@@ -591,11 +591,8 @@ impl AirSampler for FlightHeightRounding<'_> {
             self.step_error
                 .set(self.step_error.get() + SINGLE_STEP * (position.y - previous).abs());
         }
-        self.height_error.set(
-            self.height_error.get()
-                + SINGLE_STEP * position.y.abs().max(1.0)
-                + self.step_error.get(),
-        );
+        self.height_error
+            .set(self.height_error.get() + self.step_error.get());
         self.air.sample_air(time_s, position)
     }
 }
@@ -627,9 +624,10 @@ fn height_crossing_bound(
             "preview carry {carry:.9} m differs from its independent replay {replayed:.9} m"
         ));
     }
-    // Each flight step stores a new height in a vector. The crossing distance depends
-    // on the descent slope, so measure its sensitivity by moving the crossing plane.
-    let dy = rounding.height_error.get() + SINGLE_STEP * height.abs().max(1.0);
+    // Each flight step's travel is a single-precision vector, though the height itself is a
+    // double. The crossing distance depends on the descent slope, so measure its sensitivity by
+    // moving the crossing plane.
+    let dy = rounding.height_error.get();
     Ok((crossing(height - dy, &air) - carry)
         .abs()
         .max((crossing(height + dy, &air) - carry).abs()))
@@ -792,7 +790,7 @@ fn check_derived_fields(
                     expected,
                     actual,
                     key,
-                    "descent crossing after accumulated height rounding",
+                    "descent crossing after accumulated travel rounding",
                     |_, carry| height_crossing_bound(&input, world, height, carry),
                 )?;
             }

@@ -745,7 +745,7 @@ fn check_carry(
         if error <= bound {
             let id = read::text_at(case, "id")?;
             crate::corpus::precision::diagnostic(format_args!(
-                "case {id}: carry {error:.3e} m within {bound:.3e} m from accumulated reference height rounding"
+                "case {id}: carry {error:.3e} m within {bound:.3e} m from accumulated reference travel rounding"
             ));
             if !drift {
                 return Ok(reference.into());

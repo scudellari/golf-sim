@@ -12,12 +12,6 @@ use super::reference_precision::{FirstEvent, Precision};
 use crate::tolerance::Layer;
 
 const STEP: Real = f32::EPSILON as Real;
-/// The reference advances a ball's position in single precision, so its heights gather rounding
-/// over a hop's steps. On high ground that can move a slow touchdown past its row. The proof tries
-/// heights within this many single-precision steps of the recorded one, in quarters of a step: a
-/// fixed cap that covers a slow hop's few steps, not a bound derived per hop.
-const HEIGHT_STEPS: Real = 4.0;
-const HEIGHT_SUBSTEPS: Real = 4.0;
 const CLOCK_EPSILON: Real = 1e-9;
 const TIME_BOUND: Real = 1e-6;
 
@@ -613,64 +607,17 @@ pub(crate) fn verify_response(
         .as_ref()
         .map_or((expected, &resumed), |(a, b)| (a, b));
     if let Some(after) = first_failure(a, b, prefix, limits) {
-        let height =
-            match height_rounding(expected, checkpoint, limits, prefix, step_scale, &replay) {
-                Ok(()) => {
-                    return Ok(Some(VerifiedResponse {
-                        threshold: "height rounding",
-                        first_over_bound: failure.message,
-                    }));
-                }
-                Err(reason) => reason,
-            };
         let restart = if failure.message == after.message {
             String::new()
         } else {
             format!("; restarting at {:?}: {}", checkpoint.kind, after.message)
         };
-        return Err(format!(
-            "{}{restart}; height rounding: {height}",
-            failure.message
-        ));
+        return Err(format!("{}{restart}", failure.message));
     }
     Ok(Some(VerifiedResponse {
         threshold,
         first_over_bound: failure.message,
     }))
-}
-
-/// Replays from the checkpoint with its height moved within the height bound, nearest first, and
-/// accepts the reference when one height reproduces it under the ordinary rows.
-fn height_rounding(
-    expected: &Variant,
-    checkpoint: IntegrationCheckpoint,
-    limits: &Layer,
-    prefix: &str,
-    step_scale: Real,
-    replay: &impl Fn(IntegrationCheckpoint) -> Result<Variant, String>,
-) -> Result<(), String> {
-    let height = checkpoint.position.y;
-    let step = STEP * height.abs().max(1.0) / HEIGHT_SUBSTEPS;
-    let mut nearest = None;
-    for offset in (1..=(HEIGHT_STEPS * HEIGHT_SUBSTEPS) as i32).flat_map(|n| [n, -n]) {
-        let mut moved = checkpoint;
-        moved.position.y = height + Real::from(offset) * step;
-        let replayed = replay(moved)?;
-        let aligned = align_outputs(expected, &replayed, limits, prefix, step_scale);
-        let (a, b) = aligned
-            .as_ref()
-            .map_or((expected, &replayed), |(a, b)| (a, b));
-        match first_failure(a, b, prefix, limits) {
-            None => return Ok(()),
-            Some(failure) => {
-                nearest.get_or_insert(failure.message);
-            }
-        }
-    }
-    Err(format!(
-        "no height within {HEIGHT_STEPS} steps reproduces it; {}",
-        nearest.unwrap_or_default()
-    ))
 }
 
 pub(crate) fn first_response_difference(
@@ -1057,7 +1004,7 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_hop_on_high_ground_is_proved_within_the_height_rounding() {
+    fn a_slow_hop_a_few_steps_off_on_high_ground_is_not_proved() {
         use golf_sim_base::trace::NoProbe;
         use golf_sim_physics::{
             integrator::{self, Options},
@@ -1143,27 +1090,23 @@ mod tests {
             })
             .expect("a bounce whose plain restart misses a 6-step reference");
 
-        let proof = verify_response(
-            &reference(index, 6.0, 1.0).0,
-            &computed,
-            &limits,
-            1.0,
-            replay,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(proof.threshold, "height rounding");
-
-        let (far, misses) = reference(index, 8.0, 1.0);
+        // The reference keeps the ball's height in double precision, so a hop that a restart
+        // misses by a few single-precision steps of the course height is a real difference.
+        let (off, misses) = reference(index, 6.0, 1.0);
         assert!(misses);
-        assert!(verify_response(&far, &computed, &limits, 1.0, replay).is_err());
-        let (wrong, misses) = reference(index, 2.0, 1.005);
-        assert!(misses);
-        let error = verify_response(&wrong, &computed, &limits, 1.0, replay).unwrap_err();
-        assert!(
-            error.contains("height rounding: no height within 4 steps reproduces it; touchdowns"),
-            "{error}"
+        let restarts = std::cell::Cell::new(0);
+        let counted = |state| {
+            restarts.set(restarts.get() + 1);
+            replay(state)
+        };
+        let error = verify_response(&off, &computed, &limits, 1.0, counted).unwrap_err();
+        assert_eq!(
+            restarts.get(),
+            1,
+            "one plain restart and no search of heights"
         );
+        assert!(error.starts_with("touchdowns["), "{error}");
+        assert!(!error.contains("discrete difference"), "{error}");
     }
 
     #[test]

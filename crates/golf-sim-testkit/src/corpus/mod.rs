@@ -806,27 +806,17 @@ impl FixtureRun {
         };
         let replayed =
             replay(None).map_err(|error| format!("replay from recorded launch: {error}"))?;
-        let flight =
-            physics::playback::verify_response(expected, &replayed, limits, 1.0, |checkpoint| {
-                replay(Some(checkpoint))
-            })
-            .map_err(|failure| format!("replay from recorded launch: {failure}"))?;
+        physics::playback::verify_response(expected, &replayed, limits, 1.0, |checkpoint| {
+            replay(Some(checkpoint))
+        })
+        .map_err(|failure| format!("replay from recorded launch: {failure}"))?;
         strike
             .map_err(|failure| format!("strike: {failure}; replay from recorded launch passed"))?;
-        let height = flight.is_some_and(|proof| proof.threshold == "height rounding");
         Ok(Proof {
-            threshold: if height {
-                "recorded launch, height rounding"
-            } else {
-                "recorded launch"
-            },
+            threshold: "recorded launch",
             actual: if drift { actual } else { replayed },
-            change: if height {
-                "launch rounding at the strike, flight verified from the recorded launch within the height rounding"
-            } else {
-                "launch rounding at the strike, flight verified from the recorded launch"
-            }
-            .into(),
+            change: "launch rounding at the strike, flight verified from the recorded launch"
+                .into(),
         })
     }
 

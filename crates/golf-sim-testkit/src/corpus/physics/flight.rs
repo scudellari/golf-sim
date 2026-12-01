@@ -240,10 +240,11 @@ pub(in crate::corpus) fn carry_rounding_bound(
         at += next.travel;
         velocity = next.velocity;
         elapsed += t::FLIGHT_DT;
-        // Each reference vector update rounds the accumulated height and vertical
-        // velocity. Sum their contributions up to the two crossing brackets.
+        // The reference keeps the height in double precision, but each step's travel is a
+        // single-precision vector. Sum the vertical travel's rounding up to the two crossing
+        // brackets.
         travel_error += step * next.travel.y.abs();
-        height_error += step * at.y.abs() + travel_error;
+        height_error += travel_error;
         points.push(FlightPoint { at, height_error });
         if velocity.y < 0.0 && at.y + height_error <= level {
             break;
@@ -271,7 +272,7 @@ mod tests {
     };
 
     #[test]
-    fn an_incorrect_carry_cannot_use_the_height_rounding_envelope() {
+    fn an_incorrect_carry_cannot_use_the_travel_rounding_envelope() {
         let points = [
             FlightPoint {
                 at: Vec3::new(2.0, 0.0, 0.0),
@@ -292,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn carry_rounding_tracks_the_height_of_the_reference_vectors() {
+    fn carry_rounding_does_not_grow_with_the_course_height() {
         let ball = standard_ball();
         let air = ConstantAir::new(AirSample::default());
         let bound = |level| {
@@ -306,6 +307,6 @@ mod tests {
             carry_rounding_bound(&launch, &ball, 0.0, &air, &ground, level, carry)
         };
         assert!(bound(0.0) > 0.0);
-        assert!(bound(512.0) > bound(0.0));
+        assert!((bound(512.0) - bound(0.0)).abs() <= 1e-9 * bound(0.0));
     }
 }

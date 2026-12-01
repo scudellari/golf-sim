@@ -32,4 +32,4 @@ The reference holds vectors in single precision and scalars in double precision.
 
 ## Amendment (2026-11-30): the reference's ball height
 
-The reference now keeps the ball's position in double precision, height included, and rounds it to a vector only for an air, canopy or obstacle query and for a reported position. The replay does the same, so a step's height no longer gathers rounding. Recorded again, every key on the consumer's real course checks as before or better: physics/facade fails 129 strokes where it failed 148, and physics/strokes 78 where it failed 92. No stroke needs the height rounding proof any more.
+The reference now keeps the ball's position in double precision, height included, and rounds it to a vector only for an air, canopy or obstacle query and for a reported position. The replay does the same, so a step's height no longer gathers rounding. Recorded again, every key on the consumer's real course checks as before or better: physics/facade fails 129 strokes where it failed 148, and physics/strokes 78 where it failed 92. No stroke needs the height rounding proof any more, and it is removed.
