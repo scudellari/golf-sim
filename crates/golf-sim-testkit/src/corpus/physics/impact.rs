@@ -411,11 +411,6 @@ pub fn launch_output(launch: Launch) -> Variant {
     }
 }
 
-fn round_height(world_y: Real, local_y: Real) -> Real {
-    let base = world_y as f32;
-    Real::from(base + local_y as f32) - Real::from(base)
-}
-
 #[derive(Default)]
 struct StrikeBounds {
     normal: Real,
@@ -734,10 +729,10 @@ fn collision(
         head.face_up * up + head.toe * toe
             - head.normal * (0.5 * (up * up * roll + toe * toe * bulge))
     };
-    let origin_y = request.position.y;
+    // The reference builds its contact frame at the ball, so no course height enters it.
     let local_scale =
         center_y.abs() + ball.radius_m + up.abs() + toe.abs() + club.face_center_height_m;
-    let dy = (round_height(origin_y, center_y) - center_y).abs() + 8.0 * step * local_scale;
+    let dy = (Real::from(center_y as f32) - center_y).abs() + 8.0 * step * local_scale;
 
     let (normal, dn, dup, edge_distance, offset_error) = if contact == Contact::Face as usize {
         let face_limit = club
@@ -788,7 +783,7 @@ fn collision(
             - offset(actual_toe, up);
         let perpendicular = to_edge.slide(approach);
         let chord2 = ball.radius_m * ball.radius_m - perpendicular.length_squared();
-        let world_error = 1.5 * step * (origin_y.abs() + 2.0 * local_scale + tangent_up.abs());
+        let world_error = 1.5 * step * (2.0 * local_scale + tangent_up.abs());
         let dperp = world_error + dup * (1.0 + roll * (ball.radius_m + tangent_up.abs() + dup));
         let dc = dperp * (2.0 * perpendicular.length() + dperp);
         if chord2 <= dc {
@@ -813,7 +808,7 @@ fn collision(
 
     // The contact point, face center and three CG additions are written into vectors.
     // The point cancels in the arm subtraction, so only the latter four stores enter.
-    let world_scale = origin_y.abs() + local_scale + rc.length();
+    let world_scale = local_scale + rc.length();
     let drc = 2.0 * step * world_scale + offset_error + 8.0 * step * rc.length();
     let rb = -normal * ball.radius_m;
     let drb = ball.radius_m * dn;
@@ -1643,9 +1638,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn bunker_rounding_requires_both_contact_branches_and_the_core_blend() {
-        use golf_sim_base::{ClubId, digest::object, num::deg_to_rad};
+    fn bunker_strike(height_m: Real) -> (ShotRequest, PlaneGround) {
+        use golf_sim_base::{ClubId, num::deg_to_rad};
 
         let club = t::standard_club(ClubId::SandWedge);
         let ball = t::standard_ball();
@@ -1663,7 +1657,7 @@ mod tests {
             ..Delivery::default()
         };
         let mut request = ShotRequest::new(club, ball, delivery, lie);
-        request.position = Vec3::new(0.0, 256.0, 0.0);
+        request.position = Vec3::new(0.0, height_m, 0.0);
         request.aim = Vec3::new(0.0, 0.0, -1.0);
         let ground = PlaneGround::new(
             GroundSample {
@@ -1672,17 +1666,88 @@ mod tests {
             },
             request.position,
         );
+        (request, ground)
+    }
+
+    /// A 7-iron struck `up` metres above the face centre, on level ground at `height_m`.
+    fn iron_strike(height_m: Real, up: Real) -> (ShotRequest, PlaneGround) {
+        use golf_sim_base::ClubId;
+
+        let club = t::standard_club(ClubId::Iron7);
+        let ball = t::standard_ball();
+        let lie = Lie {
+            ball_height_m: 0.004,
+            ..Lie::default()
+        };
+        let mut delivery = Delivery {
+            club_speed_mps: 30.0,
+            dynamic_loft_rad: 0.38,
+            ..Delivery::default()
+        };
+        delivery.sole_height_m = impact::sole_height_for_strike(&club, &ball, &delivery, &lie, up);
+        let mut request = ShotRequest::new(club, ball, delivery, lie);
+        request.position = Vec3::new(0.0, height_m, 0.0);
+        request.aim = Vec3::new(0.0, 0.0, -1.0);
+        let ground = PlaneGround::new(GroundSample::default(), request.position);
+        (request, ground)
+    }
+
+    #[test]
+    fn the_strike_bound_does_not_grow_with_the_course_height() {
+        type Strike = fn(Real) -> (ShotRequest, PlaneGround);
+        let strikes: [(Strike, Contact); 3] = [
+            (bunker_strike, Contact::Face),
+            (|height| iron_strike(height, 0.0), Contact::Face),
+            (
+                |height| {
+                    let face_bottom =
+                        -t::standard_club(golf_sim_base::ClubId::Iron7).face_center_height_m;
+                    iron_strike(height, face_bottom - 0.002)
+                },
+                Contact::LeadingEdge,
+            ),
+        ];
+        for (strike, contact) in strikes {
+            let bound_at = |height_m| {
+                let (request, ground) = strike(height_m);
+                let launch = impact::strike(&request, &AirSample::default(), &ground, &mut NoProbe);
+                assert_eq!(launch.contact, contact);
+                let output = launch_output(launch);
+                let bounds = strike_bounds(&request, &ground, dict(&output)).unwrap();
+                (bounds.normal, bounds.face_up, bounds.velocity, bounds.spin)
+            };
+            assert_eq!(bound_at(256.0), bound_at(0.0), "{contact:?}");
+        }
+
+        // The course height once added more than 2e-3 m/s to this strike's velocity bound.
+        let (request, ground) = bunker_strike(256.0);
+        let launch = impact::strike(&request, &AirSample::default(), &ground, &mut NoProbe);
+        let output = launch_output(launch);
+        let actual = dict(&output);
+        let mut reference = actual.clone();
+        *reference.get_mut("velocity").unwrap() =
+            vector(launch.velocity + Vec3::new(0.0, 1.2e-3, 0.0));
+        let refused = verify_strike_rounding(&reference, actual, &request, &ground).unwrap_err();
+        assert!(refused.starts_with("launch.velocity.y"), "{refused}");
+    }
+
+    #[test]
+    fn bunker_rounding_requires_both_contact_branches_and_the_core_blend() {
+        use golf_sim_base::digest::object;
+
+        let (request, ground) = bunker_strike(256.0);
         let launch = impact::strike(&request, &AirSample::default(), &ground, &mut NoProbe);
         assert_eq!(launch.contact, Contact::Face);
         let actual = launch_output(launch);
         let actual = dict(&actual);
         let bounds = strike_bounds(&request, &ground, actual).unwrap();
-        assert!(bounds.face_up > 2e-6);
-        assert!(bounds.velocity > 0.002);
+        assert!(bounds.face_up > 0.0);
+        assert!(bounds.velocity > 1e-4);
+        let shift = 0.6 * bounds.velocity;
 
         let case = object([("id", "bunker-blend".into())]);
         let mut reference = actual.clone();
-        let shifted = launch.velocity + Vec3::new(0.0, 0.002, 0.0);
+        let shifted = launch.velocity + Vec3::new(0.0, shift, 0.0);
         *reference.get_mut("velocity").unwrap() = vector(shifted);
         let compare_velocity = |mut computed: Dict| {
             compare_launch_rounding(
@@ -1699,7 +1764,7 @@ mod tests {
         assert_eq!(compare_velocity(actual.clone()), shifted);
 
         let mut wrong_core = actual.clone();
-        let mutated = launch.velocity + Vec3::new(0.0, -0.002, 0.0);
+        let mutated = launch.velocity + Vec3::new(0.0, -shift, 0.0);
         *wrong_core.get_mut("velocity").unwrap() = vector(mutated);
         assert_eq!(compare_velocity(wrong_core), mutated);
 
@@ -1760,55 +1825,6 @@ mod tests {
             check_strike_fields(dict(&expected), dict(&actual)).unwrap_err(),
             "contact kind differs"
         );
-    }
-
-    #[test]
-    fn contact_height_limits_the_core_strike_up_error() {
-        use golf_sim_base::{ClubId, digest::object};
-        use golf_sim_physics::tunables::{standard_ball, standard_club};
-        let club = standard_club(ClubId::Iron7);
-        let ball = standard_ball();
-        let lie = Lie {
-            ball_height_m: 0.004,
-            ..Lie::default()
-        };
-        let mut delivery = Delivery {
-            club_speed_mps: 30.0,
-            dynamic_loft_rad: 0.38,
-            ..Delivery::default()
-        };
-        delivery.sole_height_m = impact::sole_height_for_strike(&club, &ball, &delivery, &lie, 0.0);
-        let mut request = ShotRequest::new(club, ball, delivery, lie);
-        request.position = Vec3::new(0.0, 256.0, 0.0);
-        request.aim = Vec3::new(0.0, 0.0, -1.0);
-        let ground = PlaneGround::new(GroundSample::default(), request.position);
-        let launch = impact::strike(&request, &AirSample::default(), &ground, &mut NoProbe);
-        assert_eq!(launch.contact, Contact::Face);
-        let output = launch_output(launch);
-        let actual = dict(&output);
-        let radius = strike_bounds(&request, &ground, actual).unwrap().face_up;
-        assert!(radius > 2e-6);
-        let case = object([("id", "synthetic-strike".into())]);
-        let checked_up = |delta| {
-            let mut reference = actual.clone();
-            *reference.get_mut("strike_up_m").unwrap() = Variant::from(launch.strike_up_m + delta);
-            let mut computed = actual.clone();
-            compare_launch_rounding(
-                dict(&case),
-                &reference,
-                &mut computed,
-                &request,
-                &ground,
-                false,
-            )
-            .unwrap();
-            number(&computed, "strike_up_m")
-        };
-        assert_eq!(
-            checked_up(0.75 * radius),
-            launch.strike_up_m + 0.75 * radius
-        );
-        assert_eq!(checked_up(2.0 * radius), launch.strike_up_m);
     }
 
     #[test]

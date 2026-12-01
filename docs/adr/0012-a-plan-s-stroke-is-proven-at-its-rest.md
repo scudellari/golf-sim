@@ -31,3 +31,7 @@ The `stroke/plan` fixture records, for each stroke a plan played, only where the
 - A stroke the planner played elsewhere, along a turned aim or on the level ground of a sand yardage, is refused, unless replaying it from the plan's lie gives its rest to the bit. Only a world that is symmetric under that change can do that.
 - A stroke whose flight meets the ground, a canopy or a solid other than a trunk before the apex, such as a putt, gets no proof.
 - The 3 plans whose gap starts at the strike still fail. Their proof needs the reference's strike replayed at its precision.
+
+## Amendment (2026-11-30): the reference's strike
+
+The reference now builds its club-ball contact frame at the ball, so a strike gives the same launch at any course height. Recorded again, the consumer's real course has 305 plan cases and none fails; 2 plans depart by the proof above. The 3 plans whose gap started at the strike were recorded on the old frame, and their lies are no longer played. The strike rounding bound no longer allows for the course height.
