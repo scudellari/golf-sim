@@ -288,6 +288,8 @@ pub struct Try {
     pub carry_m: Real,
     /// From sand: the stroke came to rest on playable ground, in bounds and not lost.
     pub playable_rest: bool,
+    /// The flat line the stroke was played or read along. The reference does not record it.
+    pub aim: Vec3,
 }
 
 /// The plan for `ask`, and every stroke it played on the way, in order.
@@ -1567,6 +1569,7 @@ impl Planner<'_, '_, '_, '_> {
             finish_m: lerpf(lo.0, hi.0, share),
             carry_m: lerpf(lo.1, hi.1, share),
             playable_rest: false,
+            aim: self.aim,
         }
     }
 
@@ -1613,7 +1616,10 @@ impl Planner<'_, '_, '_, '_> {
                         && given.kind == kind
                         && given.address.same_as(&fitted) =>
                 {
-                    given.clone()
+                    Try {
+                        aim,
+                        ..given.clone()
+                    }
                 }
                 _ => {
                     self.diverged.get_or_insert(at);
@@ -1624,6 +1630,7 @@ impl Planner<'_, '_, '_, '_> {
                         finish_m: Real::NAN,
                         carry_m: Real::NAN,
                         playable_rest: false,
+                        aim,
                     }
                 }
             };
@@ -1661,6 +1668,7 @@ impl Planner<'_, '_, '_, '_> {
                 shot.carry_m()
             },
             playable_rest,
+            aim,
         };
         self.tries.push(played.clone());
         played

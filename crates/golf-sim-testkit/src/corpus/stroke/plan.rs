@@ -144,6 +144,7 @@ fn recorded_try(item: &Variant) -> read::Read<Try> {
         finish_m: read::real_at(item, "finish_m")?,
         carry_m: read::real_at(item, "carry_m")?,
         playable_rest: read::boolean_at(item, "playable_rest")?,
+        aim: Vec3::ZERO,
     })
 }
 
@@ -243,11 +244,11 @@ fn stroke_input(ask: &Ask<'_, '_>, made: &Try) -> StrokeInput {
     StrokeInput {
         delivery: DeliveryInput {
             club: made.club,
-            lie: ask.world.address_lie(ask.lie, &footprint, ask.aim),
+            lie: ask.world.address_lie(ask.lie, &footprint, made.aim),
             address: made.address.clone(),
             attempt_seed: Seed(0),
         },
-        aim: ask.aim,
+        aim: made.aim,
         gust_time_s: 0.0,
         flagstick_in: false,
     }
@@ -317,7 +318,8 @@ fn same_event(core: &ShotEvent, replayed: &FirstEvent) -> bool {
 /// reference's rounding before its first event: its rest and landing moved by the difference
 /// between its split flights in the reference's precision and in double precision. The restart
 /// at the event moves both splits alike, so it cancels. Some when the moved rest lies within
-/// `PROVEN_REST_M` of the reference's. The stroke must be the one the planner played from the
+/// `PROVEN_REST_M` of the reference's. A bounce can make the restart itself move the rest; then
+/// the split flight in the reference's precision is the stroke, and it must lie within the bound. The stroke must be the one the planner played from the
 /// plan's lie along its aim, to the bit; one it played along a turned aim or on level sand is
 /// refused unless the world is symmetric under that change. The double-precision replay must
 /// give the core's own first event to the bit, so the replay still mirrors the core's flight.
@@ -342,24 +344,39 @@ fn proven(
         return None;
     }
     let (_, rounded) = split_flight(ask, course, &input, Precision::Reference)?;
+    let apart = (made.finish_m - reference.finish_m).abs();
+    let restart_m = (double.finish_m - made.finish_m).abs();
     let finish_m = made.finish_m + (rounded.finish_m - double.finish_m);
     let gap = (finish_m - reference.finish_m).abs();
-    (gap <= PROVEN_REST_M).then(|| {
+    if gap <= PROVEN_REST_M {
         let change = format!(
-            "the stroke rests {:.3} m from the reference's; with the reference's rounding to its \
-             first event it rests {gap:.4} m from it (restarted there, the core's own flight rests \
-             {:.4} m from its stroke)",
-            (made.finish_m - reference.finish_m).abs(),
-            (double.finish_m - made.finish_m).abs()
+            "the stroke rests {apart:.3} m from the reference's; with the reference's rounding to \
+             its first event it rests {gap:.4} m from it (restarted there, the core's own flight \
+             rests {restart_m:.4} m from its stroke)"
         );
-        (
+        let carry_m = made.carry_m + (rounded.carry_m - double.carry_m);
+        return Some((
             Try {
                 finish_m,
-                carry_m: made.carry_m + (rounded.carry_m - double.carry_m),
+                carry_m,
                 ..made.clone()
             },
             change,
-        )
+        ));
+    }
+    let flown_on = (rounded.finish_m - reference.finish_m).abs();
+    (flown_on <= PROVEN_REST_M).then(|| {
+        let change = format!(
+            "the stroke rests {apart:.3} m from the reference's; flown on by the core from the \
+             reference's rounding at its first event it rests {flown_on:.4} m from it, and the \
+             core's own flight restarted there rests {restart_m:.4} m from its stroke"
+        );
+        let proven = Try {
+            finish_m: rounded.finish_m,
+            carry_m: rounded.carry_m,
+            ..made.clone()
+        };
+        (proven, change)
     })
 }
 
@@ -590,8 +607,16 @@ mod tests {
             ..reference.clone()
         };
         assert!(
-            proven(&ask, None, &elsewhere[0], &recorded).is_none(),
-            "a stroke played along another aim is not proven from this one"
+            proven(&ask, None, &elsewhere[0], &recorded).is_some(),
+            "a stroke is proven along the line it was played on"
+        );
+        let misread = Try {
+            aim: made.aim,
+            ..elsewhere[0].clone()
+        };
+        assert!(
+            proven(&ask, None, &misread, &recorded).is_none(),
+            "a stroke replayed along another line is not proven"
         );
     }
 
@@ -603,6 +628,7 @@ mod tests {
             finish_m,
             carry_m: finish_m - 10.0,
             playable_rest: false,
+            aim: Vec3::new(1.0, 0.0, 0.0),
         }
     }
 
