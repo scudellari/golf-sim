@@ -400,6 +400,7 @@ impl Caddie<'_> {
 
 /// The level practice ground a chart row is played on: a lie of `from` onto ground of `onto` with
 /// a green speed, starting `receiver_m` ahead.
+#[derive(Clone, Copy)]
 struct Level {
     from: Surface,
     sit: Sit,
@@ -1431,8 +1432,10 @@ impl Planner<'_, '_, '_, '_> {
     }
 
     /// Where the caddie expects the stroke to rest and land: the chart's yardage for the setup,
-    /// from the nearest level lie onto the target's kind of ground, shortened by his read. A
-    /// target that plays 10% long is reached by the swing that goes 10% farther on the level.
+    /// from the nearest level lie onto the target's kind of ground, shortened by his read. A full
+    /// swing or a pitch at the green that lands short of it rolls out on the fairway, and keeps
+    /// what is left of its roll onto the green. A target that plays 10% long is reached by the
+    /// swing that goes 10% farther on the level.
     fn estimate(&mut self, club: ClubId, address: &Address, kind: ShotKind) -> Try {
         let ask = self.ask;
         let (aim, target) = (self.aim, self.target);
@@ -1493,7 +1496,40 @@ impl Planner<'_, '_, '_, '_> {
         estimate.kind = kind;
         estimate.finish_m *= scale * keep;
         estimate.carry_m *= scale * keep;
+        if onto == Surface::Green
+            && matches!(kind, ShotKind::Full | ShotKind::Pitch)
+            && !rough_shot
+        {
+            let green_m = self.green_along();
+            if estimate.carry_m < green_m {
+                // It lands short of the green and rolls on the fairway. Past the green's edge it
+                // keeps the share of its green roll that the fairway left it, so the finish runs
+                // on without a gap.
+                let fairway = self.yardage(
+                    club,
+                    address,
+                    Level {
+                        onto: Surface::Fairway,
+                        stimp_m: 0.0,
+                        ..level
+                    },
+                );
+                let fairway_roll = (fairway.finish_m - fairway.carry_m) * scale * keep;
+                let green_roll = estimate.finish_m - estimate.carry_m;
+                estimate.finish_m = if estimate.carry_m + fairway_roll <= green_m {
+                    estimate.carry_m + fairway_roll
+                } else {
+                    green_m + green_roll * (1.0 - (green_m - estimate.carry_m) / fairway_roll)
+                };
+            }
+        }
         estimate
+    }
+
+    /// Where the green begins along the aim in play, at most at the target, which is on it.
+    fn green_along(&self) -> Real {
+        let distance = flat(self.target, self.ask.lie.spot);
+        self.short_of_green(distance).min(distance)
     }
 
     /// The chart's yardage for `address`, read between its two marks either side of the swing
