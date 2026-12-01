@@ -143,8 +143,8 @@ const LAY_UP_STEP_M: Real = 2.5;
 /// The lines tried for a lay-up, in degrees left of the aim, nearest the aim first.
 const LAY_UP_TURNS_DEG: [Real; 7] = [0.0, -2.0, 2.0, -4.0, 4.0, -6.0, 6.0];
 /// A crosswind moves the ball a yard per mph for each 100 yards of carry, as a caddie reckons it:
-/// this many metres per metre of carry for each m/s across the line.
-const LAY_UP_DRIFT_PER_MPS: Real = 1.0 / 44.704;
+/// this many metres per metre of carry for each m/s across the line. A full swing aims off by it.
+const DRIFT_PER_MPS: Real = 1.0 / 44.704;
 /// A lay-up's line is clear only when it rests on short grass, not in the rough beside it.
 const LAY_UP_REST: [Surface; 4] = [
     Surface::Fairway,
@@ -183,7 +183,7 @@ struct LayUp {
     club: ClubId,
     played: Try,
     turn_deg: Real,
-    /// Where the line reaches the distance the stroke goes, which the golfer aims at.
+    /// Where the line reaches the distance the stroke goes, where it rests once aimed off.
     point: Vec3,
     clearance: Clearance,
     /// The flat distance the rest leaves to the target.
@@ -271,6 +271,9 @@ pub struct ShotPlan {
     pub carry_m: Real,
     /// The point planned to.
     pub target: Vec3,
+    /// The turn left of the line, in radians, that a full swing is aimed for the crosswind, so the
+    /// wind brings it back. The line runs to the ground the caddie chose, or along the aim asked.
+    pub aim_off_rad: Real,
     pub escape: Escape,
 }
 
@@ -346,8 +349,12 @@ fn run(ask: &Ask<'_, '_>, strokes: Option<&[Try]>, caddie: Option<Caddie<'_>>) -
         caddie,
     };
     let mut plan = planner.plan();
-    if !plan.target.is_finite() {
+    let chosen = plan.target.is_finite();
+    if !chosen {
         plan.target = ask.target;
+    }
+    if plan.kind == ShotKind::Full {
+        plan.aim_off_rad = aim_off(ask, &plan, chosen);
     }
     let read = planner
         .caddie
@@ -561,9 +568,8 @@ impl Planner<'_, '_, '_, '_> {
         }
     }
 
-    /// Where `played`, swung `turn_deg` left of the aim, comes to rest along its line moved by the
-    /// crosswind's drift, and how clear its roll-out is. The caddie's yardages and a played stroke
-    /// alike give only how far it goes, so both levels reckon the drift by the same rule.
+    /// Where `played`, swung `turn_deg` left of the aim, comes to rest along its line, and how
+    /// clear its roll-out is. The golfer aims it off for the crosswind, so it rests on the line.
     fn lay_up_line(&self, club: ClubId, played: Try, turn_deg: Real) -> LayUp {
         let mut line = LayUp {
             club,
@@ -580,15 +586,8 @@ impl Planner<'_, '_, '_, '_> {
         let finish = line.played.finish_m;
         let direction = self.aim.rotated(UP, deg_to_rad(turn_deg));
         let side = direction.cross(UP);
-        let carry = if line.played.carry_m.is_finite() {
-            line.played.carry_m
-        } else {
-            0.0
-        };
-        let across = self.ask.world.wind_readout(spot, 0.0).mean_mps.dot(side);
-        let line_start = spot + side * (LAY_UP_DRIFT_PER_MPS * across * carry);
-        let rest = self.on_ground(line_start + direction * finish);
-        line.point = self.on_ground(spot + direction * finish);
+        let rest = self.on_ground(spot + direction * finish);
+        line.point = rest;
         line.left_m = flat(rest, self.target);
         if !self.lies_clear(rest) {
             return line;
@@ -606,7 +605,7 @@ impl Planner<'_, '_, '_, '_> {
         let wide = roundi(LAY_UP_WIDE_M / LAY_UP_STEP_M);
         let steps = fm::floor((line.played.finish_m + LAY_UP_PAST_M - from) / LAY_UP_STEP_M) as i64;
         for i in 0..=steps {
-            let at = line_start + direction * (from + i as Real * LAY_UP_STEP_M);
+            let at = spot + direction * (from + i as Real * LAY_UP_STEP_M);
             for k in -wide..=wide {
                 if !self.lies_clear(at + side * (k as Real * LAY_UP_STEP_M)) {
                     return line;
@@ -1496,9 +1495,7 @@ impl Planner<'_, '_, '_, '_> {
         estimate.kind = kind;
         estimate.finish_m *= scale * keep;
         estimate.carry_m *= scale * keep;
-        if onto == Surface::Green
-            && matches!(kind, ShotKind::Full | ShotKind::Pitch)
-            && !rough_shot
+        if onto == Surface::Green && matches!(kind, ShotKind::Full | ShotKind::Pitch) && !rough_shot
         {
             let green_m = self.green_along();
             if estimate.carry_m < green_m {
@@ -1820,6 +1817,7 @@ fn plan_from(kind: ShotKind, club: ClubId, played: &Try, distance: Real) -> Shot
         finish_m: played.finish_m,
         carry_m: played.carry_m,
         target: Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY),
+        aim_off_rad: 0.0,
         escape: Escape::None,
     }
 }
@@ -1846,6 +1844,35 @@ fn power_for(speed_fraction: Real, putter: bool) -> Real {
     } else {
         (speed_fraction - t::SPEED_AT_ZERO_POWER) / (1.0 - t::SPEED_AT_ZERO_POWER)
     }
+}
+
+/// The turn left of its line that aims a full swing off for the crosswind, so the wind brings it
+/// back: the drift over its carry, seen from where it comes to rest. The line runs to the ground the
+/// caddie `chosen`, or along the aim.
+fn aim_off(ask: &Ask<'_, '_>, plan: &ShotPlan, chosen: bool) -> Real {
+    if !plan.carry_m.is_finite()
+        || plan.carry_m <= 0.0
+        || !plan.finish_m.is_finite()
+        || plan.finish_m <= 0.0
+    {
+        return 0.0;
+    }
+    let spot = ask.lie.spot;
+    let line = if chosen {
+        Vec3::new(plan.target.x - spot.x, 0.0, plan.target.z - spot.z)
+    } else {
+        Vec3::new(ask.aim.x, 0.0, ask.aim.z)
+    }
+    .normalized();
+    if line.length() <= 0.0 {
+        return 0.0;
+    }
+    let across = ask
+        .world
+        .wind_readout(spot, 0.0)
+        .mean_mps
+        .dot(line.cross(UP));
+    fm::atan2(DRIFT_PER_MPS * across * plan.carry_m, plan.finish_m)
 }
 
 fn flat(a: Vec3, b: Vec3) -> Real {

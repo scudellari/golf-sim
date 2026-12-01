@@ -104,10 +104,10 @@ fn escape(escape: Escape) -> Variant {
 
 /// A plan and its strokes, in one shape for the recorded output and the plan made again.
 fn projection(
-    plan: (ShotKind, ClubId, &Address, [Real; 3], Vec3, Escape),
+    plan: (ShotKind, ClubId, &Address, [Real; 4], Vec3, Escape),
     tries: Vec<Variant>,
 ) -> Variant {
-    let (kind, club, address, [target_m, finish_m, carry_m], target, escape) = plan;
+    let (kind, club, address, [target_m, finish_m, carry_m, aim_off_rad], target, escape) = plan;
     Variant::Dict(Dict::new(vec![
         ("kind".into(), kind_code(kind).into()),
         ("club_id".into(), club.name().into()),
@@ -128,6 +128,7 @@ fn projection(
                 width: FloatWidth::Double,
             }),
         ),
+        ("aim_off_rad".into(), aim_off_rad.into()),
         ("escape".into(), self::escape(escape)),
         ("tries".into(), Variant::Array(Array::new(tries))),
     ]))
@@ -177,6 +178,7 @@ pub(super) fn recorded(output: &Dict) -> read::Read<(ShotPlan, Vec<Try>)> {
         finish_m: read::real_at(output, "finish_m")?,
         carry_m: read::real_at(output, "carry_m")?,
         target: read::vec3_at(output, "target")?,
+        aim_off_rad: read::real_at(output, "aim_off_rad")?,
         escape,
     };
     Ok((plan, tries))
@@ -188,7 +190,7 @@ pub(super) fn made(plan: &ShotPlan, tries: &[Try]) -> Variant {
             plan.kind,
             plan.club,
             &plan.address,
-            [plan.target_m, plan.finish_m, plan.carry_m],
+            [plan.target_m, plan.finish_m, plan.carry_m, plan.aim_off_rad],
             plan.target,
             plan.escape,
         ),
@@ -628,6 +630,7 @@ mod tests {
             finish_m: 50.0,
             carry_m: 40.0,
             target: Vec3::ZERO,
+            aim_off_rad: 0.0,
             escape: Escape::None,
         };
         let departures = prove_strokes(

@@ -53,7 +53,12 @@ fn plan_line(output: &Dict, kind: ShotKind) -> read::Read<PlanLine> {
             ));
         }
     };
-    Ok(PlanLine { kind, club, escape })
+    Ok(PlanLine {
+        kind,
+        club,
+        escape,
+        aim_off_rad: read::real_at(output, "aim_off_rad")?,
+    })
 }
 
 /// The recorded output projected to what the runner compares, beside the same made again.

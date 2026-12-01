@@ -230,7 +230,7 @@ impl Hole {
 
     /// Takes up `shot`, asked along `aim` to `target`. A hack-out or a lay-up is played along the
     /// line to the ground the caddie chose and read to that ground, as the reference's golfer
-    /// turns and points there.
+    /// turns and points there. A full swing is then turned off its line for the crosswind.
     fn take_up(&mut self, shot: ShotPlan, aim: Vec3, target: Vec3) {
         let spot = self.ball_lie.spot;
         let to = Vec3::new(shot.target.x - spot.x, 0.0, shot.target.z - spot.z);
@@ -239,6 +239,7 @@ impl Hole {
         } else {
             (aim, target)
         };
+        let aim = aim.rotated(Vec3::new(0.0, 1.0, 0.0), shot.aim_off_rad);
         self.read_stock(shot.club, shot.address.clone());
         self.in_hand = Some(InHand {
             shot,

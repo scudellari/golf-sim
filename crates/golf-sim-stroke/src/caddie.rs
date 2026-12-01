@@ -469,12 +469,14 @@ pub enum Escape {
     },
 }
 
-/// What the caddie's line says of a plan: its shot, its club and its escape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the caddie's line says of a plan: its shot, its club, its escape, and its turn off the
+/// line for the crosswind, left positive.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlanLine {
     pub kind: ShotKind,
     pub club: ClubId,
     pub escape: Escape,
+    pub aim_off_rad: Real,
 }
 
 /// The shot type's words, by shot kind, before the club.
@@ -521,7 +523,18 @@ pub fn advice(read: &CaddieRead, plan: &PlanLine, lie: &BallLie) -> String {
     {
         sentences.push(part.then.to_owned());
     }
-    if !read.drift.is_empty() {
+    if !read.drift.is_empty() && plan.aim_off_rad != 0.0 {
+        // The plan aims a full swing off for the wind, left for a positive turn.
+        let start = if plan.aim_off_rad > 0.0 {
+            "left"
+        } else {
+            "right"
+        };
+        sentences.push(format!(
+            "{}, so start it {start}.",
+            read.drift.trim_end_matches('.')
+        ));
+    } else if !read.drift.is_empty() {
         sentences.push(read.drift.to_owned());
     }
     sentences.join(" ")
@@ -720,6 +733,7 @@ mod tests {
             kind,
             club: ClubId::SandWedge,
             escape,
+            aim_off_rad: 0.0,
         };
         let heavy = BallLie::on(Surface::DeepRough, Sit::Normal, Vec3::ZERO);
         let buried = BallLie::on(Surface::Bunker, Sit::Down, Vec3::ZERO);
