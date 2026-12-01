@@ -129,7 +129,10 @@ fn a_picked_point_is_previewed_and_read_along_the_line_to_it() {
         let address = hole.observe(mode).address.unwrap();
         let to_point = Vec3::new(point.x - ball.x, 0.0, point.z - ball.z);
         let along = Vec3::new(address.aim[0], 0.0, address.aim[2]);
-        assert!((along - to_point.normalized()).length() < 1e-12, "{mode:?}");
+        // The golfer aims off the line to the point by the plan's turn for the crosswind.
+        let turn = hole.plan().unwrap().aim_off_rad;
+        let aimed = to_point.normalized().rotated(Vec3::new(0.0, 1.0, 0.0), turn);
+        assert!((along - aimed).length() < 1e-12, "{mode:?}");
         let preview = address.preview.unwrap();
         let carry = preview.carry_to_target_m.unwrap();
         if mode == Mode::Easy {

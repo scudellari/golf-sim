@@ -110,8 +110,8 @@ fn sweep_bytes_are_independent_of_worker_count() {
             assert_eq!(first["lie"], "normal");
             assert_eq!(first["surface"], "fairway");
             assert_eq!(first["target"], "landing_area");
-            assert!((first["distance_m"].as_f64().unwrap() - 35.12).abs() < 0.01);
-            assert!((first["bearing_deg"].as_f64().unwrap() - 278.88).abs() < 0.01);
+            assert!((first["distance_m"].as_f64().unwrap() - 34.61).abs() < 0.01);
+            assert!((first["bearing_deg"].as_f64().unwrap() - 270.82).abs() < 0.01);
             assert!(finishes.iter().any(|finish| finish["target"] == "flag"));
         }
     }
@@ -136,15 +136,15 @@ fn sweep_reports_score_distribution_and_totals() {
     );
     let report: Value = serde_json::from_slice(&bytes).unwrap();
     let row = &report["holes"][0];
-    assert_eq!(row["score_counts"], serde_json::json!({"3": 1, "4": 1}));
-    assert_eq!(row["mean"], 3.5);
-    assert_eq!(row["std_dev"], 0.5);
+    assert_eq!(row["score_counts"], serde_json::json!({"3": 2}));
+    assert_eq!(row["mean"], 3.0);
+    assert_eq!(row["std_dev"], 0.0);
     assert_eq!(row["fairways_hit"], 2);
     assert_eq!(row["greens_in_regulation"], 2);
-    assert_eq!(row["putts"], 3);
+    assert_eq!(row["putts"], 2);
     assert_eq!(row["penalties"], 0);
     assert_eq!(row["holed"], 2);
-    assert_eq!(row["finishes"].as_array().unwrap().len(), 7);
+    assert_eq!(row["finishes"].as_array().unwrap().len(), 6);
 }
 
 #[test]
