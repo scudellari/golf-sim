@@ -40,15 +40,7 @@ fn every_recorded_stroke_call_matches() {
         report.checked + report.skipped.len() + report.refused.len(),
         case_count
     );
-    // One stroke's launch differs by the strike's single-precision rounding, and its flight is
-    // proved from the recorded launch.
-    assert_eq!(report.skipped.len(), 1, "{report}");
-    assert!(
-        report.skipped[0]
-            .change
-            .contains("launch rounding at the strike"),
-        "{report}"
-    );
+    assert!(report.skipped.is_empty(), "{report}");
     assert!(report.refused.is_empty(), "{report}");
     assert!(report.discrete.is_empty(), "{report}");
     print!("{report}");

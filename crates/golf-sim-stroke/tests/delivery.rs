@@ -34,13 +34,8 @@ fn every_recorded_delivery_matches() {
     let fixture = fixture_corpus::FixtureRun::read(&fixture(), None, &[]).unwrap();
     let case_count = fixture.cases().len();
     let report = fixture.check().unwrap();
-    // A suite stroke struck in the reference's test sampler, which the core does not port.
-    assert_eq!(report.refused.len(), 1, "{report}");
-    assert!(
-        report.refused[0].reason.contains("\"test_sampler\""),
-        "{report}"
-    );
-    assert_eq!(report.checked + report.refused.len(), case_count);
+    assert!(report.refused.is_empty(), "{report}");
+    assert_eq!(report.checked, case_count);
     assert!(report.discrete.is_empty());
     assert!(report.skipped.is_empty());
     print!("{report}");
