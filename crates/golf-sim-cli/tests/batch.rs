@@ -85,34 +85,28 @@ fn exact_golfer_matches_most_reference_scores() {
     let Some(Variant::Array(cases)) = fixture.as_dict().unwrap().get("cases") else {
         panic!("expected hole cases");
     };
-    let mut planned = 0;
     let mut expected = BTreeMap::new();
     for case in cases.items.iter().map(|case| case.as_dict().unwrap()) {
         let id = case.get("id").unwrap().as_str().unwrap();
-        // The reference's Easy golfer plays its physics shot plan, and its Caddie golfer swings on the
-        // caddie's mark from its caddie read and yardage chart. The core ports neither.
-        if id.ends_with("/easy") || id.ends_with("/caddie") {
-            planned += 1;
-            continue;
-        }
         let output = case.get("output").unwrap().as_dict().unwrap();
         let Some(Variant::Int(strokes)) = output.get("strokes") else {
             panic!("{id}: expected a stroke count");
         };
         expected.insert(id.to_string(), strokes.value());
     }
-    assert_eq!(planned, 30);
 
     let mut actual = BTreeMap::new();
-    let bytes = batch(["--exact", "--seeds", "1-5", "--mode", "tour", "--jobs", "4"]);
-    for row in rows(&bytes) {
-        let id = format!("play/test-course/{}/{}/tour", row["hole"], row["seed"]);
-        let strokes = row["strokes"]
-            .as_i64()
-            .unwrap_or_else(|| panic!("{id}: {row}"));
-        assert!(actual.insert(id, strokes).is_none());
+    for mode in ["easy", "caddie", "tour"] {
+        let bytes = batch(["--exact", "--seeds", "1-5", "--mode", mode, "--jobs", "4"]);
+        for row in rows(&bytes) {
+            let id = format!("play/test-course/{}/{}/{mode}", row["hole"], row["seed"]);
+            let strokes = row["strokes"]
+                .as_i64()
+                .unwrap_or_else(|| panic!("{id}: {row}"));
+            assert!(actual.insert(id, strokes).is_none());
+        }
     }
-    assert_eq!(actual.len(), 15);
+    assert_eq!(actual.len(), 45);
     assert!(expected.keys().eq(actual.keys()));
     let mismatches: Vec<_> = actual
         .iter()
@@ -123,13 +117,24 @@ fn exact_golfer_matches_most_reference_scores() {
         .collect();
     let matches = actual.len() - mismatches.len();
     let report = format!(
-        "{matches}/15 exact scores matched\n{}",
+        "{matches}/45 exact scores matched\n{}",
         mismatches.join("\n")
     );
     println!("{report}");
-    // The batch policy is the core's own golfer, not a port of the reference's, whose recorded
-    // strokes the records check replays exactly.
-    assert!(matches >= 13, "{report}");
+    // The batch policy is the core's own golfer, which follows the reference's golfer at each
+    // level but not stroke for stroke. The records check replays the reference's strokes exactly.
+    // At Caddie this golfer reads a putt's roll where the reference's paces it from his last
+    // putts, so most Caddie plays here take a putt fewer.
+    let missed = |mode: &str| {
+        let suffix = format!("/{mode}");
+        mismatches
+            .iter()
+            .filter(|line| line.contains(&format!("{suffix}:")))
+            .count()
+    };
+    assert_eq!(missed("easy"), 0, "{report}");
+    assert_eq!(missed("tour"), 0, "{report}");
+    assert!(missed("caddie") <= 12, "{report}");
 }
 
 #[test]

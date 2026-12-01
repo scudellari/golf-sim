@@ -157,6 +157,19 @@ impl Hole {
         self.plan_line().map(|(plan, _, _)| plan)
     }
 
+    /// The plan whose club and setup the golfer holds, so that a swing on its mark plays it. The
+    /// reference shows the caddie's shot only then. A stroke played again holds the club and
+    /// setup it replays, which can differ from the plan kept there.
+    pub fn held_plan(&self) -> Option<&ShotPlan> {
+        let plan = self.plan()?;
+        if !self.prompt().from_last_spot() {
+            return Some(plan);
+        }
+        self.last_address()
+            .filter(|facts| facts.club_id == plan.club && facts.address.same_as(&plan.address))
+            .map(|_| plan)
+    }
+
     /// The plan in hand, the line it is played along, and the point the golfer reads it to.
     pub(crate) fn plan_line(&self) -> Option<(&ShotPlan, Vec3, Vec3)> {
         (self.prompt().kind == PromptKind::Play)

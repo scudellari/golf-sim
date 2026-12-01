@@ -4,7 +4,6 @@ use golf_sim::{
     conditions::lies::{AddressLie, BallLie, Sit},
     hole::Hole,
     observe::{LieReading, Observation, Score},
-    physics::values::units::YARD,
     setup::Mode,
     stroke::{
         address::Setting,
@@ -18,7 +17,6 @@ use golf_sim::{
 use crate::protocol::ProfileName;
 
 const STROKE_LIMIT: usize = 20;
-const PLAYS_LIKE_STEP_M: Real = 5.0 * YARD;
 const RELIEF_ORDER: [ReliefOption; 3] = [
     ReliefOption::Lateral,
     ReliefOption::BackOnLine,
@@ -140,30 +138,42 @@ impl Golfer {
             };
             aim = turn_aim(aim, (sign * turn).to_radians());
         }
-        let club = if view.mode == Mode::Tour && !address.putting && ball.surface != Surface::Tee {
-            if distance < 78.0 {
-                ClubId::SandWedge
-            } else if distance < 170.0 {
-                ClubId::Iron7
-            } else {
-                ClubId::Hybrid
+        let plan = hole.held_plan().filter(|plan| plan.club != ClubId::Putter);
+        let club = match plan {
+            Some(plan) => plan.club,
+            None if view.mode == Mode::Tour && !address.putting && ball.surface != Surface::Tee => {
+                if distance < 78.0 {
+                    ClubId::SandWedge
+                } else if distance < 170.0 {
+                    ClubId::Iron7
+                } else {
+                    ClubId::Hybrid
+                }
             }
-        } else {
-            address.club
+            None => address.club,
         };
         let mut choice =
             StrokeChoice::stock(club, point(address.aim_point)).with_aim_direction(aim);
+        choice.flagstick_in = Some(ball.surface != Surface::Green);
+        if let Some(plan) = plan {
+            // The plan's mark plays the stroke to rest at the target, its roll included, by the
+            // physics at Easy and by the caddie's read and chart at Caddie.
+            choice.address = plan.address.clone();
+            return Ok(self.swing(choice, plan.address.swing_length, false, ball, view, hands));
+        }
         if let Some(last) = self.last.as_ref().filter(|last| last.club == club) {
             choice.address.swing_length = last.length;
         }
         let putting = club == ClubId::Putter;
-        choice.flagstick_in = Some(ball.surface != Surface::Green);
-        let (mut power, preview) = if view.mode == Mode::Caddie {
-            fit_caddie(hole, &mut choice, distance)?
+        let mut power = if !putting {
+            fit_stock(&mut choice, ball, distance)?
+        } else if view.mode == Mode::Tour {
+            self.putt_power(distance)
         } else {
-            (self.fit_tour(&mut choice, ball, distance)?, None)
-        };
-        if putting && let Some(preview) = preview {
+            // The reference's Caddie golfer paces a putt from his last putts, as that level shows
+            // no nominal roll. This golfer reads the roll at both levels, as a player judges the
+            // pace, and three-putts far less.
+            let (power, preview) = fit_putt(hole, &mut choice, distance)?;
             choice = choice.with_aim_direction(read_putt(
                 &preview,
                 aim,
@@ -171,7 +181,8 @@ impl Golfer {
                 point(view.cup),
                 distance,
             ));
-        }
+            power
+        };
         let chip = !putting && distance < 18.0;
         if chip
             && let Some((previous_power, travel)) = previous_chip
@@ -182,7 +193,19 @@ impl Golfer {
             let speed = floor + (1.0 - floor) * previous_power;
             power = power.min((speed * fm::sqrt(distance / travel) - floor) / (1.0 - floor));
         }
-        power = power.clamp(0.05, 1.0);
+        Ok(self.swing(choice, power, chip, ball, view, hands))
+    }
+
+    fn swing(
+        &mut self,
+        mut choice: StrokeChoice,
+        power: Real,
+        chip: bool,
+        ball: LieReading,
+        view: &Observation,
+        hands: Hands,
+    ) -> Action {
+        let power = power.clamp(0.05, 1.0);
         choice.swing = match hands {
             Hands::Exact => Swing::Exact {
                 power,
@@ -191,7 +214,7 @@ impl Golfer {
             },
             Hands::Profile(profile) => {
                 // Skill swings press at the address's target power.
-                let [min, _] = Setting::SwingLength.range(club);
+                let [min, _] = Setting::SwingLength.range(choice.club);
                 choice.address.swing_length = power.max(min);
                 profile.swing()
             }
@@ -199,26 +222,22 @@ impl Golfer {
         self.last = Some(Shot {
             ball,
             penalties: view.score.penalties,
-            club,
+            club: choice.club,
             length: choice.address.swing_length,
             chip,
         });
-        Ok(Action::Stroke(choice))
+        Action::Stroke(choice)
     }
 
-    fn fit_tour(
-        &self,
-        choice: &mut StrokeChoice,
-        ball: LieReading,
-        distance: Real,
-    ) -> Result<Real, String> {
-        if choice.club == ClubId::Putter {
-            return Ok(fm::sqrt((distance + 0.35) / self.putt_scale));
-        }
-        let measure = |choice: &StrokeChoice| Ok((stock_carry(choice, ball), ()));
-        let initial = measure(choice)?;
-        fit_length(choice, carry_target(distance), initial, measure).map(|(power, ())| power)
+    fn putt_power(&self, distance: Real) -> Real {
+        fm::sqrt((distance + 0.35) / self.putt_scale)
     }
+}
+
+fn fit_stock(choice: &mut StrokeChoice, ball: LieReading, distance: Real) -> Result<Real, String> {
+    let measure = |choice: &StrokeChoice| Ok((stock_carry(choice, ball), ()));
+    let initial = measure(choice)?;
+    fit_length(choice, carry_target(distance), initial, measure).map(|(power, ())| power)
 }
 
 fn choose_relief(hole: &Hole, first: usize) -> Option<(usize, Action)> {
@@ -236,25 +255,17 @@ fn choose_relief(hole: &Hole, first: usize) -> Option<(usize, Action)> {
         })
 }
 
-fn fit_caddie(
+fn fit_putt(
     hole: &Hole,
     choice: &mut StrokeChoice,
     distance: Real,
-) -> Result<(Real, Option<Preview>), String> {
-    let putting = choice.club == ClubId::Putter;
+) -> Result<(Real, Preview), String> {
     let measure = |choice: &StrokeChoice| {
         let preview = hole.preview(choice).map_err(|error| error.to_string())?;
-        Ok((nominal_reach(&preview, putting), preview))
+        Ok((preview.roll_m, preview))
     };
     let initial = measure(choice)?;
-    let preview = &initial.1;
-    let wanted = if putting {
-        distance + 0.35
-    } else {
-        carry_target(plays_like_read(preview.plays_like_m, distance))
-    };
-    let (power, preview) = fit_length(choice, wanted, initial, measure)?;
-    Ok((power, putting.then_some(preview)))
+    fit_length(choice, distance + 0.35, initial, measure)
 }
 
 fn fit_length<T>(
@@ -296,27 +307,6 @@ fn fit_length<T>(
     Ok((power, reading))
 }
 
-fn nominal_reach(preview: &Preview, putting: bool) -> Real {
-    if putting {
-        preview.roll_m
-    } else if !preview.target_distance_m.is_finite() {
-        preview.carry_m
-    } else if !preview.plays_like_m.is_finite() {
-        (preview.carry_m / PLAYS_LIKE_STEP_M).round() * PLAYS_LIKE_STEP_M
-    } else {
-        let plays = preview.plays_like_m;
-        preview.carry_to_target_m * plays / plays_like_read(plays, preview.target_distance_m)
-    }
-}
-
-fn plays_like_read(plays: Real, distance: Real) -> Real {
-    if (plays - distance).abs() >= 0.5 * PLAYS_LIKE_STEP_M {
-        (plays / PLAYS_LIKE_STEP_M).round() * PLAYS_LIKE_STEP_M
-    } else {
-        distance
-    }
-}
-
 fn carry_target(distance: Real) -> Real {
     distance * if distance < 40.0 { 0.8 } else { 0.94 }
 }
@@ -352,7 +342,7 @@ fn read_putt(preview: &Preview, aim: Vec3, ball: Vec3, cup: Vec3, distance: Real
 }
 
 fn stock_carry(choice: &StrokeChoice, ball: LieReading) -> Real {
-    // Tour has the club's stock yardage on level ground, independent of the lie.
+    // Without a plan, the club's stock yardage on level ground, independent of the lie.
     let surface = if ball.surface == Surface::Tee {
         Surface::Tee
     } else {

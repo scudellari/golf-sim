@@ -45,6 +45,7 @@ enum Day {
 
 #[derive(Clone, ValueEnum)]
 enum InfoMode {
+    Easy,
     Caddie,
     Tour,
 }
@@ -56,6 +57,7 @@ pub fn run(command: Command) -> Outcome {
         Day::Constant => HoleSetup::standard(&course, args.hole, Seed(args.seed)),
     };
     setup.settings.info_mode = match args.mode {
+        InfoMode::Easy => Mode::Easy,
         InfoMode::Caddie => Mode::Caddie,
         InfoMode::Tour => Mode::Tour,
     };

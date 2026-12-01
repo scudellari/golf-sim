@@ -66,6 +66,7 @@ pub struct BatchArgs {
 
 #[derive(Clone, ValueEnum)]
 enum InfoMode {
+    Easy,
     Caddie,
     Tour,
 }
@@ -106,6 +107,7 @@ pub fn run(command: Command) -> Outcome {
         return Err("course has no holes".into());
     }
     let mode = match args.mode {
+        InfoMode::Easy => Mode::Easy,
         InfoMode::Caddie => Mode::Caddie,
         InfoMode::Tour => Mode::Tour,
     };

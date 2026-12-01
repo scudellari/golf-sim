@@ -128,7 +128,7 @@ A person's swing goes through a meter: a press to start, a press at the power, a
 
 Each record entry says which way its execution was made, with an exact swing's values or the profile's, so a record reproduces itself whatever made it. An agent's swing starts 0.25 s after the address starts, and the entry stores that time, so the gust a stroke meets follows from the swing alone. No caller waits at address.
 
-The scripted golfer behind `golf batch` and `golf sweep` decides from what a player would know: the `observe` numbers and the caddie's preview. That is a choice inside that golfer, not a limit of the interface. The library and the program read the whole hole.
+The scripted golfer behind `golf batch` and `golf sweep` decides mostly from what a player would know: the `observe` numbers, the caddie's preview and his plan. At Easy and Caddie, away from a putt, he swings on the mark of the caddie's plan whenever he holds its club and setup, because the plan already plays the stroke to rest at the target, by the physics at Easy and by the caddie's read at Caddie. He fits a putt's pace to the preview's roll at both levels, as a player judges it, though Caddie shows only the line. That is a choice inside that golfer, not a limit of the interface. The library and the program read the whole hole.
 
 ### The person's console
 

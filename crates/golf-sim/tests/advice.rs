@@ -7,7 +7,7 @@ use golf_sim::{
 };
 use golf_sim_base::{ClubId, Seed, Vec3, variant::Variant};
 use golf_sim_course::course::Course;
-use golf_sim_stroke::address::Setting;
+use golf_sim_stroke::{address::Setting, plan::ShotPlan};
 use golf_sim_testkit::corpus::FixtureRun;
 
 #[test]
@@ -141,8 +141,17 @@ fn a_picked_point_is_previewed_and_read_along_the_line_to_it() {
     }
 }
 
-#[test]
-fn a_stroke_played_again_holds_its_club_and_keeps_the_plan_made_there() {
+/// What the golfer holds for the stroke that leaves the course.
+#[derive(Clone, Copy)]
+enum Held {
+    StockHybrid,
+    PlanClubShorter,
+    Plan,
+}
+
+/// Plays the first stroke of hole 1 at Easy far left out of bounds with `held`, and returns the
+/// hole at the stroke played again and the plan made on the tee.
+fn played_again(held: Held) -> (Hole, ShotPlan) {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
     let course = Course::open(&data.join("courses/test-course")).unwrap();
     let mut setup = HoleSetup::standard(&course, 1, Seed(1));
@@ -150,16 +159,29 @@ fn a_stroke_played_again_holds_its_club_and_keeps_the_plan_made_there() {
     let mut hole = Hole::start(course, setup).unwrap();
     let tee = hole.ball_lie().unwrap().spot;
     let plan = hole.plan().unwrap().clone();
+    assert_eq!(hole.held_plan(), Some(&plan));
     let advice = hole.advice().unwrap();
     let left = Vec3::new(advice.first_aim.z, 0.0, -advice.first_aim.x);
+    let wild = match held {
+        Held::StockHybrid => StrokeChoice::stock(ClubId::Hybrid, tee),
+        Held::PlanClubShorter => {
+            let mut choice = StrokeChoice::stock(plan.club, tee);
+            choice.address = plan.address.clone();
+            choice.address.swing_length -= Setting::SwingLength.step_size();
+            choice
+        }
+        Held::Plan => {
+            let mut choice = StrokeChoice::stock(plan.club, tee);
+            choice.address = plan.address.clone();
+            choice
+        }
+    };
     // A drive struck far left leaves the course, and the stroke is played again from the tee.
-    let wild = StrokeChoice::stock(ClubId::Hybrid, tee)
-        .with_aim_direction(left)
-        .with_swing(Swing::Exact {
-            power: 1.0,
-            timing_fault: 0.0,
-            strike_m: None,
-        });
+    let wild = wild.with_aim_direction(left).with_swing(Swing::Exact {
+        power: 1.0,
+        timing_fault: 0.0,
+        strike_m: None,
+    });
     hole.act(golf_sim::action::Action::Stroke(wild)).unwrap();
     for _ in 0..4 {
         if hole.prompt().kind == golf_sim_base::PromptKind::Play {
@@ -170,6 +192,24 @@ fn a_stroke_played_again_holds_its_club_and_keeps_the_plan_made_there() {
     }
     assert!(hole.prompt().from_last_spot(), "{:?}", hole.prompt().kind);
     assert_eq!(hole.ball_lie().unwrap().spot, tee);
+    (hole, plan)
+}
+
+#[test]
+fn a_stroke_played_again_holds_its_club_and_keeps_the_plan_made_there() {
+    let (hole, plan) = played_again(Held::StockHybrid);
+    assert_ne!(plan.club, ClubId::Hybrid);
     assert_eq!(hole.advice().unwrap().club, ClubId::Hybrid);
     assert_eq!(hole.plan(), Some(&plan));
+    // The golfer holds the hybrid he played, not the plan's club, so no swing on its mark plays it.
+    assert_eq!(hole.held_plan(), None);
+
+    // The plan's club with a shorter swing than the plan's mark is not the plan either.
+    let (hole, plan) = played_again(Held::PlanClubShorter);
+    assert_eq!(hole.advice().unwrap().club, plan.club);
+    assert_eq!(hole.held_plan(), None);
+
+    let (hole, plan) = played_again(Held::Plan);
+    assert_eq!(hole.advice().unwrap().club, plan.club);
+    assert_eq!(hole.held_plan(), Some(&plan));
 }

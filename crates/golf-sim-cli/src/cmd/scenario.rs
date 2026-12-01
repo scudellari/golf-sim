@@ -75,6 +75,7 @@ enum Day {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum PlayMode {
+    Easy,
     Caddie,
     Tour,
 }
@@ -161,6 +162,7 @@ fn handle(file: &Path, repros: Option<&Path>, out: &mut impl Write) -> Outcome {
     let course = Course::open(&base.join(&scenario.course))?;
     let mut setup = HoleSetup::standard(&course, scenario.hole, Seed(scenario.seed));
     setup.settings.info_mode = match scenario.mode {
+        PlayMode::Easy => Mode::Easy,
         PlayMode::Caddie => Mode::Caddie,
         PlayMode::Tour => Mode::Tour,
     };
