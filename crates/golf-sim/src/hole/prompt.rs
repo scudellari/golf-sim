@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use golf_sim_base::{ClubId, PromptKind, Refusal, Vec2, Vec3, log::tracing};
+use golf_sim_base::{PromptKind, Refusal, Vec2, Vec3, log::tracing};
 use golf_sim_course::legal::StanceFootprint;
 pub use golf_sim_rules::rulings::Prompt;
 use golf_sim_rules::{rulings::ReliefOption, transitions};
@@ -52,7 +52,7 @@ impl Hole {
         let world = self.world_at(self.clock_s);
         match prompt.kind {
             PromptKind::Play => {
-                let club = self.previous_club().unwrap_or(ClubId::Iron7);
+                let club = self.previous_club().unwrap_or(super::FIRST_CLUB);
                 let aim = self.first_aim(world.cup_position().expect("checked cup"));
                 let choice =
                     StrokeChoice::stock(club, self.ball_lie.spot + aim).with_aim_direction(aim);

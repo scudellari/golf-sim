@@ -44,7 +44,7 @@ use crate::{
     tolerance::CaseOutcome,
 };
 
-use super::{Fields, exact_stroke, id, read_record, relief_option, replay_action, unported_reason};
+use super::{Fields, exact_stroke, id, read_record, relief_option, replay_action};
 
 const POSITION_M: Real = 0.05;
 const RELIEF_BALL_RADIUS_M: Real = 0.02135;
@@ -81,17 +81,10 @@ pub(in crate::corpus) fn project(
             }
             let course = fixture.require_course(case)?;
             let transitions = by_record.get(id(case)).map_or(&[][..], Vec::as_slice);
-            let result = if fixture.is_local(case) {
+            if fixture.is_local(case) {
                 replay_from(Start::Recorded, case, &course, transitions, drift)
             } else {
                 replay_public(case, &course, transitions, drift)
-            };
-            match result {
-                Err(error) => match unported_reason(error.as_ref()) {
-                    Some(reason) => Ok((Variant::Nil, CaseOutcome::Unported(reason))),
-                    None => Err(error),
-                },
-                result => result,
             }
         })
         .collect())
@@ -668,21 +661,18 @@ fn check_record_fields(
         .ok_or("record.settings: expected dictionary")?;
     let playback_setup = setup.to_dict();
     let driver = &replay.driver;
-    let mut playback_settings = setup.settings.to_dict();
-    let mode = playback_settings
-        .get("info_mode")
-        .cloned()
-        .ok_or("replayed settings missing info_mode")?;
-    if let Variant::Int(mode) = mode {
-        playback_settings = Dict::new(
-            playback_settings
-                .entries()
-                .iter()
-                .cloned()
-                .chain([("info_level".into(), (mode.value() + 1).into())])
-                .collect(),
-        );
-    }
+    // The reference names the level `info_level`, and a record from before Easy `info_mode`.
+    let playback_settings = Dict::new(
+        setup
+            .settings
+            .to_dict()
+            .entries()
+            .iter()
+            .filter(|(key, _)| key.as_str() != Some("info_level"))
+            .cloned()
+            .chain([("info_level".into(), setup.settings.info_mode.level().into())])
+            .collect(),
+    );
     let settings = |path: &str, fields: &Dict| -> Result<()> {
         visit_fields(fields, path, |key, path, value| {
             (ignored_record_field(&format!("record.settings.{key}"))

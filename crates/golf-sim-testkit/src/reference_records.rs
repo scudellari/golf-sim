@@ -12,8 +12,6 @@
     )
 )]
 
-use std::fmt;
-
 use golf_sim::{
     records::hole::{DecisionEntry, DecisionKind, Refusal, StrokeFacts, decode_envelope},
     setup::{HoleSetup, Mode, PlaySettings},
@@ -44,95 +42,14 @@ pub enum ReferenceEntry {
     Decision(DecisionEntry),
 }
 
-/// Why a reference case played at Easy is refused: Easy plans each stroke with the reference's
-/// physics shot plan, which the core has not ported.
-pub const EASY_INFO_REFUSAL: &str = "Easy requires the unported physics shot plan";
-
-/// Why a reference address view played at the Caddie information level is refused: its advice and
-/// views read the reference's caddie read and yardage chart, which the core has not ported. The
-/// hole's strokes still replay.
-pub const CADDIE_INFO_REFUSAL: &str = "Caddie requires the unported caddie read and yardage chart";
-
-/// A reference information level, by what the core can replay of it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum InfoLevel {
-    Easy,
-    /// `info_level` 1, whose advice and views read the caddie read and yardage chart.
-    Caddie,
-    /// Tour, and the legacy `info_mode` Caddie, which reads neither.
-    Ported(Mode),
-}
-
-impl InfoLevel {
-    /// The mode a hole replay plays at, or why the core cannot replay it.
-    pub(crate) fn replay(self) -> Result<Mode, &'static str> {
-        match self {
-            Self::Easy => Err(EASY_INFO_REFUSAL),
-            Self::Caddie => Ok(Mode::Caddie),
-            Self::Ported(mode) => Ok(mode),
-        }
-    }
-
-    /// The mode an address's advice and view are compared at, or why the core cannot compare them.
-    pub(crate) fn view(self) -> Result<Mode, &'static str> {
-        match self {
-            Self::Caddie => Err(CADDIE_INFO_REFUSAL),
-            level => level.replay(),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) enum ReferenceHoleError {
-    Record(Refusal),
-    Unported(&'static str),
-}
-
-impl fmt::Display for ReferenceHoleError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Record(error) => error.fmt(f),
-            Self::Unported(reason) => f.write_str(reason),
-        }
-    }
-}
-
-impl std::error::Error for ReferenceHoleError {}
-
-impl From<Refusal> for ReferenceHoleError {
-    fn from(error: Refusal) -> Self {
-        Self::Record(error)
-    }
-}
-
-impl From<Error> for ReferenceHoleError {
-    fn from(error: Error) -> Self {
-        Self::Record(error.into())
-    }
-}
-
 /// Formats 4 and 5 store the course revision in the record and take the course id from its context.
 pub fn decode_hole(bytes: &[u8], course_id: &str) -> Result<ReferenceHoleRecord, Refusal> {
-    decode_hole_for_corpus(bytes, course_id).map_err(|error| match error {
-        ReferenceHoleError::Record(error) => error,
-        ReferenceHoleError::Unported(reason) => Error::Malformed {
-            path: "settings.info_level".into(),
-            message: reason.into(),
-        }
-        .into(),
-    })
-}
-
-pub(crate) fn decode_hole_for_corpus(
-    bytes: &[u8],
-    course_id: &str,
-) -> Result<ReferenceHoleRecord, ReferenceHoleError> {
     let dictionary = decode_envelope(bytes)?;
     let versions = dict_field(&dictionary, "versions", "versions")?;
     let written = string_field(versions, "record", "versions.record")?;
     // Format 5 adds the swing setup text and keeps format 4's replay inputs and results.
     if !matches!(written, "4" | "5") {
-        return Err(Refusal::UnsupportedFormat(written.into()).into());
+        return Err(Refusal::UnsupportedFormat(written.into()));
     }
     if dictionary.get("swing_setup").is_some() {
         string_field(&dictionary, "swing_setup", "swing_setup")?;
@@ -145,9 +62,7 @@ pub(crate) fn decode_hole_for_corpus(
     let mut settings = PlaySettings::from_dict(recorded_settings);
     if recorded_settings.get("info_level").is_some() || recorded_settings.get("info_mode").is_some()
     {
-        settings.info_mode = info_level(recorded_settings, "settings")?
-            .replay()
-            .map_err(ReferenceHoleError::Unported)?;
+        settings.info_mode = info_level(recorded_settings, "settings")?;
     }
     let setup = dict_field(&dictionary, "setup", "setup")?;
     let setup = Dict::new(
@@ -197,12 +112,13 @@ pub(crate) fn decode_hole_for_corpus(
     })
 }
 
-pub(crate) fn info_level(fields: &Dict, path: &str) -> Result<InfoLevel, Error> {
-    use InfoLevel::{Caddie, Easy, Ported};
+/// The level a reference record or case was played at. A record from before Easy names the
+/// level `info_mode`, whose codes 0 and 1 are Caddie and Tour.
+pub(crate) fn info_level(fields: &Dict, path: &str) -> Result<Mode, Error> {
     let (name, choices): (_, &[_]) = if fields.get("info_level").is_some() {
-        ("info_level", &[Easy, Caddie, Ported(Mode::Tour)])
+        ("info_level", &Mode::LEVELS)
     } else {
-        ("info_mode", &[Ported(Mode::Caddie), Ported(Mode::Tour)])
+        ("info_mode", &[Mode::Caddie, Mode::Tour])
     };
     let path = format!("{path}.{name}");
     let Variant::Int(code) = field(fields, name, &path)? else {
@@ -249,22 +165,19 @@ mod tests {
 
     #[test]
     fn reads_supported_information_levels_and_the_legacy_modes() {
-        let (caddie, tour) = (Ok(Mode::Caddie), Ok(Mode::Tour));
-        let (easy, unread) = (Err(EASY_INFO_REFUSAL), Err(CADDIE_INFO_REFUSAL));
-        for (field, code, replay, view) in [
-            ("info_level", 0, easy, easy),
-            ("info_level", 1, caddie, unread),
-            ("info_level", 2, tour, tour),
-            ("info_mode", 0, caddie, caddie),
-            ("info_mode", 1, tour, tour),
+        for (field, code, mode) in [
+            ("info_level", 0, Mode::Easy),
+            ("info_level", 1, Mode::Caddie),
+            ("info_level", 2, Mode::Tour),
+            ("info_mode", 0, Mode::Caddie),
+            ("info_mode", 1, Mode::Tour),
         ] {
             let input = object([(field, code.into())]);
             let level = info_level(input.as_dict().unwrap(), "input").unwrap();
-            assert_eq!(
-                (level.replay(), level.view()),
-                (replay, view),
-                "{field} {code}"
-            );
+            assert_eq!(level, mode, "{field} {code}");
+            if field == "info_level" {
+                assert_eq!(level.level(), code, "{field} {code}");
+            }
         }
         for (input, message) in [
             (object([]), "input.info_mode"),

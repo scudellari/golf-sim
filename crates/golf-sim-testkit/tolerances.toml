@@ -243,6 +243,8 @@ range_rise_m = { abs = 0.05 }
 putt_line = { abs = 0.05 }
 nominal_roll_m = { abs = 0.05 }
 plays_like_m = { abs = 0.1 }
+# The plays-like distance the HUD shows: Easy's is the preview's own, and Caddie's the read's.
+shown_plays_like_m = { abs = 0.1 }
 carry_m = { abs = 0.1 }
 carry_to_target_m = { abs = 0.1 }
 stock_carry_m = { abs = 0.1 }

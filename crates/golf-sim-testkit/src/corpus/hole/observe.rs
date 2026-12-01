@@ -440,28 +440,12 @@ fn compare_preview(
                 ("wind_aloft_mps", vector(preview.wind_aloft_mps)),
             ],
         )?;
-        if let Some(yd) = preview.displayed_plays_like_yd {
-            let exact = preview
-                .plays_like_m
-                .ok_or("output.hud.plays_like_m: missing exact distance")?;
-            let step = 5.0 * YARD;
-            if yd / 5 != (exact / step).round() as i64 {
-                return Err(format!("{}: displayed plays-like distance differs", cmp.id).into());
-            }
-            cmp.rounding(
-                "displayed_plays_like_m",
-                source.number("plays_like_m")?,
-                exact,
-                step,
-                0.1,
-            );
-        }
-        let displayed = preview.displayed_plays_like_yd.map(|yd| yd as Real * YARD);
-        let recorded = hud.number("plays_like_m")?;
-        if recorded.is_finite() != displayed.is_some() {
-            cmp.failure
-                .get_or_insert_with(|| "output.hud.plays_like_m: visibility differs".into());
-        }
+        // The HUD's plays-like distance is the one shown, which the preview's own may not be.
+        cmp.field(
+            "shown_plays_like_m",
+            hud.number("plays_like_m")?.into(),
+            optional(preview.shown_plays_like_m),
+        );
         cmp.fields(
             hud,
             [

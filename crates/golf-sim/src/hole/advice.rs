@@ -1,13 +1,9 @@
 //! First aim, club advice and a nominal preview of a chosen address.
 
 use golf_sim_base::{ClubId, Error, PromptKind, Real, Seed, Surface, Vec3};
-use golf_sim_conditions::{
-    lies::{BallLie, Sit},
-    world::World,
-};
+use golf_sim_conditions::{lies::BallLie, world::World};
 use golf_sim_stroke::{
     address::{Address, Setting},
-    bag,
     delivery::DeliveryInput,
     results::Preview,
     stroke::{self, StrokeInput},
@@ -17,13 +13,9 @@ use super::{Hole, prompt::ActionRefusal};
 use crate::{
     action::{Aim, StrokeChoice},
     records::hole::Entry,
-    setup::Mode,
 };
 
 const REACH_M: Real = 230.0;
-const CARRY_SHARE: Real = 0.95;
-const SEARCH_STEPS: usize = 4;
-const PITCH_M: Real = 35.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Advice {
@@ -34,36 +26,41 @@ pub struct Advice {
 
 impl Hole {
     pub fn advice(&self) -> Option<Advice> {
-        let prompt = self.prompt();
-        if prompt.kind != PromptKind::Play {
+        if self.prompt().kind != PromptKind::Play {
             return None;
         }
         let world = self.world_at(self.clock_s);
         let cup = world.cup_position().expect("checked cup");
-        let first_aim = self.first_aim(cup);
+        let club = self
+            .plan()
+            .filter(|_| !self.prompt().from_last_spot())
+            .map_or_else(|| self.handed_club(cup), |plan| plan.club);
+        Some(Advice {
+            club,
+            first_aim: self.first_aim(cup),
+        })
+    }
+
+    /// The club in the golfer's hand at address before any plan: the last one, or the putter on
+    /// the green and the driver on the tee of a long hole. A stroke played again keeps the last.
+    pub(crate) fn handed_club(&self, cup: Vec3) -> ClubId {
         let ball = self.ball_lie;
-        let distance = flat(cup - ball.spot).length();
-        let previous = || self.previous_club().unwrap_or(ClubId::Iron7);
-        let club = if prompt.from_last_spot() {
+        let previous = || self.previous_club().unwrap_or(super::FIRST_CLUB);
+        if self.prompt().from_last_spot() {
             previous()
         } else if ball.surface == Surface::Green {
             ClubId::Putter
-        } else if ball.is_teed() && distance > REACH_M {
+        } else if ball.is_teed() && flat(cup - ball.spot).length() > REACH_M {
             ClubId::Driver
-        } else if self.record.setup.settings.info_mode == Mode::Tour {
-            previous()
-        } else if distance < PITCH_M {
-            ClubId::SandWedge
         } else {
-            self.caddie_club(&world, first_aim, cup, distance)
-        };
-        Some(Advice { club, first_aim })
+            previous()
+        }
     }
 
     /// Preview the fitted address in mean air, using a nominal swing. An aim
     /// point sets the target height. With an aim direction the target is the cup.
     pub fn preview(&self, choice: &StrokeChoice) -> Result<Preview, ActionRefusal> {
-        if self.record.setup.settings.info_mode != Mode::Caddie {
+        if !self.record.setup.settings.info_mode.has_caddie() {
             return Err(ActionRefusal::PreviewUnavailable);
         }
         let prompt = self.prompt().kind;
@@ -118,53 +115,6 @@ impl Hole {
                 Entry::Stroke(stroke) => Some(stroke.facts.club_id),
                 Entry::Decision(_) => None,
             })
-    }
-
-    fn caddie_club(&self, world: &World<'_>, aim: Vec3, cup: Vec3, distance: Real) -> ClubId {
-        let tee = self.record.setup.tee(&self.course).expect("checked tee");
-        let fairway = BallLie::on(Surface::Fairway, Sit::Normal, tee.position);
-        // The starting carry table is the Stock carry at the tee, even on later shots.
-        let tee_aim = aim_direction(flat(tee.aim));
-        let clubs = &bag::ids()[ClubId::Wood3 as usize..=ClubId::LobWedge as usize];
-        let start = clubs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &club)| {
-                let input = nominal_input(world, fairway, club, Address::stock(club), tee_aim);
-                let carry = stroke::preview(&input, world, None, None).carry_m;
-                carry
-                    .is_finite()
-                    .then_some((index, (carry - distance).abs()))
-            })
-            .min_by(|left, right| left.1.total_cmp(&right.1));
-        let Some((mut index, _)) = start else {
-            return self.previous_club().unwrap_or(ClubId::Iron7);
-        };
-        let needed = distance * CARRY_SHARE;
-        let carry_to_flag = |club| {
-            let input = nominal_input(world, self.ball_lie, club, Address::stock(club), aim);
-            stroke::preview(&input, world, Some(cup), None).carry_to_target_m
-        };
-        let carry = carry_to_flag(clubs[index]);
-        if carry.is_nan() {
-            return clubs[index];
-        }
-        let toward_shorter = carry >= needed;
-        for _ in 0..SEARCH_STEPS {
-            let Some(next) = index.checked_add_signed(if toward_shorter { 1 } else { -1 }) else {
-                break;
-            };
-            let Some(&club) = clubs.get(next) else { break };
-            let carry = carry_to_flag(club);
-            if carry.is_nan() || (toward_shorter && carry < needed) {
-                break;
-            }
-            index = next;
-            if !toward_shorter && carry >= needed {
-                break;
-            }
-        }
-        clubs[index]
     }
 }
 

@@ -11,7 +11,6 @@ use crate::corpus::rules::point_value;
 
 const HOLE_POSITION_STEPS: Real = 8.0 * f32::EPSILON as Real;
 const STROKE_POSITION_M: Real = 0.05;
-const STROKE_CARRY_M: Real = 0.1;
 
 fn same_option(offered: &Action, played: &Action) -> bool {
     match (offered, played) {
@@ -74,45 +73,9 @@ fn check_address(
         return Err(format!("{id}: preview must report finite carry or roll").into());
     }
 
-    let needed = 0.95 * flat(cup - hole.ball_lie().ok_or("missing address ball")?.spot).length();
-    let clubs = ClubId::ALL
-        .get(ClubId::Wood3 as usize..=ClubId::LobWedge as usize)
-        .ok_or("club bag has no woods through wedges")?;
-    let carry = |club| {
-        hole.preview(&choice(club))
-            .map(|preview| preview.carry_to_target_m)
-    };
-    let mut neighbouring_club = false;
-    if !hole.prompt().from_last_spot() && needed >= 0.95 * 35.0 && clubs.contains(&result.club) {
-        for (index, &threshold_club) in clubs.iter().enumerate() {
-            let threshold_carry = carry(threshold_club)?;
-            if (threshold_carry - needed).abs() <= STROKE_CARRY_M {
-                let neighbour_index = if index == 0 { 1 } else { index - 1 };
-                let &neighbour = clubs
-                    .get(neighbour_index)
-                    .ok_or("missing neighbouring club")?;
-                let neighbour_carry = carry(neighbour)?;
-                println!(
-                    "{id}: wanted {needed:.6} m, {} {threshold_carry:.6} m, {} {neighbour_carry:.6} m",
-                    threshold_club.name(),
-                    neighbour.name()
-                );
-                let pair = [threshold_club, neighbour];
-                neighbouring_club |= index > 0
-                    && neighbour_carry >= needed - STROKE_CARRY_M
-                    && pair.contains(&club)
-                    && pair.contains(&result.club);
-            }
-        }
-    }
-    let actual_club = if neighbouring_club && !drift {
-        club
-    } else {
-        result.club
-    };
     Ok((
         snapshot(club, reference_aim),
-        snapshot(actual_club, actual_aim),
+        snapshot(result.club, actual_aim),
     ))
 }
 

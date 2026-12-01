@@ -1,6 +1,6 @@
 # 0008. An unported part of the reference is a counted refusal
 
-- Status: Accepted
+- Status: Superseded by [0013](0013-the-hole-takes-up-the-caddie-s-plan-on-arrival.md), except the amendment on a test's own sampler, which stands
 - Date: 2026-11-29
 
 ## Context

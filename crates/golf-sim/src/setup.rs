@@ -18,12 +18,39 @@ use golf_sim_swing::spec::StrikeMode;
 
 use crate::records::hole::Fields;
 
+/// The caddie level: how much the player is told. The discriminant is the code of
+/// `PlaySetting::InfoMode`, so Caddie and Tour keep the codes they had before Easy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Mode {
+    /// A caddie's advice from his read and the player's yardage chart.
     #[default]
     Caddie,
+    /// No caddie.
     Tour,
+    /// The caddie plans each stroke through the physics.
+    Easy,
+}
+
+impl Mode {
+    /// In the order of the core's codes, as `PlaySetting::InfoMode` and `info_mode` number them.
+    pub const CODES: [Self; 3] = [Self::Caddie, Self::Tour, Self::Easy];
+    /// In the reference's order of `info_level`, which numbers the levels by how much they tell.
+    pub const LEVELS: [Self; 3] = [Self::Easy, Self::Caddie, Self::Tour];
+
+    /// The reference's `info_level` code.
+    pub fn level(self) -> i64 {
+        match self {
+            Self::Easy => 0,
+            Self::Caddie => 1,
+            Self::Tour => 2,
+        }
+    }
+
+    /// True at the levels with a caddie, who plans each stroke: Easy and Caddie.
+    pub fn has_caddie(self) -> bool {
+        self != Self::Tour
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,13 +103,13 @@ impl Default for PlaySettings {
 impl PlaySettings {
     pub fn window_scale(self) -> Real {
         match self.info_mode {
-            Mode::Caddie => 1.2,
+            Mode::Easy | Mode::Caddie => 1.2,
             Mode::Tour => 1.0,
         }
     }
 
     pub fn shows_slopes(self) -> bool {
-        self.info_mode == Mode::Caddie || self.tour_slopes
+        self.info_mode != Mode::Tour || self.tour_slopes
     }
 
     pub fn assists(self) -> Assists {
@@ -107,7 +134,7 @@ impl PlaySettings {
                 self.strike_variant = variant;
             }
             PlaySetting::InfoMode => {
-                let Some(mode) = enum_choice(value, [Mode::Caddie, Mode::Tour]) else {
+                let Some(mode) = enum_choice(value, Mode::CODES) else {
                     return false;
                 };
                 self.info_mode = mode;
@@ -119,10 +146,17 @@ impl PlaySettings {
         true
     }
 
+    /// Caddie and Tour are written as `info_mode`, which every earlier reader reads. Easy is
+    /// written as the reference's `info_level`, because the reference reads an `info_mode` it does
+    /// not know as Caddie.
     pub fn to_dict(self) -> Dict {
+        let level = match self.info_mode {
+            Mode::Easy => ("info_level", self.info_mode.level().into()),
+            mode => ("info_mode", (mode as i64).into()),
+        };
         dictionary([
             ("strike_variant", (self.strike_variant as i64).into()),
-            ("info_mode", (self.info_mode as i64).into()),
+            level,
             ("pace", self.pace.into()),
             ("tour_slopes", Variant::Bool(self.tour_slopes)),
             ("hole_overview", Variant::Bool(self.hole_overview)),
@@ -141,11 +175,19 @@ impl PlaySettings {
                 settings.apply(setting, value);
             }
         }
+        // The reference's own files name the level `info_level`, in its order of levels.
+        if let Some(mode) = dict
+            .get("info_level")
+            .and_then(number)
+            .and_then(|code| enum_choice(code, Mode::LEVELS))
+        {
+            settings.info_mode = mode;
+        }
         settings
     }
 }
 
-fn enum_choice<T: Copy>(value: Real, choices: [T; 2]) -> Option<T> {
+fn enum_choice<T: Copy, const N: usize>(value: Real, choices: [T; N]) -> Option<T> {
     usize::try_from(value as i64)
         .ok()
         .and_then(|index| choices.get(index).copied())

@@ -6,38 +6,31 @@ use golf_sim::{
     observe::stock_carry_reading,
     setup::{HoleSetup, Mode},
 };
-use golf_sim_base::{ClubId, Seed, Surface, Vec3};
+use golf_sim_base::{ClubId, Seed, Surface, Vec3, variant::Variant};
 use golf_sim_conditions::lies::{AddressLie, BallLie, Sit};
 use golf_sim_course::course::Course;
 use golf_sim_stroke::{address::Address, delivery::DeliveryInput, stroke::StrokeInput};
-use golf_sim_testkit::{
-    corpus::{FixtureRun, hole::check_last_stroke},
-    reference_records::{CADDIE_INFO_REFUSAL, EASY_INFO_REFUSAL},
-};
+use golf_sim_testkit::corpus::{FixtureRun, hole::check_last_stroke};
 
 #[test]
 fn reference_observation() {
-    // The Caddie plays' addresses, refused until the caddie read and yardage chart are ported.
-    const CADDIE_VIEWS: usize = 61;
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/hole/observe/fixture.bin");
     let fixture = FixtureRun::read(&path, Some("hole"), &[]).unwrap();
+    // The plays at every information level are recorded, so the check compares the caddie's plans.
+    for level in ["/easy/", "/caddie/", "/tour/"] {
+        assert!(
+            fixture.cases().any(|case| case
+                .get("id")
+                .and_then(Variant::as_str)
+                .is_some_and(|id| id.contains(level))),
+            "{level}"
+        );
+    }
     let case_count = fixture.cases().len();
     let report = fixture.check().unwrap();
-    assert_eq!(
-        report.checked + report.skipped.len() + report.refused.len(),
-        case_count
-    );
-    let unported = |reason| {
-        report
-            .refused
-            .iter()
-            .filter(|refusal| refusal.is_unported() && refusal.reason == reason)
-            .count()
-    };
-    assert_eq!(report.refused.len(), 51 + CADDIE_VIEWS, "{report}");
-    assert_eq!(unported(EASY_INFO_REFUSAL), 51, "{report}");
-    assert_eq!(unported(CADDIE_INFO_REFUSAL), CADDIE_VIEWS, "{report}");
+    assert_eq!(report.checked, case_count, "{report}");
+    assert!(report.refused.is_empty(), "{report}");
     assert!(report.skipped.is_empty(), "{report}");
     assert!(report.discrete.is_empty(), "{report}");
     print!("{report}");

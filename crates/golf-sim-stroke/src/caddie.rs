@@ -282,7 +282,8 @@ fn is_zero_approx(value: Real) -> bool {
     value.abs() < CMP_EPSILON
 }
 
-pub(crate) fn is_equal_approx(a: Real, b: Real) -> bool {
+/// Godot's `is_equal_approx`, which the reference compares its plan targets with.
+pub fn is_equal_approx(a: Real, b: Real) -> bool {
     a == b || (a - b).abs() < (CMP_EPSILON * a.abs()).max(CMP_EPSILON)
 }
 

@@ -23,7 +23,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 type Point = [Real; 3];
 
@@ -81,7 +81,7 @@ wire_enum!(
     Place,
     Done
 );
-wire_enum!(WireMode, "Mode", Caddie, Tour);
+wire_enum!(WireMode, "Mode", Caddie, Tour, Easy);
 wire_enum!(WireEnd, "End", AtRest, Holed, InWater, TimedOut);
 wire_enum!(WireAloft, "Aloft", Same, More, Less);
 

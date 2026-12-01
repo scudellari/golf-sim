@@ -11,10 +11,7 @@ use golf_sim::{
         digest::sha256_hex,
         variant::{self, Variant},
     },
-    course::course::Course,
-    hole::Hole,
     records::hole::{Entry, HoleRecord, decode_envelope},
-    setup::Mode,
 };
 use golf_sim_testkit::items::hole::{masked_record_bytes, record_for_current_build};
 use serde_json::{Value, json};
@@ -215,26 +212,9 @@ fn transcript(name: &str, args: &[&str]) -> (String, Vec<u8>) {
     let bytes = fs::read(dir.0.join(format!("target/c27-{name}.rec"))).unwrap();
     assert_eq!(actual.lines().count(), expected.lines().count(), "{name}");
     for (index, (received, expected)) in actual.lines().zip(expected.lines()).enumerate() {
-        if name == "profile" && index == 3 {
-            assert_rough_preview(received, expected, &bytes);
-        } else {
-            assert_eq!(received, expected, "{name} reply {}", index + 1);
-        }
+        assert_eq!(received, expected, "{name} reply {}", index + 1);
     }
     (actual, bytes)
-}
-
-fn assert_rough_preview(received: &str, expected: &str, record: &[u8]) {
-    let course = Course::open(&data().join("courses/test-course")).unwrap();
-    let hole = Hole::resume(course, record).unwrap();
-    let preview = hole.observe(Mode::Caddie).address.unwrap().preview.unwrap();
-    let mut reference: Value = serde_json::from_str(expected).unwrap();
-    assert_eq!(reference["id"], "after");
-    assert_eq!(reference["ok"]["ball"]["lie"], "rough");
-    // The snapshot's preview predates the mown-rough contact model.
-    reference["ok"]["address"]["preview"] =
-        serde_json::from_str(&serde_json::to_string(&preview).unwrap()).unwrap();
-    assert_eq!(serde_json::from_str::<Value>(received).unwrap(), reference);
 }
 
 fn parse_lines(text: &str) -> Vec<Value> {

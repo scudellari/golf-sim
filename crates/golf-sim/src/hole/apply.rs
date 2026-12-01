@@ -147,6 +147,7 @@ impl Hole {
             }
         };
         self.record.entries.push(entry);
+        self.arrive();
         Ok(Step { stroke })
     }
 
@@ -220,6 +221,7 @@ impl Hole {
         entry.facts.lie = lie;
         self.clock_s = clock_s;
         self.attempt += 1;
+        self.read_stock(entry.facts.club_id, entry.facts.address.clone());
         self.last_lie = self.ball_lie;
         self.rest_lie = lie;
         self.follow(rules);

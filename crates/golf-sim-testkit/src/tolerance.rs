@@ -1032,9 +1032,6 @@ pub(crate) enum CaseOutcome {
         change: String,
     },
     Refused(String),
-    /// A case the core cannot run until a named part of the reference is ported. It is listed
-    /// and counted, and does not count against the refusal limit.
-    Unported(&'static str),
     ModifiedCourse {
         course: String,
         revision: String,
@@ -1064,7 +1061,6 @@ pub struct CaseRefusal {
 #[derive(Clone, Debug, PartialEq)]
 enum RefusalKind {
     Other,
-    Unported,
     ModifiedCourse { revision: String },
     TestSampler,
 }
@@ -1075,14 +1071,6 @@ impl CaseRefusal {
             id: id.into(),
             reason,
             kind: RefusalKind::Other,
-        }
-    }
-
-    fn unported(id: &str, reason: &str) -> Self {
-        Self {
-            id: id.into(),
-            reason: reason.into(),
-            kind: RefusalKind::Unported,
         }
     }
 
@@ -1101,16 +1089,10 @@ impl CaseRefusal {
             kind: RefusalKind::ModifiedCourse { revision },
         }
     }
-
-    /// Whether the case waits on a named part of the reference that is not ported yet.
-    pub fn is_unported(&self) -> bool {
-        self.kind == RefusalKind::Unported
-    }
 }
 
 fn write_refusals(f: &mut fmt::Formatter<'_>, refused: &[CaseRefusal]) -> fmt::Result {
     let mut revisions = BTreeMap::new();
-    let mut unported = BTreeMap::new();
     let mut test_samplers = BTreeMap::new();
     for refusal in refused {
         writeln!(f, "{refusal}")?;
@@ -1118,16 +1100,12 @@ fn write_refusals(f: &mut fmt::Formatter<'_>, refused: &[CaseRefusal]) -> fmt::R
             RefusalKind::ModifiedCourse { revision } => {
                 *revisions.entry((&refusal.reason, revision)).or_insert(0) += 1;
             }
-            RefusalKind::Unported => *unported.entry(&refusal.reason).or_insert(0) += 1,
             RefusalKind::TestSampler => *test_samplers.entry(&refusal.reason).or_insert(0) += 1,
             RefusalKind::Other => {}
         }
     }
     for ((reason, revision), count) in revisions {
         writeln!(f, "{reason}, revision {revision:?}: {count} cases")?;
-    }
-    for (reason, count) in unported {
-        writeln!(f, "unported, {reason}: {count} cases")?;
     }
     for (reason, count) in test_samplers {
         writeln!(f, "a reference test's own sampler, {reason}: {count} cases")?;
@@ -1364,12 +1342,6 @@ impl Fixture {
                     report.refused.push(CaseRefusal::other(case.id(), reason));
                     continue;
                 }
-                CaseOutcome::Unported(reason) => {
-                    report
-                        .refused
-                        .push(CaseRefusal::unported(case.id(), reason));
-                    continue;
-                }
                 CaseOutcome::ModifiedCourse { course, revision } => {
                     report
                         .refused
@@ -1549,12 +1521,6 @@ impl Fixture {
                     report.refused.push(CaseRefusal::other(case.id(), reason));
                     continue;
                 }
-                Ok(CaseOutcome::Unported(reason)) => {
-                    report
-                        .refused
-                        .push(CaseRefusal::unported(case.id(), reason));
-                    continue;
-                }
                 Ok(CaseOutcome::ModifiedCourse { course, revision }) => {
                     report
                         .refused
@@ -1668,9 +1634,7 @@ mod refusal_tests {
                         course: "synthetic".into(),
                         revision: if ran == 4 { "another" } else { "revision" }.into(),
                     }
-                } else if ran <= 7 {
-                    CaseOutcome::Unported("unported shot plan")
-                } else if ran <= 9 {
+                } else if ran <= 6 {
                     CaseOutcome::TestSampler("unsupported ground sampler \"test_sampler\"".into())
                 } else {
                     Variant::Bool(true).into()
@@ -1685,8 +1649,6 @@ mod refusal_tests {
             assert!(printed.contains("refused case \"0\": unsupported air sampler"));
             assert!(printed.contains("modified copy of synthetic, revision \"revision\": 2 cases"));
             assert!(printed.contains("modified copy of synthetic, revision \"another\": 1 cases"));
-            assert!(printed.contains("refused case \"4\": unported shot plan"));
-            assert!(printed.contains("unported, unported shot plan: 3 cases"));
             assert!(printed.contains(
                 "a reference test's own sampler, unsupported ground sampler \"test_sampler\": 2 cases"
             ));

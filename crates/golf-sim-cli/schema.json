@@ -9,7 +9,7 @@
       "$ref": "#/$defs/Reply"
     }
   ],
-  "protocol": 1,
+  "protocol": 2,
   "$defs": {
     "Acted": {
       "type": "object",
@@ -659,7 +659,8 @@
       "type": "string",
       "enum": [
         "caddie",
-        "tour"
+        "tour",
+        "easy"
       ]
     },
     "Observed": {
@@ -838,6 +839,7 @@
       ]
     },
     "PreviewReading": {
+      "description": "The nominal stroke the session previews at Easy and Caddie, as the reference's session keeps\nit at both levels. What each level shows the player is `shown_plays_like_m`, and at Easy the\nnominal carry and roll; the rest is the preview itself.",
       "type": "object",
       "properties": {
         "aloft": {
@@ -860,15 +862,8 @@
           ],
           "format": "double"
         },
-        "displayed_plays_like_yd": {
-          "description": "The Caddie's nearest-five-yard read when the adjustment is noticeable.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
-        },
         "nominal_carry": {
+          "description": "Easy's carry in the day's air: to the target's height, or to the ball's without a target.",
           "anyOf": [
             {
               "$ref": "#/$defs/Distance"
@@ -879,6 +874,7 @@
           ]
         },
         "nominal_roll": {
+          "description": "Easy's roll for a stroke that does not fly.",
           "anyOf": [
             {
               "$ref": "#/$defs/Distance"
@@ -889,6 +885,7 @@
           ]
         },
         "plays_like_m": {
+          "description": "The nominal stroke's plays-like distance: the distance scaled by its carry in still\nstandard air over its carry in the day's air.",
           "type": [
             "number",
             "null"
@@ -906,6 +903,14 @@
             "maxItems": 3,
             "minItems": 3
           }
+        },
+        "shown_plays_like_m": {
+          "description": "The plays-like distance the player is shown. Easy shows the nominal stroke's, unrounded,\nwhen it differs from the distance by half a metre or more. Caddie shows the caddie's read\nwhen it moves the distance.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         },
         "wind_aloft_mps": {
           "type": "array",

@@ -62,7 +62,7 @@ A skill profile presses a real swing meter with seeded errors in a person's unit
 ```text
 $ golf play --course testdata/courses/test-course --hole 1 --day constant --seed 7 --mode caddie
 > {"id":1,"op":"observe"}
-< {"id":1,"ok":{"protocol":1,"prompt":{"play":{}},"hole":{"number":1,"par":4},"ball":{"spot":[12.5,301.2,-8.1],"lie":"tee"},
+< {"id":1,"ok":{"protocol":2,"prompt":{"play":{}},"hole":{"number":1,"par":4},"ball":{"spot":[12.5,301.2,-8.1],"lie":"tee"},
    "to_cup_m":351.7,"strokes":0,"wind":{"felt_mps":3.1,"from_deg":245.0},"advice":{"club":"driver"}}}
 > {"id":2,"op":"preview","stroke":{"club":"driver","aim_at":[402.0,-88.5]}}
 < {"id":2,"ok":{"carry_m":228.4,"plays_like_m":236.0,"wind_aloft":"more","roll_m":19.2}}
@@ -301,7 +301,7 @@ The earlier implementation computes vectors in single precision and takes its tr
 
 These are starting values. A unit may tighten its layer's row when its drift report shows room. Widening a row needs a drift report that shows the difference comes from precision, posted with the change.
 
-A case the core cannot run is refused with its reason, and a fixture fails when its refusals pass 1% of its cases. Two kinds do not count against that limit: a case on a modified copy of a course, and a case that needs a part of the reference the core has not ported, such as the physics shot plan behind every Easy hole play. The report lists each one and counts them by reason, and the fixture's tests pin those counts. [ADR 0008](../adr/0008-an-unported-reference-area-is-a-counted-refusal.md) records why.
+A case the core cannot run is refused with its reason, and a fixture fails when its refusals pass 1% of its cases. Two kinds do not count against that limit: a case on a modified copy of a course, and a case recorded on a sampler that a reference test defines for itself. The report lists each one and counts them by reason. [ADR 0008](../adr/0008-an-unported-reference-area-is-a-counted-refusal.md) records why. The hole fixtures compare every play at all three information levels, Easy, Caddie and Tour: the hole takes up the caddie's plan as the golfer arrives at the ball ([ADR 0013](../adr/0013-the-hole-takes-up-the-caddie-s-plan-on-arrival.md)).
 
 A discrete difference comes from a threshold: a putt that dies on the lip in one implementation drops in the other. The comparison of a hole stops at the first stroke whose discrete result differs, and the test lists it. Traces of the console compare every stamp, discrete fields exactly, until such a stroke.
 

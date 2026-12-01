@@ -17,6 +17,7 @@ use golf_sim_rules::rulings::{ReliefOption, Status};
 use golf_sim_stroke::{
     address::Address,
     bag::{self, Group},
+    caddie::{self, CaddieRead, Term},
     delivery::DeliveryInput,
     results::{Aloft, End, Preview, StrikeQuality, StrokeResult},
     stroke::{self, StrokeInput},
@@ -31,7 +32,8 @@ use crate::{
     setup::Mode,
 };
 
-const PLAYS_LIKE_STEP_M: Real = 5.0 * YARD;
+/// Easy shows no plays-like distance within this much of the distance itself.
+const EXACT_PLAYS_LIKE_M: Real = 0.5;
 const PUTTING_DISTANCE_M: Real = 12.0;
 const LANDING_SHORT_OF_FLAG_M: Real = 25.0;
 const WIND_HEIGHTS_M: [Real; 6] = [0.01, 0.03, 0.06, 0.15, 0.4, 1.0];
@@ -50,7 +52,7 @@ macro_rules! wire_enum {
     };
 }
 
-wire_enum!(WireMode, "Mode", Caddie, Tour);
+wire_enum!(WireMode, "Mode", Caddie, Tour, Easy);
 wire_enum!(
     WirePrompt,
     "PromptKind",
@@ -132,7 +134,7 @@ pub struct Observation {
     pub ball: Option<LieReading>,
     pub to_flag: Option<Distance>,
     pub to_cup: Option<Distance>,
-    /// The rangefinder aimed at the flag. Only Caddie mode displays the rise.
+    /// The rangefinder aimed at the flag. Only the levels with a caddie display the rise.
     pub flag_rise_m: Option<Real>,
     pub wind: Option<Wind>,
     pub address: Option<AddressReading>,
@@ -275,14 +277,23 @@ pub struct Stance {
     pub club_entry_surface: Surface,
 }
 
+/// The nominal stroke the session previews at Easy and Caddie, as the reference's session keeps
+/// it at both levels. What each level shows the player is `shown_plays_like_m`, and at Easy the
+/// nominal carry and roll; the rest is the preview itself.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PreviewReading {
+    /// The nominal stroke's plays-like distance: the distance scaled by its carry in still
+    /// standard air over its carry in the day's air.
     pub plays_like_m: Option<Real>,
-    /// The Caddie's nearest-five-yard read when the adjustment is noticeable.
-    pub displayed_plays_like_yd: Option<i64>,
+    /// The plays-like distance the player is shown. Easy shows the nominal stroke's, unrounded,
+    /// when it differs from the distance by half a metre or more. Caddie shows the caddie's read
+    /// when it moves the distance.
+    pub shown_plays_like_m: Option<Real>,
     pub carry: Option<Distance>,
     pub carry_to_target_m: Option<Real>,
+    /// Easy's carry in the day's air: to the target's height, or to the ball's without a target.
     pub nominal_carry: Option<Distance>,
+    /// Easy's roll for a stroke that does not fly.
     pub nominal_roll: Option<Distance>,
     pub putt_line: Vec<Point>,
     #[serde(with = "WireAloft")]
@@ -374,6 +385,13 @@ pub struct ShotReport {
 /// Observe a hole without changing its prompt, records, or simulation state.
 /// This uses the current ball and the address the hole would hand to a player.
 pub fn observe(hole: &Hole, mode: Mode) -> Observation {
+    let at_mode;
+    let hole = if hole.record().setup.settings.info_mode == mode {
+        hole
+    } else {
+        at_mode = hole.in_mode(mode);
+        &at_mode
+    };
     let setup = &hole.record().setup;
     let course = hole.course();
     let layout = course.hole(setup.hole).expect("checked hole");
@@ -381,7 +399,7 @@ pub fn observe(hole: &Hole, mode: Mode) -> Observation {
     let cup = world.cup_position().expect("checked cup");
     let prompt = hole.prompt();
     let ball = hole.ball_lie();
-    let caddie = mode == Mode::Caddie;
+    let caddie = mode.has_caddie();
     let to_flag = ball.map(|ball| {
         let distance = horizontal(cup - ball.spot).length();
         Distance::new(distance, distance < PUTTING_DISTANCE_M)
@@ -391,17 +409,23 @@ pub fn observe(hole: &Hole, mode: Mode) -> Observation {
     let to_cup = to_flag
         .zip(rise)
         .map(|(flat, rise)| Distance::new(Vec2::new(flat.exact_m, rise).length(), false));
-    let address = hole.advice_in(mode).zip(ball).map(|(advice, ball)| {
-        let previous = hole
-            .last_address()
-            .filter(|facts| facts.club_id == advice.club);
-        let restored = previous.filter(|_| prompt.from_last_spot());
-        let aim = restored.map_or(advice.first_aim, |facts| facts.aim);
-        let fitted = previous.map_or_else(
-            || Address::stock(advice.club),
-            |facts| facts.address.clone(),
-        );
+    let address = hole.advice().zip(ball).map(|(advice, ball)| {
         let club = advice.club;
+        let previous = hole.last_address().filter(|facts| facts.club_id == club);
+        // The golfer takes up the plan's setup, unless he plays the last stroke again.
+        let in_hand = hole.plan_line().filter(|_| !prompt.from_last_spot());
+        let (aim, target, fitted) = match in_hand {
+            Some((plan, aim, target)) => (aim, target, plan.address.clone()),
+            None => {
+                let restored = previous.filter(|_| prompt.from_last_spot());
+                (
+                    restored.map_or(advice.first_aim, |facts| facts.aim),
+                    cup,
+                    previous.map_or_else(|| Address::stock(club), |facts| facts.address.clone()),
+                )
+            }
+        };
+        let stock_teed = hole.stock_teed(club, &fitted);
         let lie = world.address_lie(ball, &fitted.footprint(club), aim);
         let input = StrokeInput::new(
             DeliveryInput {
@@ -412,13 +436,9 @@ pub fn observe(hole: &Hole, mode: Mode) -> Observation {
             },
             aim,
         );
-        address_reading(
-            &world,
-            input,
-            cup,
-            caddie,
-            hole.last_address_lie().is_teed(),
-        )
+        let read = (mode == Mode::Caddie)
+            .then(|| caddie::read(&world, &ball, aim, target, &Term::ALL, None));
+        address_reading(&world, input, cup, target, mode, read.as_ref(), stock_teed)
     });
     let green = ball
         .filter(|ball| prompt.kind == PromptKind::Play && ball.surface == Surface::Green)
@@ -581,7 +601,9 @@ fn address_reading(
     world: &World<'_>,
     input: StrokeInput,
     cup: Vec3,
-    caddie: bool,
+    target: Vec3,
+    mode: Mode,
+    read: Option<&CaddieRead>,
     stock_teed: bool,
 ) -> AddressReading {
     let lie = input.delivery.lie;
@@ -589,12 +611,12 @@ fn address_reading(
     let club = input.delivery.club;
     let aim = input.aim;
     let putting = club == ClubId::Putter;
-    let preview = caddie.then(|| {
-        let mut preview = stroke::preview(&input, world, Some(cup), None);
+    let preview = mode.has_caddie().then(|| {
+        let mut preview = stroke::preview(&input, world, Some(target), None);
         if !putting {
             preview.putt_line.clear();
         }
-        preview_reading(preview)
+        preview_reading(preview, mode, read)
     });
     // The reference keeps its stock carry until the club or the address changes, and both carry
     // over from the last stroke, so a carry first read on the tee stays teed.
@@ -653,30 +675,29 @@ fn finite(value: Real) -> Option<Real> {
     value.is_finite().then_some(value)
 }
 
-fn preview_reading(preview: Preview) -> PreviewReading {
+fn preview_reading(preview: Preview, mode: Mode, read: Option<&CaddieRead>) -> PreviewReading {
     let plays_like_m = finite(preview.plays_like_m);
     let carry = finite(preview.carry_m).map(|m| Distance::new(m, false));
-    let displayed_plays_like_yd = plays_like_m
-        .filter(|m| (m - preview.target_distance_m).abs() >= 0.5 * PLAYS_LIKE_STEP_M)
-        .map(|m| (m / PLAYS_LIKE_STEP_M).round() as i64 * 5);
-    let nominal_carry = carry.map(|carry| {
-        let metres = match (finite(preview.target_distance_m), plays_like_m) {
-            (None, _) => carry.exact_m,
-            (Some(_), None) => (carry.exact_m / PLAYS_LIKE_STEP_M).round() * PLAYS_LIKE_STEP_M,
-            (Some(target), Some(plays)) => {
-                let read = displayed_plays_like_yd.map_or(target, |yards| yards as Real * YARD);
-                preview.carry_to_target_m * plays / read
-            }
-        };
-        Distance::new(metres, false)
-    });
+    let easy = mode == Mode::Easy;
+    let shown_plays_like_m = if easy {
+        plays_like_m.filter(|m| (m - preview.target_distance_m).abs() >= EXACT_PLAYS_LIKE_M)
+    } else {
+        read.filter(|read| read.adjusts())
+            .map(|read| read.plays_like_m)
+    };
+    let nominal_carry = finite(preview.carry_to_target_m)
+        .or(carry.map(|carry| carry.exact_m))
+        .filter(|_| easy)
+        .map(|m| Distance::new(m, false));
     PreviewReading {
         plays_like_m,
-        displayed_plays_like_yd,
+        shown_plays_like_m,
         carry,
         carry_to_target_m: finite(preview.carry_to_target_m),
         nominal_carry,
-        nominal_roll: finite(preview.roll_m).map(|m| Distance::new(m, true)),
+        nominal_roll: finite(preview.roll_m)
+            .filter(|_| easy)
+            .map(|m| Distance::new(m, true)),
         putt_line: preview.putt_line.into_iter().map(point).collect(),
         aloft: preview.aloft,
         wind_aloft_mps: point(preview.wind_aloft_mps),

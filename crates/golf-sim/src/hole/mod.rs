@@ -5,17 +5,24 @@ mod apply;
 pub mod prompt;
 pub mod relief_ground;
 
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+};
 
 use golf_sim_base::{
-    Error, Real, Vec3,
+    ClubId, Error, PromptKind, Real, Vec3,
     trace::{NoProbe, Trace},
 };
 use golf_sim_conditions::{lies::BallLie, world::World};
 use golf_sim_course::course::Course;
 use golf_sim_rules::{rulings::HoleRules, transitions};
 use golf_sim_stroke::{
+    address::Address,
+    caddie::{self, Escape},
+    chart::Chart,
     delivery::DeliveryInput,
+    plan::{self, Ask, ShotPlan},
     results::StrokeResult,
     stroke::{self, StrokeInput},
 };
@@ -46,6 +53,42 @@ pub struct Hole {
     original_lie: Option<BallLie>,
     trace_limit: usize,
     traces: VecDeque<Trace>,
+    /// The Caddie level's yardage chart: the marks the caddie has read so far. Each row is a pure
+    /// function of its club and setup, so the chart saves work and changes no plan.
+    chart: Chart,
+    /// The caddie's plan in hand, taken up as the golfer arrives.
+    in_hand: Option<InHand>,
+    /// The club and setup the stock carry was last read for.
+    stock: StockRead,
+}
+
+/// The club the reference's golfer holds before the first stroke.
+pub(super) const FIRST_CLUB: ClubId = ClubId::Iron7;
+/// A picked point closer to the ball than this gives no line to plan along.
+const MIN_AIM_POINT_M: Real = 0.5;
+
+/// A plan taken up: the caddie's shot, the line it is played along, the point it is read to, and
+/// the spot it was planned from.
+#[derive(Clone, Debug)]
+struct InHand {
+    shot: ShotPlan,
+    aim: Vec3,
+    target: Vec3,
+    spot: Vec3,
+}
+
+/// The club and setup the stock carry was last read for, and whether from a teed ball.
+#[derive(Clone, Debug)]
+struct StockRead {
+    club: ClubId,
+    address: Address,
+    teed: bool,
+}
+
+fn same_point(a: Vec3, b: Vec3) -> bool {
+    caddie::is_equal_approx(a.x, b.x)
+        && caddie::is_equal_approx(a.y, b.y)
+        && caddie::is_equal_approx(a.z, b.z)
 }
 
 impl Hole {
@@ -82,7 +125,7 @@ impl Hole {
         let world = setup.world(&course, clock_s).expect("checked course");
         let ball_lie = world.settle(tee.position, setup.seed.derive("tee"), &mut NoProbe);
         let rules = transitions::start_hole(ball_lie.spot).rules;
-        Ok(Self {
+        let mut hole = Self {
             course,
             record,
             rules,
@@ -94,7 +137,143 @@ impl Hole {
             original_lie: None,
             trace_limit: 0,
             traces: VecDeque::new(),
-        })
+            chart: Chart::default(),
+            in_hand: None,
+            stock: StockRead {
+                club: FIRST_CLUB,
+                address: Address::stock(FIRST_CLUB),
+                teed: ball_lie.is_teed(),
+            },
+        };
+        hole.arrive();
+        Ok(hole)
+    }
+
+    /// The caddie's plan for the stroke at address: at Easy and Caddie, to the cup as the golfer
+    /// arrives, or to the point last passed to [`Hole::plan_to`]. A stroke played again from the
+    /// spot of the last one keeps the plan made there, though the golfer holds the club and setup
+    /// he played. None at Tour and away from address.
+    pub fn plan(&self) -> Option<&ShotPlan> {
+        self.plan_line().map(|(plan, _, _)| plan)
+    }
+
+    /// The plan in hand, the line it is played along, and the point the golfer reads it to.
+    pub(crate) fn plan_line(&self) -> Option<(&ShotPlan, Vec3, Vec3)> {
+        (self.prompt().kind == PromptKind::Play)
+            .then_some(self.in_hand.as_ref())
+            .flatten()
+            .map(|hand| (&hand.shot, hand.aim, hand.target))
+    }
+
+    /// Asks the caddie for the stroke that rests at `target`, along the line to it, and takes the
+    /// plan up in place of the one in hand, as a player who points at the target does. The caddie
+    /// does not choose a hack-out's ground then. Returns None away from address, at Tour, and for
+    /// a point within `MIN_AIM_POINT_M` of the ball, and then keeps the plan in hand.
+    pub fn plan_to(&mut self, target: Vec3) -> Option<&ShotPlan> {
+        let to = Vec3::new(
+            target.x - self.ball_lie.spot.x,
+            0.0,
+            target.z - self.ball_lie.spot.z,
+        );
+        if !target.is_finite() || !to.is_finite() || to.length() < MIN_AIM_POINT_M {
+            return None;
+        }
+        let shot = self.caddie_plan(to.normalized(), target, false)?;
+        self.take_up(shot, to.normalized(), target);
+        self.plan()
+    }
+
+    /// Readies the hole as the golfer arrives at address, as the reference's session does when it
+    /// enters a prompt to play. A stroke played again holds the club and setup it replays, and
+    /// keeps the plan in hand if the ball has not moved. Otherwise the golfer takes the putter on
+    /// the green or the driver on a long hole's tee, and at Easy and Caddie takes up the caddie's
+    /// plan to the cup along the first aim.
+    fn arrive(&mut self) {
+        if self.prompt().kind != PromptKind::Play {
+            return;
+        }
+        let spot = self.ball_lie.spot;
+        if self
+            .in_hand
+            .as_ref()
+            .is_some_and(|hand| !same_point(hand.spot, spot))
+        {
+            self.in_hand = None;
+        }
+        if self.prompt().from_last_spot() {
+            return;
+        }
+        let world = self.world_at(self.clock_s);
+        let cup = world.cup_position().expect("checked cup");
+        let handed = self.handed_club(cup);
+        if handed != self.previous_club().unwrap_or(FIRST_CLUB) {
+            self.read_stock(handed, Address::stock(handed));
+        }
+        let aim = self.first_aim(cup);
+        if let Some(shot) = self.caddie_plan(aim, cup, true) {
+            self.take_up(shot, aim, cup);
+        }
+    }
+
+    /// Takes up `shot`, asked along `aim` to `target`. A hack-out is played along the line to the
+    /// ground it goes to and read to that ground, as the reference's golfer turns and points
+    /// there.
+    fn take_up(&mut self, shot: ShotPlan, aim: Vec3, target: Vec3) {
+        let spot = self.ball_lie.spot;
+        let to = Vec3::new(shot.target.x - spot.x, 0.0, shot.target.z - spot.z);
+        let (aim, target) =
+            if shot.escape != Escape::None && !same_point(shot.target, target) && to.length() > 0.0
+            {
+                (to.normalized(), shot.target)
+            } else {
+                (aim, target)
+            };
+        self.read_stock(shot.club, shot.address.clone());
+        self.in_hand = Some(InHand {
+            shot,
+            aim,
+            target,
+            spot,
+        });
+    }
+
+    /// Reads the stock carry again for a club and setup the golfer did not hold, from the lie in
+    /// play, as the reference keeps its stock carry until the club or the setup changes.
+    pub(super) fn read_stock(&mut self, club: ClubId, address: Address) {
+        if club != self.stock.club || !address.same_as(&self.stock.address) {
+            self.stock = StockRead {
+                club,
+                address,
+                teed: self.ball_lie.is_teed(),
+            };
+        }
+    }
+
+    /// Whether the stock carry of `club` and `address` is read from a teed ball.
+    pub(crate) fn stock_teed(&self, club: ClubId, address: &Address) -> bool {
+        if club == self.stock.club && address.same_as(&self.stock.address) {
+            self.stock.teed
+        } else {
+            self.ball_lie.is_teed()
+        }
+    }
+
+    fn caddie_plan(&mut self, aim: Vec3, target: Vec3, choose_way_out: bool) -> Option<ShotPlan> {
+        let world = self.record.setup.world(&self.course, self.clock_s)?;
+        let ask = Ask {
+            world: &world,
+            lie: self.ball_lie,
+            aim,
+            target,
+            stocks: BTreeMap::new(),
+            shots: BTreeMap::new(),
+            choose_way_out,
+        };
+        match self.record.setup.settings.info_mode {
+            Mode::Tour => None,
+            Mode::Easy => Some(plan::plan(&ask).0),
+            Mode::Caddie => Some(plan::advise(&ask, &mut self.chart).0),
+        }
     }
 
     pub fn act(&mut self, action: Action) -> Result<Step, prompt::ActionRefusal> {
@@ -149,10 +328,6 @@ impl Hole {
         &self.course
     }
 
-    pub(crate) fn last_address_lie(&self) -> BallLie {
-        self.last_lie
-    }
-
     fn stroke_facts(&self) -> impl Iterator<Item = &StrokeFacts> {
         self.record
             .entries
@@ -168,13 +343,14 @@ impl Hole {
         self.stroke_facts().next()
     }
 
-    pub(crate) fn advice_in(&self, mode: Mode) -> Option<advice::Advice> {
-        if self.record.setup.settings.info_mode == mode {
-            return self.advice();
-        }
+    /// This hole as a golfer at `mode` stands at address, with that level's plan in hand.
+    pub(crate) fn in_mode(&self, mode: Mode) -> Self {
         let mut hole = self.untraced();
-        hole.record.setup.settings.info_mode = mode;
-        hole.advice()
+        if hole.record.setup.settings.info_mode != mode {
+            hole.record.setup.settings.info_mode = mode;
+            hole.arrive();
+        }
+        hole
     }
 
     fn untraced(&self) -> Self {
@@ -190,6 +366,9 @@ impl Hole {
             original_lie: self.original_lie,
             trace_limit: 0,
             traces: VecDeque::new(),
+            chart: self.chart.clone(),
+            in_hand: self.in_hand.clone(),
+            stock: self.stock.clone(),
         }
     }
 

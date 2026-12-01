@@ -14,10 +14,7 @@ use golf_sim_stroke::{
     stroke,
 };
 use golf_sim_swing::{hands::Profile, session::SwingSession};
-use golf_sim_testkit::{
-    corpus::{FixtureRun, hole::check_replay},
-    reference_records::EASY_INFO_REFUSAL,
-};
+use golf_sim_testkit::corpus::{FixtureRun, hole::check_replay};
 
 fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
@@ -33,18 +30,8 @@ fn reference_holes() {
     .unwrap();
     let case_count = fixture.cases().len();
     let report = fixture.check().unwrap();
-    assert_eq!(
-        report.checked + report.skipped.len() + report.refused.len(),
-        case_count
-    );
-    assert_eq!(report.refused.len(), 15, "{report}");
-    assert!(
-        report
-            .refused
-            .iter()
-            .all(|refusal| refusal.is_unported() && refusal.reason == EASY_INFO_REFUSAL),
-        "{report}"
-    );
+    assert_eq!(report.checked, case_count, "{report}");
+    assert!(report.refused.is_empty(), "{report}");
     assert!(report.skipped.is_empty(), "{report}");
     print!("{report}");
 }
