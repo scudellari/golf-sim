@@ -19,7 +19,7 @@ use golf_sim_course::course::Course;
 use golf_sim_rules::{rulings::HoleRules, transitions};
 use golf_sim_stroke::{
     address::Address,
-    caddie::{self, Escape},
+    caddie,
     chart::Chart,
     delivery::DeliveryInput,
     plan::{self, Ask, ShotPlan},
@@ -228,19 +228,17 @@ impl Hole {
         }
     }
 
-    /// Takes up `shot`, asked along `aim` to `target`. A hack-out is played along the line to the
-    /// ground it goes to and read to that ground, as the reference's golfer turns and points
-    /// there.
+    /// Takes up `shot`, asked along `aim` to `target`. A hack-out or a lay-up is played along the
+    /// line to the ground the caddie chose and read to that ground, as the reference's golfer
+    /// turns and points there.
     fn take_up(&mut self, shot: ShotPlan, aim: Vec3, target: Vec3) {
         let spot = self.ball_lie.spot;
         let to = Vec3::new(shot.target.x - spot.x, 0.0, shot.target.z - spot.z);
-        let (aim, target) =
-            if shot.escape != Escape::None && !same_point(shot.target, target) && to.length() > 0.0
-            {
-                (to.normalized(), shot.target)
-            } else {
-                (aim, target)
-            };
+        let (aim, target) = if !same_point(shot.target, target) && to.length() > 0.0 {
+            (to.normalized(), shot.target)
+        } else {
+            (aim, target)
+        };
         self.read_stock(shot.club, shot.address.clone());
         self.in_hand = Some(InHand {
             shot,

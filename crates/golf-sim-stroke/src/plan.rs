@@ -13,7 +13,10 @@
 //!
 //! A full swing takes the shortest club whose full swing reaches the target, as a caddie hands
 //! it over, and the swing length then trims it to the distance. The pitch and the chip play the
-//! player's slot for the shot type, and the swing length fits it.
+//! player's slot for the shot type, and the swing length fits it. When no club reaches and the
+//! caddie may choose the target, he judges the full swings by where they come to rest, roll
+//! included, and lays up or takes a line to the open side when the farthest one runs into
+//! trouble.
 //!
 //! From heavy grass only a full wedge is played, never a chip or a pitch. When the target is
 //! beyond its reach and the caddie may choose the target, he hacks out to the playable ground in
@@ -130,6 +133,27 @@ const ESCAPE_WIDE_M: Real = 5.0;
 const ESCAPE_LOOK_M: Real = 40.0;
 /// A canopy at this height over the ground is woods, which a hack-out does not go into.
 const ESCAPE_CANOPY_M: Real = 3.0;
+/// A full swing that falls short of the target is judged by where it comes to rest. Its roll-out
+/// is clear when playable ground runs from `LAY_UP_SHORT_M` before it lands to `LAY_UP_PAST_M`
+/// past its rest, `LAY_UP_WIDE_M` either side, read every `LAY_UP_STEP_M`.
+const LAY_UP_SHORT_M: Real = 5.0;
+const LAY_UP_PAST_M: Real = 10.0;
+const LAY_UP_WIDE_M: Real = 10.0;
+const LAY_UP_STEP_M: Real = 2.5;
+/// The lines tried for a lay-up, in degrees left of the aim, nearest the aim first.
+const LAY_UP_TURNS_DEG: [Real; 7] = [0.0, -2.0, 2.0, -4.0, 4.0, -6.0, 6.0];
+/// A crosswind moves the ball a yard per mph for each 100 yards of carry, as a caddie reckons it:
+/// this many metres per metre of carry for each m/s across the line.
+const LAY_UP_DRIFT_PER_MPS: Real = 1.0 / 44.704;
+/// A lay-up's line is clear only when it rests on short grass, not in the rough beside it.
+const LAY_UP_REST: [Surface; 4] = [
+    Surface::Fairway,
+    Surface::FirstCut,
+    Surface::Fringe,
+    Surface::Green,
+];
+/// A lay-up takes the farthest club or one of the next few, at most this many in all.
+const LAY_UP_CLUBS: usize = 4;
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
@@ -142,6 +166,28 @@ enum Rank {
     Narrow,
     /// It does not reach playable ground.
     Short,
+}
+
+/// How clear a lay-up's roll-out is, best first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Clearance {
+    Clear,
+    Narrow,
+    Trouble,
+}
+
+/// A full swing short of the target on one line: where the plan expects it to rest, and how
+/// clear its roll-out is.
+#[derive(Clone)]
+struct LayUp {
+    club: ClubId,
+    played: Try,
+    turn_deg: Real,
+    /// Where the line reaches the distance the stroke goes, which the golfer aims at.
+    point: Vec3,
+    clearance: Clearance,
+    /// The flat distance the rest leaves to the target.
+    left_m: Real,
 }
 
 /// A line a hack-out may take, and where it rests on it.
@@ -428,8 +474,164 @@ impl Planner<'_, '_, '_, '_> {
             .collect();
         match self.full_or_pitch(distance, &clubs, None) {
             Pick::Plan(plan) => plan,
+            Pick::Farthest(club, full) if ask.choose_way_out => {
+                self.lay_up(distance, &clubs, club, full)
+            }
             Pick::Farthest(club, full) => plan_from(ShotKind::Full, club, &full, distance),
         }
+    }
+
+    /// No club's full swing gets to the target and the caddie chooses where it goes, so he judges
+    /// each by where it comes to rest. He keeps the farthest club on the aim when its roll-out is
+    /// clear. Otherwise he takes the first club, of the farthest and the next down the bag up to
+    /// `LAY_UP_CLUBS`, with a clear line in `LAY_UP_TURNS_DEG`: the line nearest the aim, and of
+    /// two as near, the one that leaves less to the target. With no clear line he keeps the
+    /// farthest club on the aim, unless it rests in trouble and another line does not. A chosen
+    /// line's plan targets the point of its line at the stroke's distance, which the golfer then
+    /// aims at, and the wind takes the ball to its rest.
+    fn lay_up(
+        &mut self,
+        distance: Real,
+        clubs: &[ClubId],
+        farthest: ClubId,
+        first: Try,
+    ) -> ShotPlan {
+        let straight = self.lay_up_line(farthest, first.clone(), 0.0);
+        if straight.clearance == Clearance::Clear {
+            return plan_from(ShotKind::Full, farthest, &first, distance);
+        }
+        let start = clubs
+            .iter()
+            .position(|&club| club == farthest)
+            .expect("the farthest club is one of the clubs");
+        let mut fallback: Option<LayUp> = None;
+        for (i, &club) in clubs
+            .iter()
+            .enumerate()
+            .take((start + LAY_UP_CLUBS).min(clubs.len()))
+            .skip(start)
+        {
+            let stock = self.stock(club);
+            let on_aim = if i == start {
+                first.clone()
+            } else {
+                self.play(club, &stock, ShotKind::Full)
+            };
+            let mut clear: Option<LayUp> = None;
+            for turn in LAY_UP_TURNS_DEG {
+                if clear
+                    .as_ref()
+                    .is_some_and(|kept| turn.abs() > kept.turn_deg.abs())
+                {
+                    break;
+                }
+                let line = if i == start && turn == 0.0 {
+                    straight.clone()
+                } else {
+                    let played = if turn != 0.0 && self.caddie.is_none() {
+                        let direction = self.aim.rotated(UP, deg_to_rad(turn));
+                        let point = self.ask.lie.spot + direction * distance;
+                        self.turned_to(point, |planner| planner.play(club, &stock, ShotKind::Full))
+                    } else {
+                        on_aim.clone()
+                    };
+                    self.lay_up_line(club, played, turn)
+                };
+                if line.clearance == Clearance::Clear {
+                    if clear.as_ref().is_none_or(|kept| line.left_m < kept.left_m) {
+                        clear = Some(line);
+                    }
+                } else if straight.clearance == Clearance::Trouble
+                    && line.clearance == Clearance::Narrow
+                    && fallback
+                        .as_ref()
+                        .is_none_or(|kept| line.left_m < kept.left_m)
+                {
+                    fallback = Some(line);
+                }
+            }
+            if let Some(line) = clear {
+                return lay_up_plan(&line);
+            }
+        }
+        match fallback {
+            Some(line) => lay_up_plan(&line),
+            None => plan_from(ShotKind::Full, farthest, &first, distance),
+        }
+    }
+
+    /// Where `played`, swung `turn_deg` left of the aim, comes to rest along its line moved by the
+    /// crosswind's drift, and how clear its roll-out is. The caddie's yardages and a played stroke
+    /// alike give only how far it goes, so both levels reckon the drift by the same rule.
+    fn lay_up_line(&self, club: ClubId, played: Try, turn_deg: Real) -> LayUp {
+        let mut line = LayUp {
+            club,
+            turn_deg,
+            point: Vec3::ZERO,
+            clearance: Clearance::Trouble,
+            left_m: Real::INFINITY,
+            played,
+        };
+        if !line.played.finish_m.is_finite() {
+            return line;
+        }
+        let spot = self.ask.lie.spot;
+        let finish = line.played.finish_m;
+        let direction = self.aim.rotated(UP, deg_to_rad(turn_deg));
+        let side = direction.cross(UP);
+        let carry = if line.played.carry_m.is_finite() {
+            line.played.carry_m
+        } else {
+            0.0
+        };
+        let across = self.ask.world.wind_readout(spot, 0.0).mean_mps.dot(side);
+        let line_start = spot + side * (LAY_UP_DRIFT_PER_MPS * across * carry);
+        let rest = self.on_ground(line_start + direction * finish);
+        line.point = self.on_ground(spot + direction * finish);
+        line.left_m = flat(rest, self.ask.target);
+        if !self.lies_clear(rest) {
+            return line;
+        }
+        line.clearance = Clearance::Narrow;
+        if !LAY_UP_REST.contains(&self.surface_at(rest)) {
+            return line;
+        }
+        let landing = if line.played.carry_m.is_finite() {
+            line.played.carry_m
+        } else {
+            line.played.finish_m
+        };
+        let from = (landing - LAY_UP_SHORT_M).max(0.0);
+        let wide = roundi(LAY_UP_WIDE_M / LAY_UP_STEP_M);
+        let steps = fm::floor((line.played.finish_m + LAY_UP_PAST_M - from) / LAY_UP_STEP_M) as i64;
+        for i in 0..=steps {
+            let at = line_start + direction * (from + i as Real * LAY_UP_STEP_M);
+            for k in -wide..=wide {
+                if !self.lies_clear(at + side * (k as Real * LAY_UP_STEP_M)) {
+                    return line;
+                }
+            }
+        }
+        line.clearance = Clearance::Clear;
+        line
+    }
+
+    /// Whether a ball at `point` lies on playable ground, out of the woods, in bounds, and out of
+    /// penalty areas and lost-ball zones.
+    fn lies_clear(&self, point: Vec3) -> bool {
+        let ground = self.ask.world.ground();
+        let sample = ground.sample_ground(point.x, point.z);
+        playable(sample.surface)
+            && ground.canopy_density(Vec3::new(
+                point.x,
+                sample.height_m + ESCAPE_CANOPY_M,
+                point.z,
+            )) <= 0.0
+            && self.ask.world.legal().is_none_or(|legal| {
+                legal.penalty_at(point, 0.0).is_none()
+                    && !legal.out_of_bounds(point, 0.0)
+                    && !legal.in_lost_ball_zone(point)
+            })
     }
 
     fn putt(&mut self, distance: Real) -> ShotPlan {
@@ -1584,6 +1786,17 @@ fn plan_from(kind: ShotKind, club: ClubId, played: &Try, distance: Real) -> Shot
         target: Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY),
         escape: Escape::None,
     }
+}
+
+fn lay_up_plan(line: &LayUp) -> ShotPlan {
+    let mut plan = plan_from(
+        ShotKind::Full,
+        line.club,
+        &line.played,
+        line.played.finish_m,
+    );
+    plan.target = line.point;
+    plan
 }
 
 fn close(played: &Try, want_m: Real) -> bool {
