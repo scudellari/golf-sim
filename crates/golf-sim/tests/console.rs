@@ -261,3 +261,69 @@ fn a_wedge_slot_resets_to_its_shot_setup() {
         "the sand wedge has three shot slots"
     );
 }
+
+#[test]
+fn an_unplayable_ball_is_dropped_through_the_relief_menu() {
+    let mut console = console(Mode::Tour);
+    press(&mut console, 1_000_000);
+    press(&mut console, 1_900_000);
+    let ring = console.view(1_900_000).meter.unwrap().ring_s;
+    let impact = 1_900_000 + (ring * 1e6).round() as i64;
+    press(&mut console, impact);
+    let watching = console.view(impact);
+    assert_eq!(watching.hole.strokes, 0, "the score trails the playback");
+    let mut now = impact + 20_000;
+    console.handle(Command::new(now, Input::Skip)).unwrap();
+    assert_eq!(console.view(now).hole.strokes, 1);
+
+    let kinds = |events: Vec<golf_sim::console::Event>| -> Vec<(EventKind, Phase)> {
+        events
+            .into_iter()
+            .map(|event| (event.kind, event.phase))
+            .collect()
+    };
+    let opened = console.handle(Command::new(now, Input::Relief)).unwrap();
+    assert_eq!(kinds(opened), [(EventKind::PhaseChanged, Phase::Decide)]);
+    let menu = console.view(now);
+    assert!(menu.hole.relief_menu);
+    assert_eq!(menu.hole.selected_option, 0);
+    let closed = console.handle(Command::new(now, Input::Relief)).unwrap();
+    assert_eq!(kinds(closed), [(EventKind::PhaseChanged, Phase::Address)]);
+    assert_eq!(console.view(now).phase, Phase::Address);
+
+    // The last unplayable option is a lateral drop, one stroke's penalty.
+    console.handle(Command::new(now, Input::Relief)).unwrap();
+    console
+        .handle(Command::new(
+            now,
+            Input::AimStep {
+                steps: -1,
+                big: false,
+            },
+        ))
+        .unwrap();
+    now += 20_000;
+    let chosen = kinds(console.handle(Command::new(now, Input::Skip)).unwrap());
+    assert_eq!(
+        chosen,
+        [
+            (EventKind::Ruling, Phase::Address),
+            (EventKind::PhaseChanged, Phase::Decide),
+            (EventKind::RecordChanged, Phase::Address),
+        ]
+    );
+    let dropping = console.view(now);
+    let relief = dropping.hole.relief.expect("a drop offers its spots");
+    assert!(!relief.spots.is_empty());
+    assert!(!dropping.hole.relief_menu);
+    now += 20_000;
+    let dropped = kinds(console.handle(Command::new(now, Input::Skip)).unwrap());
+    assert_eq!(
+        dropped.last(),
+        Some(&(EventKind::RecordChanged, Phase::Address))
+    );
+    let after = console.view(now);
+    assert_eq!(after.phase, Phase::Address);
+    assert_eq!(after.hole.penalties, 1);
+    assert_eq!(after.hole.stroke, 3);
+}

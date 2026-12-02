@@ -99,7 +99,7 @@ pub struct HudView {
     pub flag_wind_mps: Vec3,
     pub target_distance_m: Real,
     /// Easy: the preview's, through the physics. Caddie: his rounded read, when it moves the
-    /// distance.
+    /// distance. Tour: the read of the assists turned on, which the console does not hold yet.
     pub plays_like_m: Option<Real>,
     /// Easy's carry of a centred, on-time swing in the day's air.
     pub nominal_carry_m: Option<Real>,
@@ -114,6 +114,19 @@ pub struct HudView {
     pub nominal_roll_m: Option<Real>,
     /// The first metre of the preview's roll, at Easy and Caddie.
     pub putt_line: Vec<Vec3>,
+}
+
+/// A drop the player is placing: the relief area the rules give, and the spots offered in it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReliefView {
+    pub reference: Vec3,
+    pub original: Vec3,
+    pub hole: Vec3,
+    pub on_line: bool,
+    pub reach_m: Real,
+    pub outline: Vec<Vec2>,
+    pub spots: Vec<Vec3>,
+    pub selected: usize,
 }
 
 /// What the player is asked. None while a stroke is addressed, swung or watched.
@@ -148,7 +161,13 @@ pub struct HoleView {
     /// carry in the day's air, or the stock carry. At address only, and only short of the flag.
     pub landing: Option<Vec3>,
     pub prompt: HolePrompt,
+    /// The option under the cursor at a ruling.
+    pub selected_option: usize,
+    /// Whether the ruling is the relief menu the player opened, which the relief key closes.
+    pub relief_menu: bool,
     pub relief_available: bool,
+    /// The drop being placed, while the player chooses where.
+    pub relief: Option<ReliefView>,
     pub card: Vec<CardStroke>,
 }
 
@@ -169,8 +188,8 @@ impl Console {
         let felt_speed = Vec2::new(felt.x, felt.z).length();
         let face = standard_club(club);
         let flat = |point: Vec3| Vec2::new(point.x - spot.x, point.z - spot.z).length();
-        // The caddie's rounded read, when it moves the distance. Easy reads through the physics,
-        // and Tour has no assists to read with.
+        // The caddie's rounded read, when it moves the distance. Easy reads through the physics.
+        // Tour reads with the assists the player turned on, which the console does not hold yet.
         let read = |target: Vec3, along: Vec3| {
             (mode == Mode::Caddie)
                 .then(|| caddie::read(&world, &ball, along, target, &Term::ALL, None))

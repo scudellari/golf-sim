@@ -3,7 +3,8 @@
 //! Every handle, advance, preview and stroke hand-back is played on the console in the order the
 //! reference received it. Their events are compared, with an impact's shot report. Every view is
 //! compared field by field over what the console owns. In every phase that is the ball, the
-//! hole's numbers and card, the playback and the last stroke's report. At address and in the
+//! hole's numbers and card, the playback, the last stroke's report, and at a ruling the cursor,
+//! the relief menu and the drop being placed. At address and in the
 //! swing it is also the setup, the aim, the stance, the caddie's plan on its way and the meter.
 //! Each stroke continues from the rest the reference's next address shows (ADR 0009), so a
 //! stroke's small drift does not move the next address.
@@ -14,7 +15,7 @@ use golf_sim::{
     console::{
         Console, Event, PreviewJob,
         command::Command,
-        view::{ConsoleView, HudView, Phase},
+        view::{ConsoleView, HudView, Phase, ReliefView},
     },
     hole::Hole,
     observe::{ShotCause, ShotReport},
@@ -77,7 +78,6 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
     let seeds = rests_after_strokes(calls)?;
     let mut expected = Vec::new();
     let mut actual = Vec::new();
-    let mut phase = Phase::Address;
     let mut strokes = 0;
     for (index, call) in calls.iter().enumerate() {
         let call = call.as_dict().ok_or("calls: expected dictionary")?;
@@ -161,10 +161,6 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
             }
             other => return Err(format!("{path}: unknown call {other:?}").into()),
         };
-        phase = last_phase(&reference, phase);
-        if phase == Phase::Decide {
-            return Err(format!("{path}: rulings are not in this layer yet").into());
-        }
         expected.push(step(name, stamp, reference));
         actual.push(step(name, stamp, ours));
     }
@@ -232,7 +228,11 @@ fn rests_after_strokes(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
             && let Some(view) = result.as_dict()
             && view.get("phase") == Some(&Variant::from(0_i64))
         {
-            rests.push(Some(vector3(view.get("ball_position"))?));
+            // The view shows the ground under the ball; the stroke rests at the ball's centre.
+            let radius = real(view, "ball_radius_m", "view")?;
+            rests.push(Some(
+                vector3(view.get("ball_position"))? + Vec3::new(0.0, radius, 0.0),
+            ));
             waiting = false;
         }
     }
@@ -240,25 +240,6 @@ fn rests_after_strokes(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
         rests.push(None);
     }
     Ok(rests)
-}
-
-fn last_phase(projected: &Variant, current: Phase) -> Phase {
-    let mut phase = current;
-    if let Some(Variant::Array(events)) = projected.as_dict().and_then(|value| value.get("events"))
-    {
-        for event in &events.items {
-            if let Some(event) = event.as_dict()
-                && event.get("kind") == Some(&Variant::from(0_i64))
-                && let Some(Variant::Int(code)) = event.get("phase")
-                && let Some(next) = usize::try_from(code.value())
-                    .ok()
-                    .and_then(|code| VIEW_PHASES.get(code))
-            {
-                phase = *next;
-            }
-        }
-    }
-    phase
 }
 
 fn step(call: &str, stamp: i64, value: Variant) -> Variant {
@@ -568,7 +549,7 @@ const PLAYBACK_REALS: [&str; 2] = ["time_s", "rest_s"];
 
 const PLAYBACK_FLAGS: [&str; 3] = ["landed", "at_rest", "holed"];
 
-const HOLE_COUNTS: [&str; 9] = [
+const HOLE_COUNTS: [&str; 11] = [
     "number",
     "par",
     "length_yd",
@@ -576,7 +557,9 @@ const HOLE_COUNTS: [&str; 9] = [
     "strokes",
     "penalties",
     "prompt",
+    "selected_option",
     "relief_available",
+    "relief_menu",
     "provisional",
 ];
 
@@ -592,6 +575,34 @@ fn reference_common_fields(view: &Dict, path: &str) -> Result<Vec<(&'static str,
     counts.push(("pin", wide(hole.get("pin"))?));
     counts.push(("tee_offset", wide(hole.get("tee_offset"))?));
     counts.push(("landing", finite_point(hole.get("landing"))?));
+    let relief = match hole.get("relief") {
+        Some(Variant::Dict(relief)) => {
+            let outline = match relief.get("outline") {
+                Some(Variant::PackedVector2Array(outline)) => Variant::Array(Array::new(
+                    outline.values.iter().map(|&[x, z]| vec2(x, z)).collect(),
+                )),
+                _ => return Err(format!("{path}.hole_view.relief.outline: expected points").into()),
+            };
+            object([
+                ("reference", wide(relief.get("reference"))?),
+                ("original", wide(relief.get("original"))?),
+                ("hole", wide(relief.get("hole"))?),
+                (
+                    "on_line",
+                    relief.get("on_line").cloned().unwrap_or(Variant::Nil),
+                ),
+                ("reach_m", real(relief, "reach_m", path)?.into()),
+                ("outline", outline),
+                ("spots", points(relief.get("spots"))?),
+                (
+                    "selected",
+                    Variant::Int(integer(relief, "selected")?.into()),
+                ),
+            ])
+        }
+        _ => Variant::Nil,
+    };
+    counts.push(("relief", relief));
     let Some(Variant::Array(card)) = hole.get("card") else {
         return Err(format!("{path}.hole_view.card: expected array").into());
     };
@@ -677,13 +688,19 @@ fn common_fields(view: &ConsoleView) -> Vec<(&'static str, Variant)> {
         ("strokes", (hole.strokes as i64).into()),
         ("penalties", (hole.penalties as i64).into()),
         ("prompt", (hole.prompt as i64).into()),
+        ("selected_option", (hole.selected_option as i64).into()),
         ("relief_available", Variant::Bool(hole.relief_available)),
+        ("relief_menu", Variant::Bool(hole.relief_menu)),
         ("provisional", Variant::Bool(hole.provisional)),
         ("on_green", Variant::Bool(hole.on_green)),
         ("on_tee", Variant::Bool(hole.on_tee)),
         ("pin", vec3(hole.pin)),
         ("tee_offset", vec3(hole.tee_offset)),
         ("landing", hole.landing.map_or(Variant::Nil, vec3)),
+        (
+            "relief",
+            hole.relief.as_ref().map_or(Variant::Nil, relief_value),
+        ),
         ("card", Variant::Array(Array::new(card))),
     ];
     let playback = view.playback.map_or(Variant::Nil, |playback| {
@@ -902,6 +919,31 @@ fn finite_point(value: Option<&Variant>) -> Result<Variant> {
     } else {
         Variant::Nil
     })
+}
+
+fn relief_value(relief: &ReliefView) -> Variant {
+    object([
+        ("reference", vec3(relief.reference)),
+        ("original", vec3(relief.original)),
+        ("hole", vec3(relief.hole)),
+        ("on_line", Variant::Bool(relief.on_line)),
+        ("reach_m", relief.reach_m.into()),
+        (
+            "outline",
+            Variant::Array(Array::new(
+                relief
+                    .outline
+                    .iter()
+                    .map(|point| vec2(point.x, point.y))
+                    .collect(),
+            )),
+        ),
+        (
+            "spots",
+            Variant::Array(Array::new(relief.spots.iter().copied().map(vec3).collect())),
+        ),
+        ("selected", (relief.selected as i64).into()),
+    ])
 }
 
 fn point3(point: [Real; 3]) -> Vec3 {

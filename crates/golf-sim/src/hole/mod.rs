@@ -28,7 +28,7 @@ use golf_sim_stroke::{
 };
 
 use apply::Commit;
-pub(crate) use apply::PressedStroke;
+pub(crate) use apply::{PressedStroke, RELIEF_BALL_RADIUS_M};
 
 use crate::{
     action::{Action, StrokeChoice},

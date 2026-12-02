@@ -243,8 +243,8 @@ discrete_share = 0.0
 "calls[*].value.playback.ball" = { abs = 0.05 }
 "calls[*].value.playback.time_s" = { abs = 0.01 }
 "calls[*].value.playback.rest_s" = { abs = 0.01 }
-# The card's rests are the rests the trace goes on from: the ground under the reference's rest,
-# a ball's radius below its centre.
+# The card's rests are the rests the trace goes on from, except the last stroke's, which no address
+# follows: that is the core's own rest, under physics/strokes's rest bound.
 "calls[*].value.hole.card[*].from" = { abs = 0.05 }
 "calls[*].value.hole.card[*].rest" = { abs = 0.05 }
 "calls[*].value.hole.card[*].distance_m" = { abs = 0.05 }

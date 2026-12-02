@@ -42,7 +42,7 @@ use crate::{
 const SETTLE_USEC: i64 = 250_000;
 const CLOCK_STEP_S: Real = 150.0;
 const KNEE_HEIGHT_M: Real = 0.50;
-const RELIEF_BALL_RADIUS_M: Real = 0.02135;
+pub(crate) const RELIEF_BALL_RADIUS_M: Real = 0.02135;
 const NO_POINT: Vec3 = Vec3::new(Real::INFINITY, Real::INFINITY, Real::INFINITY);
 
 #[derive(Clone, Copy, PartialEq)]

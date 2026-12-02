@@ -160,6 +160,7 @@ pub struct Console {
     range_due: Option<Preview>,
     /// The club and setup the stock carry was last read for, and the carry.
     stock: Option<StockCarry>,
+    decide: hole::Decide,
 }
 
 /// The stock carry of a club and setup. It reads nothing of the world, so it changes only with
@@ -199,6 +200,7 @@ impl Console {
             range_preview: None,
             range_due: None,
             stock: None,
+            decide: hole::Decide::default(),
         };
         console.begin(NOT_STARTED, true);
         console
@@ -319,6 +321,9 @@ impl Console {
         let mut events = self.advance(now)?;
         self.start_address(now);
         match &mut self.stage {
+            Stage::Address if command.input == Input::Relief => {
+                events.extend(self.open_relief(now));
+            }
             Stage::Address => events.extend(self.handle_address(command)),
             Stage::Swing(live) => {
                 live.hear(&command);
@@ -330,12 +335,15 @@ impl Console {
                     events.extend(self.end_watch(now));
                 }
             }
+            Stage::Other(Phase::Decide) => events.extend(self.handle_decide(command)?),
             Stage::Commit(_) | Stage::Other(_) => {}
         }
         Ok(events)
     }
 
-    /// Moves the console to `now_usec`: a preview that falls due, and the meter's cap and timeout.
+    /// Moves the console to `now_usec`: a preview that falls due, the meter's cap and timeout, a
+    /// swing that ends and its stroke, and a watch that ends at its hold, with whatever the next
+    /// address has due by then.
     pub fn advance(&mut self, now_usec: i64) -> Result<Vec<Event>, ActionRefusal> {
         // A step that ends a swing or a watch moves the console on, and what the next stage has
         // due by now falls due in the same call.
@@ -428,14 +436,15 @@ impl Console {
             .as_ref()
             .filter(|_| phase == Phase::Watch || held)
             .map(|watch| watch.view_at(now_usec));
+        let last_rest = self.hole.rules().last().map(|ruling| ruling.rest);
         let ball_position = match phase {
-            Phase::Decide | Phase::HoleDone if !held => self
-                .hole
-                .rules()
-                .last()
-                .map_or(address.situation.ball.spot, |ruling| ruling.rest),
-            _ => address.situation.ball.spot,
-        };
+            // The relief menu opens at address, where the ball lies at its spot.
+            Phase::Decide if self.decide.menu.is_some() => None,
+            Phase::Decide if self.hole.prompt().kind == PromptKind::Drop => self.drop_original(),
+            Phase::Decide | Phase::HoleDone if !held => last_rest,
+            _ => None,
+        }
+        .unwrap_or(address.situation.ball.spot);
         let hud = self.hud(now_usec);
         let mut hole = self.hole_view(phase);
         if phase == Phase::Address {
@@ -525,6 +534,7 @@ impl Console {
                 ];
             }
             PromptKind::MaybeLost | PromptKind::Choose | PromptKind::Drop | PromptKind::Place => {
+                self.enter_decide();
                 self.stage = Stage::Other(Phase::Decide);
                 return vec![
                     Event::new(EventKind::Ruling, now_usec),
@@ -722,6 +732,7 @@ impl Console {
             Change::Range => {
                 self.range_ready = false;
                 self.range_due = None;
+                self.range_preview = None;
                 Vec::new()
             }
             Change::Setup => {

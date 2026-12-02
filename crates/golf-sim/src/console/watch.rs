@@ -50,7 +50,8 @@ impl Watch {
         } else {
             hold_s
         };
-        self.impact_usec + ((self.rest_wall_s() + hold) * 1e6).ceil() as i64
+        self.impact_usec
+            .saturating_add(((self.rest_wall_s() + hold) * 1e6).ceil() as i64)
     }
 
     pub fn view_at(&self, now_usec: i64) -> PlaybackView {
