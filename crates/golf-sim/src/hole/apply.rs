@@ -110,7 +110,7 @@ impl Hole {
             .unwrap_or_else(|| self.ball_lie.surface != golf_sim_base::Surface::Green);
         let world = self.world_at(self.clock_s);
         let input = self.stroke_input(club, &address, aim, flagstick_in, &world);
-        let spec = stroke::swing_spec(&input, self.record.setup.settings.assists());
+        let spec = self.record.setup.settings.meter_spec(&input);
         validate_swing(choice.swing, &spec)?;
         let execution = choice
             .swing
@@ -175,7 +175,7 @@ impl Hole {
             &world,
         );
         if replay {
-            let spec = stroke::swing_spec(&input, self.record.setup.settings.assists());
+            let spec = self.record.setup.settings.meter_spec(&input);
             let (execution, gust) = replay_swing(entry, &spec, input.delivery.attempt_seed)?;
             self.compare(
                 "execution",

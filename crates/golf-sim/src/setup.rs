@@ -11,10 +11,11 @@ use golf_sim_conditions::{grounds::CourseGround, world::World};
 use golf_sim_course::course::{Course, Cup, Tee};
 use golf_sim_physics::{plane::ConstantAir, samplers::AirSample};
 use golf_sim_stroke::{
-    address::{Address, Assists, Preset},
+    address::{Address, Assists, Forgiveness, Preset},
     bag::Group,
+    stroke::{self, StrokeInput},
 };
-use golf_sim_swing::spec::StrikeMode;
+use golf_sim_swing::spec::{StrikeMode, SwingSpec};
 
 use crate::records::hole::Fields;
 
@@ -101,11 +102,28 @@ impl Default for PlaySettings {
 }
 
 impl PlaySettings {
-    pub fn window_scale(self) -> Real {
+    /// The core has no forgiveness setting of its own, so the information mode stands for one.
+    pub fn forgiveness(self) -> Forgiveness {
         match self.info_mode {
-            Mode::Easy | Mode::Caddie => 1.2,
-            Mode::Tour => 1.0,
+            Mode::Easy | Mode::Caddie => Forgiveness::Club,
+            Mode::Tour => Forgiveness::Championship,
         }
+    }
+
+    pub fn window_scale(self) -> Real {
+        self.forgiveness().window_scale()
+    }
+
+    pub fn strike_mode(self) -> StrikeMode {
+        match self.strike_variant {
+            StrikeVariant::A => StrikeMode::Reticle,
+            StrikeVariant::B => StrikeMode::None,
+        }
+    }
+
+    /// The swing spec of the meter a hole plays with these settings.
+    pub fn meter_spec(self, input: &StrokeInput) -> SwingSpec {
+        stroke::meter_spec(input, self.forgiveness(), self.strike_mode())
     }
 
     pub fn shows_slopes(self) -> bool {
@@ -115,10 +133,7 @@ impl PlaySettings {
     pub fn assists(self) -> Assists {
         Assists {
             window_scale: self.window_scale(),
-            strike_mode: match self.strike_variant {
-                StrikeVariant::A => StrikeMode::Reticle,
-                StrikeVariant::B => StrikeMode::None,
-            },
+            strike_mode: self.strike_mode(),
         }
     }
 

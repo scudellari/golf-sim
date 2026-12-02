@@ -1,7 +1,9 @@
-use golf_sim_base::{Real, Vec2, Vec3, fm, geometry::get_closest_point_to_segment, num::lerpf};
+use golf_sim_base::{
+    Real, Surface, Vec2, Vec3, fm, geometry::get_closest_point_to_segment, num::lerpf,
+};
 
 use crate::{
-    course::{Course, CourseData, LegalKind, PenaltyColor},
+    course::{Course, LegalKind, PenaltyColor},
     zones::{contains, plan, polygon_edges, surface_outlines},
 };
 
@@ -43,6 +45,7 @@ impl PenaltyArea<'_> {
 
 #[derive(Debug)]
 pub struct LegalMap<'a> {
+    course: &'a Course,
     in_bounds: Vec<[Vec2; 4]>,
     out_of_bounds: Vec<&'a [Vec2]>,
     lost_ball: Vec<&'a [Vec2]>,
@@ -52,24 +55,26 @@ pub struct LegalMap<'a> {
 
 impl Course {
     pub fn legal(&self) -> LegalMap<'_> {
-        LegalMap::new(self.data())
+        LegalMap::new(self)
     }
 }
 
 impl<'a> LegalMap<'a> {
-    pub fn new(course: &'a CourseData) -> Self {
+    pub fn new(course: &'a Course) -> Self {
+        let data = course.data();
         let mut map = Self {
-            in_bounds: surface_outlines(course).collect(),
+            course,
+            in_bounds: surface_outlines(data).collect(),
             out_of_bounds: Vec::new(),
             lost_ball: Vec::new(),
             penalty: Vec::new(),
-            bunkers: course
+            bunkers: data
                 .bunkers
                 .iter()
                 .map(|bunker| bunker.outline.as_slice())
                 .collect(),
         };
-        for region in &course.regions {
+        for region in &data.regions {
             match region.legal {
                 LegalKind::OutOfBounds => map.out_of_bounds.push(&region.polygon),
                 LegalKind::LostBall => map.lost_ball.push(&region.polygon),
@@ -106,7 +111,13 @@ impl<'a> LegalMap<'a> {
         best
     }
 
+    /// The bunker whose sand the ball lies on, read from the surface the physics reads. Grass inside
+    /// a bunker's edge is not part of the bunker, so a ball on a grass bank is in the general area
+    /// (Rules of Golf, Definitions: Bunker).
     pub fn bunker_at(&self, point: Vec3) -> Option<&'a [Vec2]> {
+        if self.course.material_at(point).map(|material| material.kind) != Some(Surface::Bunker) {
+            return None;
+        }
         self.bunkers
             .iter()
             .copied()

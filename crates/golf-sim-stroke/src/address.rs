@@ -1,7 +1,7 @@
 //! Absolute address settings, Stock, and the intent and presets that produce an address.
 
 use golf_sim_base::{
-    ClubId, Real, Vec2,
+    ClubId, Real, Vec2, fm,
     num::{clampf, deg_to_rad},
     variant::{Dict, Variant},
 };
@@ -170,7 +170,14 @@ impl Address {
     }
 
     pub fn adjust(mut self, club: ClubId, setting: Setting, steps: i32) -> Self {
-        *setting.value_mut(&mut self) += Real::from(steps) * setting.step_size();
+        let value = setting.value_mut(&mut self);
+        if setting == Setting::SwingLength && club == ClubId::Putter {
+            // A putt's length steps by a share, so a step is the same few percent of a 3 ft or a
+            // 60 ft roll.
+            *value *= fm::pow(t::PUTT_LENGTH_STEP_SHARE, Real::from(steps));
+        } else {
+            *value += Real::from(steps) * setting.step_size();
+        }
         self.fit(club)
     }
 
@@ -354,6 +361,30 @@ impl Preset {
                 ],
             ),
         ]
+    }
+}
+
+/// How forgiving the meter is: the width of its timing window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Forgiveness {
+    Casual,
+    Club,
+    Championship,
+}
+
+impl Forgiveness {
+    /// The meter's timing window over the tuning's base window.
+    pub fn window_scale(self) -> Real {
+        match self {
+            Self::Casual => 1.4,
+            Self::Club => 1.2,
+            Self::Championship => 1.0,
+        }
+    }
+
+    /// The putter's ring half-width on a level green.
+    pub fn putt_window_s(self) -> Real {
+        t::PUTT_WINDOW_S[self as usize]
     }
 }
 

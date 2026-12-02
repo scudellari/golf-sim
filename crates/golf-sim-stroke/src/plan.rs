@@ -1979,7 +1979,7 @@ fn close(played: &Try, want_m: Real) -> bool {
 /// The power press that gives this share of a full swing's club speed.
 fn power_for(speed_fraction: Real, putter: bool) -> Real {
     if putter {
-        speed_fraction
+        speed_fraction / t::PUTT_REACH_SPEED
     } else {
         (speed_fraction - t::SPEED_AT_ZERO_POWER) / (1.0 - t::SPEED_AT_ZERO_POWER)
     }

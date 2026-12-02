@@ -89,12 +89,13 @@ impl DeliveryInput {
     }
 }
 
-/// The share of a full swing's club speed that a press at `power` gives.
+/// The share of a full swing's club speed that a press at `power` gives. The putter's rises in one
+/// line through every length, so its gauge has no overswing.
 pub(crate) fn speed_fraction(power: Real, putter: bool) -> Real {
-    if power > 1.0 {
+    if putter {
+        t::PUTT_REACH_SPEED * power
+    } else if power > 1.0 {
         1.0 + t::OVERSWING_SPEED_GAIN * (power - 1.0)
-    } else if putter {
-        power
     } else {
         lerpf(t::SPEED_AT_ZERO_POWER, 1.0, power)
     }

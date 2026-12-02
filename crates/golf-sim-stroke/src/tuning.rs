@@ -11,6 +11,10 @@ pub const VERSION: &str = "0.1.8";
 pub const BALL_WIDTH_M: Real = 0.04267;
 
 pub const PUTTER_FULL_SPEED_MPS: Real = 3.2;
+/// The putter's club speed, as a share of `PUTTER_FULL_SPEED_MPS`, at a stroke of length 1.0. The
+/// putter's speed rises in a line with the stroke, so a press's miss in time is the same share of
+/// the speed at any length. A full stroke rolls about 100 ft on the flat at stimp 10.
+pub const PUTT_REACH_SPEED: Real = 1.55;
 pub const SPEED_AT_ZERO_POWER: Real = 0.2;
 pub const OVERSWING_SPEED_GAIN: Real = 0.25;
 
@@ -355,6 +359,17 @@ pub const FAULT_BIAS_LIMIT: Real = 0.3;
 pub const BASE_WINDOW_S: Real = 0.040;
 pub const MIN_WINDOW_S: Real = 0.016;
 pub const METER_RATE_PER_S: Real = 1.0 / 1.1;
+/// The putter's ring half-widths on a level green, in forgiveness order: Casual, Club and
+/// Championship.
+pub const PUTT_WINDOW_S: [Real; 3] = [0.0064, 0.0040, 0.0028];
+/// The share of a meter's half-width that floors each side of its window.
+pub const METER_WINDOW_FLOOR_SHARE: Real = 0.40;
+/// The putting meter keeps one tempo: the needle reaches any mark in `PUTT_TEMPO_S` and runs on to
+/// `PUTT_CAP_SHARE` of the mark.
+pub const PUTT_TEMPO_S: Real = 0.65;
+pub const PUTT_CAP_SHARE: Real = 1.25;
+/// One step of a putt's length multiplies it by this, about 5% more roll.
+pub const PUTT_LENGTH_STEP_SHARE: Real = 1.025;
 pub const RING_MIN_S: Real = 0.20;
 pub const RING_MAX_S: Real = 0.42;
 pub const TIMEOUT_AFTER_S: Real = 0.30;
@@ -391,7 +406,7 @@ pub(crate) const EARLY: FaultPattern = FaultPattern {
 };
 pub(crate) const PUTT_LATE: FaultPattern = FaultPattern {
     path_deg: 0.0,
-    face_deg: -1.5,
+    face_deg: -1.8,
     loft_deg: 0.0,
     lp_m: 0.0,
     depth_m: 0.0,
@@ -399,7 +414,7 @@ pub(crate) const PUTT_LATE: FaultPattern = FaultPattern {
     toe_m: 0.0,
 };
 pub(crate) const PUTT_EARLY: FaultPattern = FaultPattern {
-    face_deg: 1.5,
+    face_deg: 1.8,
     ..PUTT_LATE
 };
 
@@ -418,8 +433,9 @@ pub(crate) const SPREAD: Spread = Spread {
     toe_m: 0.004,
     lp_m: 0.015,
 };
+/// A putt takes no spread: its miss past the window grows on the fault's soft curve alone.
 pub(crate) const PUTT_SPREAD: Spread = Spread {
-    face_deg: 1.2,
+    face_deg: 0.0,
     path_deg: 0.0,
     speed: 0.0,
     toe_m: 0.0,

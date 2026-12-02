@@ -323,7 +323,7 @@ fn recompute_stroke(
         let Some(swing) = recorded_swing(&entry.swing) else {
             return false;
         };
-        let spec = stroke::swing_spec(&input, setup.settings.assists());
+        let spec = setup.settings.meter_spec(&input);
         facts.execution = swing.execute(
             &spec,
             entry.address_usec.expect("checked swing start"),

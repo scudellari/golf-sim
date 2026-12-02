@@ -16,11 +16,11 @@ use golf_sim_physics::{
 use golf_sim_swing::{
     execution::Execution,
     hands::{Swing, exact},
-    spec::SwingSpec,
+    spec::{StrikeMode, SwingSpec},
 };
 
 use crate::{
-    address::{Address, Assists, Intent, Setting},
+    address::{Address, Assists, Forgiveness, Intent, Setting},
     delivery::{self, DeliveryInput},
     results::{Aloft, DropResult, Preview, StrokeOutcome, StrokeResult},
     tuning as t,
@@ -73,6 +73,34 @@ pub fn swing_spec(input: &StrokeInput, assists: Assists) -> SwingSpec {
     sized_swing_spec(input, assists, t::BASE_WINDOW_S, t::MIN_WINDOW_S)
 }
 
+/// The swing spec of the meter in play at `forgiveness`. The putter's windows are its own, sized
+/// on a level green, so the ring's close is as hard to time on a 3 ft putt as on a 60 ft one.
+/// Every other club keeps the stock window scaled by the forgiveness, and the default pure zone.
+pub fn meter_spec(
+    input: &StrokeInput,
+    forgiveness: Forgiveness,
+    strike_mode: StrikeMode,
+) -> SwingSpec {
+    if input.delivery.club == ClubId::Putter {
+        let half = forgiveness.putt_window_s();
+        let assists = Assists {
+            window_scale: 1.0,
+            strike_mode,
+        };
+        return sized_swing_spec(
+            input,
+            assists,
+            half * t::club(ClubId::Putter).difficulty,
+            half * t::METER_WINDOW_FLOOR_SHARE,
+        );
+    }
+    let assists = Assists {
+        window_scale: forgiveness.window_scale(),
+        strike_mode,
+    };
+    swing_spec(input, assists)
+}
+
 /// The swing spec with a base timing window before difficulty and a floor under each side.
 pub fn sized_swing_spec(
     input: &StrokeInput,
@@ -86,7 +114,13 @@ pub fn sized_swing_spec(
     let slopes = 1.0
         + t::SLOPE_ACROSS_DIFFICULTY_PER_RAD * delivery.stance_across_rad().abs()
         + t::SLOPE_ALONG_DIFFICULTY_PER_RAD * delivery.stance_along_rad().abs();
-    let length = lerpf(t::SHORT_SWING_DIFFICULTY, 1.0, address.swing_length);
+    let putter = delivery.club == ClubId::Putter;
+    // The putter keeps one tempo at every length, so its length does not change its window.
+    let length = if putter {
+        1.0
+    } else {
+        lerpf(t::SHORT_SWING_DIFFICULTY, 1.0, address.swing_length)
+    };
     let grip = 1.0 + t::GRIP_WINDOW_PER_M * address.grip_down_m;
     let difficulty = t::club(delivery.club).difficulty
         * t::surface_difficulty(lie.ball.surface)
@@ -96,14 +130,10 @@ pub fn sized_swing_spec(
     let window = base_window_s / difficulty * assists.window_scale;
     let lean = (delivery.stance_along_rad() * t::SLOPE_FAULT_BIAS_PER_RAD)
         .clamp(-t::FAULT_BIAS_LIMIT, t::FAULT_BIAS_LIMIT);
-    let drift = if delivery.club == ClubId::Putter {
-        t::PUTT_DRIFT_SCALE
-    } else {
-        1.0
-    };
+    let drift = if putter { t::PUTT_DRIFT_SCALE } else { 1.0 };
     let vertical = delivery.peg_share();
     let scale_drift = |value: Vec2| Vec2::new(value.x, value.y * vertical) * drift;
-    SwingSpec {
+    let mut spec = SwingSpec {
         target_power: address.swing_length,
         meter_rate_per_s: t::METER_RATE_PER_S,
         ring_min_s: t::RING_MIN_S,
@@ -118,7 +148,13 @@ pub fn sized_swing_spec(
         steer_vertical: delivery.on_a_peg(),
         wobble_m: scale_drift(t::DRIFT_WOBBLE_M),
         ..SwingSpec::default()
+    };
+    if putter {
+        // The putting meter reaches any mark in one tempo and runs on to a cap past the mark.
+        spec.meter_rate_per_s = spec.target_power / t::PUTT_TEMPO_S;
+        spec.power_cap = spec.target_power * t::PUTT_CAP_SHARE;
     }
+    spec
 }
 
 pub fn reticle_seed(attempt_seed: Seed) -> Seed {
