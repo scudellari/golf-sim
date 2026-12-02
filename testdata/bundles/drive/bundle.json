@@ -1,10 +1,10 @@
 {
   "format": 1,
   "engine": {
-    "release": "0.2.2",
+    "release": "0.2.3",
     "commit": "dev"
   },
-  "time": 1795971469,
+  "time": 1796183547,
   "note": "",
   "course": {
     "id": "test-course",
