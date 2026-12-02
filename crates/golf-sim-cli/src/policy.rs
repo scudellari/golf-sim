@@ -182,7 +182,11 @@ impl Golfer {
         } else {
             // The reference's Caddie golfer paces a putt from his last putts, as that level shows
             // no nominal roll. This golfer reads the roll at both levels, as a player judges the
-            // pace, and three-putts far less.
+            // pace, and three-putts far less. He fits the length from the caddie's putt when he
+            // has one, as the reference's golfer does at Easy.
+            if let Some(putt) = hole.held_plan().filter(|plan| plan.club == ClubId::Putter) {
+                choice.address = putt.address.clone();
+            }
             let (power, preview) = fit_putt(hole, &mut choice, distance)?;
             choice = choice.with_aim_direction(read_putt(
                 &preview,
