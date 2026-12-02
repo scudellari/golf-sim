@@ -382,6 +382,11 @@ impl Forgiveness {
         }
     }
 
+    /// The full-swing meter's ring half-width.
+    pub fn meter_window_s(self) -> Real {
+        t::METER_WINDOW_S[self as usize]
+    }
+
     /// The putter's ring half-width on a level green.
     pub fn putt_window_s(self) -> Real {
         t::PUTT_WINDOW_S[self as usize]

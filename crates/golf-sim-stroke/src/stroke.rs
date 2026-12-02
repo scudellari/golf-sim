@@ -75,7 +75,8 @@ pub fn swing_spec(input: &StrokeInput, assists: Assists) -> SwingSpec {
 
 /// The swing spec of the meter in play at `forgiveness`. The putter's windows are its own, sized
 /// on a level green, so the ring's close is as hard to time on a 3 ft putt as on a 60 ft one.
-/// Every other club keeps the stock window scaled by the forgiveness, and the default pure zone.
+/// Every other club takes the full-swing meter's half-width at the forgiveness, a floor of
+/// `METER_WINDOW_FLOOR_SHARE` of it, and the meter's pure zone.
 pub fn meter_spec(
     input: &StrokeInput,
     forgiveness: Forgiveness,
@@ -94,11 +95,14 @@ pub fn meter_spec(
             half * t::METER_WINDOW_FLOOR_SHARE,
         );
     }
+    let half = forgiveness.meter_window_s();
     let assists = Assists {
-        window_scale: forgiveness.window_scale(),
+        window_scale: 1.0,
         strike_mode,
     };
-    swing_spec(input, assists)
+    let mut spec = sized_swing_spec(input, assists, half, half * t::METER_WINDOW_FLOOR_SHARE);
+    spec.pure_fault = t::METER_PURE_FAULT;
+    spec
 }
 
 /// The swing spec with a base timing window before difficulty and a floor under each side.

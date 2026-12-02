@@ -362,8 +362,12 @@ pub const METER_RATE_PER_S: Real = 1.0 / 1.1;
 /// The putter's ring half-widths on a level green, in forgiveness order: Casual, Club and
 /// Championship.
 pub const PUTT_WINDOW_S: [Real; 3] = [0.0064, 0.0040, 0.0028];
+/// The full-swing meter's ring half-widths, in forgiveness order: Casual, Club and Championship.
+pub const METER_WINDOW_S: [Real; 3] = [0.0116, 0.0066, 0.00372];
 /// The share of a meter's half-width that floors each side of its window.
 pub const METER_WINDOW_FLOOR_SHARE: Real = 0.40;
+/// The share of a full-swing meter's half-width inside which a strike is pure.
+pub const METER_PURE_FAULT: Real = 0.10;
 /// The putting meter keeps one tempo: the needle reaches any mark in `PUTT_TEMPO_S` and runs on to
 /// `PUTT_CAP_SHARE` of the mark.
 pub const PUTT_TEMPO_S: Real = 0.65;

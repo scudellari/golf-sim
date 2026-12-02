@@ -110,28 +110,6 @@ fn the_putters_ring_on_a_level_green_is_its_own_at_any_length() {
 }
 
 #[test]
-fn a_full_swing_meter_keeps_the_stock_window_scaled_by_forgiveness() {
-    let world = level_green(10.0);
-    let mut input = putt(&world, 1.0);
-    input.delivery.club = ClubId::Iron7;
-    input.delivery.address = stroke::stock(ClubId::Iron7);
-    for forgiveness in [
-        Forgiveness::Casual,
-        Forgiveness::Club,
-        Forgiveness::Championship,
-    ] {
-        let assists = golf_sim_stroke::address::Assists {
-            window_scale: forgiveness.window_scale(),
-            strike_mode: StrikeMode::Reticle,
-        };
-        assert_eq!(
-            stroke::meter_spec(&input, forgiveness, StrikeMode::Reticle),
-            stroke::swing_spec(&input, assists)
-        );
-    }
-}
-
-#[test]
 fn a_putts_length_steps_by_a_share() {
     for length in [0.1, 0.6] {
         let mut address = stroke::stock(ClubId::Putter);
