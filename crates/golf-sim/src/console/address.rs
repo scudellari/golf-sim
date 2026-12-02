@@ -160,7 +160,7 @@ impl AddressState {
     }
 
     /// Asks for a new preview once the change has rested.
-    pub fn refresh(&mut self, now_usec: i64) {
+    pub(super) fn refresh(&mut self, now_usec: i64) {
         self.preview_due_usec = Some(now_usec + PREVIEW_SETTLE_USEC);
     }
 
@@ -237,11 +237,12 @@ impl AddressState {
             }
             Input::ResetAddress => self.reset_to_slot(),
             Input::PresetSelect(slot) => {
-                if !(0..=slots(club).len() as i64).contains(&slot) {
-                    return Change::None;
+                // A slot the group lacks selects nothing, but the preview still waits as for a
+                // change.
+                if (0..=slots(club).len() as i64).contains(&slot) {
+                    self.setup.slot = slot;
+                    self.reset_to_slot();
                 }
-                self.setup.slot = slot;
-                self.reset_to_slot();
             }
             Input::Flagstick(flagstick_in) => self.flagstick_in = flagstick_in,
             Input::SwingPress => return Change::Swing,

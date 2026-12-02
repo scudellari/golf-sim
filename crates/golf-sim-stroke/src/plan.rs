@@ -1881,11 +1881,7 @@ impl Planner<'_, '_, '_, '_> {
     fn shot_setup(&self, kind: ShotKind, club: ClubId) -> Address {
         match self.ask.shots.get(&kind) {
             Some(tuned) => tuned.clone().fit(club),
-            None => shot_steps(kind)
-                .iter()
-                .fold(self.stock(club), |address, &(setting, steps)| {
-                    address.adjust(club, setting, steps)
-                }),
+            None => stepped(kind, club, self.stock(club)),
         }
     }
 
@@ -1933,16 +1929,22 @@ impl Faces {
     }
 }
 
-/// The steps from the club's Stock that make each shot type's default setup.
 /// The shot type's own setup on `club`, as a slot the player has not tuned holds it: its steps
 /// from the club's Stock.
 pub fn shot_address(kind: ShotKind, club: ClubId) -> Address {
-    shot_steps(kind).iter().fold(
-        stroke::stock(club).fit(club),
-        |address, &(setting, steps)| address.adjust(club, setting, steps),
-    )
+    stepped(kind, club, stroke::stock(club).fit(club))
 }
 
+/// `stock` moved by the shot type's steps.
+fn stepped(kind: ShotKind, club: ClubId, stock: Address) -> Address {
+    shot_steps(kind)
+        .iter()
+        .fold(stock, |address, &(setting, steps)| {
+            address.adjust(club, setting, steps)
+        })
+}
+
+/// The steps from the club's Stock that make each shot type's default setup.
 fn shot_steps(kind: ShotKind) -> &'static [(Setting, i32)] {
     match kind {
         ShotKind::Pitch => &[(Setting::SwingLength, -10)],

@@ -241,11 +241,22 @@ fn a_wedge_slot_resets_to_its_shot_setup() {
         .handle(Command::new(30, Input::ResetAddress))
         .unwrap();
     assert_eq!(console.view(30).address.address, chip.address);
+    console.defer_previews(true);
+    console.advance(500_000).unwrap();
+    console.finish_preview(PreviewJob::Preview);
     console
-        .handle(Command::new(40, Input::PresetSelect(4)))
+        .handle(Command::new(600_000, Input::PresetSelect(4)))
         .unwrap();
+    console.advance(749_999).unwrap();
+    assert!(console.pending_previews().is_empty());
+    console.advance(750_000).unwrap();
     assert_eq!(
-        console.view(40).address.slot,
+        console.pending_previews(),
+        [PreviewJob::Preview],
+        "a slot the group lacks still waits for the preview"
+    );
+    assert_eq!(
+        console.view(750_000).address.slot,
         2,
         "the sand wedge has three shot slots"
     );
