@@ -16,6 +16,7 @@ use golf_sim::{
         Console, Event, PreviewJob,
         command::Command,
         view::{ConsoleView, HudView, Phase, ReliefView},
+        watch::PlaybackView,
     },
     hole::Hole,
     observe::{ShotCause, ShotReport},
@@ -32,7 +33,7 @@ use super::{
     projection::{Pair, Projected, compared, rows},
 };
 
-const VIEW_PHASES: [Phase; 8] = [
+pub(super) const VIEW_PHASES: [Phase; 8] = [
     Phase::Address,
     Phase::Swing,
     Phase::Watch,
@@ -256,7 +257,7 @@ fn rests_after_strokes(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
     Ok(rests)
 }
 
-fn step(call: &str, stamp: i64, value: Variant) -> Variant {
+pub(super) fn step(call: &str, stamp: i64, value: Variant) -> Variant {
     object([
         ("call", call.into()),
         ("stamp", stamp.into()),
@@ -264,7 +265,7 @@ fn step(call: &str, stamp: i64, value: Variant) -> Variant {
     ])
 }
 
-fn reference_events(result: &Variant, path: &str) -> Result<Variant> {
+pub(super) fn reference_events(result: &Variant, path: &str) -> Result<Variant> {
     let Variant::Array(events) = result else {
         return Err(format!("{path}.result: expected events").into());
     };
@@ -293,7 +294,7 @@ fn reference_events(result: &Variant, path: &str) -> Result<Variant> {
     Ok(Variant::Array(Array::new(events)))
 }
 
-fn events_value(events: &[Event]) -> Variant {
+pub(super) fn events_value(events: &[Event]) -> Variant {
     Variant::Array(Array::new(
         events
             .iter()
@@ -350,11 +351,19 @@ const METER_REALS: [&str; 14] = [
 ];
 
 fn reference_view(view: &Dict, path: &str) -> Result<Variant> {
+    let mut fields = reference_common_fields(view, path)?;
+    fields.push(("hud", reference_hud(dict(view, "hud")?, path)?));
+    fields.extend(reference_address(view, path)?);
+    Ok(Variant::Dict(object_dict(fields)))
+}
+
+/// What the console owns at address and in the swing: the setup and its slot, the aim, the
+/// stance, the caddie's plan on its way and the meter.
+pub(super) fn reference_address(view: &Dict, path: &str) -> Result<Vec<(&'static str, Variant)>> {
     let address = dict(view, "address")?;
     let hud = dict(view, "hud")?;
     let footprint = dict(view, "footprint")?;
-    let mut fields = reference_common_fields(view, path)?;
-    fields.extend([
+    let mut fields = vec![
         ("aim", wide(view.get("aim"))?),
         ("aim_point", point_xz(view.get("aim_point"))?),
         (
@@ -365,8 +374,7 @@ fn reference_view(view: &Dict, path: &str) -> Result<Variant> {
             "planning",
             hud.get("planning").cloned().unwrap_or(Variant::Nil),
         ),
-        ("hud", reference_hud(hud, path)?),
-    ]);
+    ];
     for key in ["lead_foot_m", "trail_foot_m", "club_entry_m"] {
         fields.push((key, wide(footprint.get(key))?));
     }
@@ -411,7 +419,7 @@ fn reference_view(view: &Dict, path: &str) -> Result<Variant> {
         _ => Variant::Nil,
     };
     fields.push(("meter", meter));
-    Ok(Variant::Dict(object_dict(fields)))
+    Ok(fields)
 }
 
 fn view_value(view: &ConsoleView) -> Variant {
@@ -431,6 +439,7 @@ fn view_value(view: &ConsoleView) -> Variant {
         ("slope_across_rad", address.slope_across_rad),
     ];
     let mut fields = common_fields(view);
+    fields.push(("hud", hud_value(&view.hud)));
     fields.extend([
         ("aim", vec3(view.aim)),
         (
@@ -440,7 +449,6 @@ fn view_value(view: &ConsoleView) -> Variant {
         ),
         ("club_id", address.club.name().into()),
         ("planning", Variant::Bool(view.planning)),
-        ("hud", hud_value(&view.hud)),
         (
             "lead_foot_m",
             vec2(footprint.lead_foot_m.x, footprint.lead_foot_m.y),
@@ -467,7 +475,7 @@ fn view_value(view: &ConsoleView) -> Variant {
     Variant::Dict(object_dict(fields))
 }
 
-fn meter_value(meter: &SwingView) -> Variant {
+pub(super) fn meter_value(meter: &SwingView) -> Variant {
     let values: [(&str, Real); 14] = [
         ("club_speed_mps", meter.club_speed_mps),
         ("meter", meter.meter),
@@ -644,19 +652,7 @@ fn reference_common_fields(view: &Dict, path: &str) -> Result<Vec<(&'static str,
         })
         .collect::<Result<Vec<_>>>()?;
     counts.push(("card", Variant::Array(Array::new(card))));
-    let playback = match view.get("playback") {
-        Some(Variant::Dict(playback)) => {
-            let mut fields = vec![("ball", wide(playback.get("ball"))?)];
-            for key in PLAYBACK_REALS {
-                fields.push((key, real(playback, key, path)?.into()));
-            }
-            for key in PLAYBACK_FLAGS {
-                fields.push((key, playback.get(key).cloned().unwrap_or(Variant::Nil)));
-            }
-            Variant::Dict(object_dict(fields))
-        }
-        _ => Variant::Nil,
-    };
+    let playback = reference_playback(view, path)?;
     let report = match view.get("report") {
         Some(Variant::Dict(report)) => reference_report(report, path)?,
         _ => Variant::Nil,
@@ -717,16 +713,7 @@ fn common_fields(view: &ConsoleView) -> Vec<(&'static str, Variant)> {
         ),
         ("card", Variant::Array(Array::new(card))),
     ];
-    let playback = view.playback.map_or(Variant::Nil, |playback| {
-        object([
-            ("ball", vec3(playback.ball)),
-            ("time_s", playback.time_s.into()),
-            ("rest_s", playback.rest_s.into()),
-            ("landed", Variant::Bool(playback.landed)),
-            ("at_rest", Variant::Bool(playback.at_rest)),
-            ("holed", Variant::Bool(playback.holed)),
-        ])
-    });
+    let playback = playback_value(view.playback);
     vec![
         ("phase", (view.phase as i64).into()),
         ("ball_position", vec3(view.ball_position)),
@@ -741,7 +728,36 @@ fn common_fields(view: &ConsoleView) -> Vec<(&'static str, Variant)> {
     ]
 }
 
-fn reference_report(report: &Dict, path: &str) -> Result<Variant> {
+pub(super) fn reference_playback(view: &Dict, path: &str) -> Result<Variant> {
+    Ok(match view.get("playback") {
+        Some(Variant::Dict(playback)) => {
+            let mut fields = vec![("ball", wide(playback.get("ball"))?)];
+            for key in PLAYBACK_REALS {
+                fields.push((key, real(playback, key, path)?.into()));
+            }
+            for key in PLAYBACK_FLAGS {
+                fields.push((key, playback.get(key).cloned().unwrap_or(Variant::Nil)));
+            }
+            Variant::Dict(object_dict(fields))
+        }
+        _ => Variant::Nil,
+    })
+}
+
+pub(super) fn playback_value(playback: Option<PlaybackView>) -> Variant {
+    playback.map_or(Variant::Nil, |playback| {
+        object([
+            ("ball", vec3(playback.ball)),
+            ("time_s", playback.time_s.into()),
+            ("rest_s", playback.rest_s.into()),
+            ("landed", Variant::Bool(playback.landed)),
+            ("at_rest", Variant::Bool(playback.at_rest)),
+            ("holed", Variant::Bool(playback.holed)),
+        ])
+    })
+}
+
+pub(super) fn reference_report(report: &Dict, path: &str) -> Result<Variant> {
     let mut fields = Vec::new();
     for (group, keys) in REPORT_GROUPS {
         let values = keys
@@ -759,7 +775,7 @@ fn reference_report(report: &Dict, path: &str) -> Result<Variant> {
     Ok(Variant::Dict(object_dict(fields)))
 }
 
-fn report_value(report: &ShotReport) -> Variant {
+pub(super) fn report_value(report: &ShotReport) -> Variant {
     let groups: [&[Real]; 5] = [
         &[
             report.ball_speed_mps,
@@ -964,7 +980,7 @@ fn point3(point: [Real; 3]) -> Vec3 {
     Vec3::new(point[0], point[1], point[2])
 }
 
-fn phase_of(value: Option<&Variant>, path: &str) -> Result<Phase> {
+pub(super) fn phase_of(value: Option<&Variant>, path: &str) -> Result<Phase> {
     match value {
         Some(Variant::Int(code)) => usize::try_from(code.value())
             .ok()
@@ -974,20 +990,20 @@ fn phase_of(value: Option<&Variant>, path: &str) -> Result<Phase> {
     }
 }
 
-fn dict<'a>(dict: &'a Dict, key: &str) -> Result<&'a Dict> {
+pub(super) fn dict<'a>(dict: &'a Dict, key: &str) -> Result<&'a Dict> {
     dict.get(key)
         .and_then(Variant::as_dict)
         .ok_or_else(|| format!("{key}: expected dictionary").into())
 }
 
-fn integer(dict: &Dict, key: &str) -> Result<i64> {
+pub(super) fn integer(dict: &Dict, key: &str) -> Result<i64> {
     match dict.get(key) {
         Some(Variant::Int(value)) => Ok(value.value()),
         _ => Err(format!("{key}: expected int").into()),
     }
 }
 
-fn real(dict: &Dict, key: &str, path: &str) -> Result<Real> {
+pub(super) fn real(dict: &Dict, key: &str, path: &str) -> Result<Real> {
     match dict.get(key) {
         Some(Variant::Float(value)) => Ok(value.value()),
         Some(Variant::Int(value)) => Ok(value.value() as Real),
@@ -1006,7 +1022,7 @@ fn vector3(value: Option<&Variant>) -> Result<Vec3> {
 }
 
 /// A vector of the reference's at double width, so it compares with the core's by value.
-fn wide(value: Option<&Variant>) -> Result<Variant> {
+pub(super) fn wide(value: Option<&Variant>) -> Result<Variant> {
     Ok(match value {
         Some(Variant::Vector3(point)) => {
             let [x, y, z] = point.values;
@@ -1027,25 +1043,25 @@ fn point_xz(value: Option<&Variant>) -> Result<Variant> {
     })
 }
 
-fn vec3(point: Vec3) -> Variant {
+pub(super) fn vec3(point: Vec3) -> Variant {
     Variant::Vector3(Components {
         values: [point.x, point.y, point.z],
         width: FloatWidth::Double,
     })
 }
 
-fn vec2(x: Real, y: Real) -> Variant {
+pub(super) fn vec2(x: Real, y: Real) -> Variant {
     Variant::Vector2(Components {
         values: [x, y],
         width: FloatWidth::Double,
     })
 }
 
-fn object<const N: usize>(fields: [(&str, Variant); N]) -> Variant {
+pub(super) fn object<const N: usize>(fields: [(&str, Variant); N]) -> Variant {
     Variant::Dict(object_dict(fields))
 }
 
-fn object_dict<'a>(fields: impl IntoIterator<Item = (&'a str, Variant)>) -> Dict {
+pub(super) fn object_dict<'a>(fields: impl IntoIterator<Item = (&'a str, Variant)>) -> Dict {
     Dict::new(
         fields
             .into_iter()

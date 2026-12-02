@@ -66,7 +66,7 @@ pub struct Event {
 }
 
 impl Event {
-    fn new(kind: EventKind, time_usec: i64) -> Self {
+    pub(crate) fn new(kind: EventKind, time_usec: i64) -> Self {
         Self {
             kind,
             time_usec,
@@ -75,7 +75,7 @@ impl Event {
         }
     }
 
-    fn phase(phase: Phase, time_usec: i64) -> Self {
+    pub(crate) fn phase(phase: Phase, time_usec: i64) -> Self {
         Self {
             phase,
             ..Self::new(EventKind::PhaseChanged, time_usec)
@@ -809,7 +809,7 @@ fn is_player_choice(input: Input) -> bool {
     )
 }
 
-fn same_point(a: Vec3, b: Vec3) -> bool {
+pub(crate) fn same_point(a: Vec3, b: Vec3) -> bool {
     [(a.x, b.x), (a.y, b.y), (a.z, b.z)]
         .into_iter()
         .all(|(a, b)| caddie::is_equal_approx(a, b))

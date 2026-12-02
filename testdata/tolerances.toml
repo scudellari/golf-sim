@@ -259,6 +259,39 @@ discrete_share = 0.0
 "calls[*].value.hud.aim_distance_m" = { abs = 1e-3 }
 "calls[*].value.hole.landing" = { abs = 0.1 }
 
+["traces/range"]
+abs = 0.0
+rel = 0.0
+f32_steps = 8
+discrete_share = 0.0
+
+# Each ball's history mark is a whole stroke, compared at its landing and its rest as a stroke the
+# console plays is. The mean of the marks moves as far as one mark, and a deviation of two marks as
+# far as 0.05 m times the square root of two. A playback's end, and so the next ball's stamp, is
+# also a whole stroke's, and the layer's single-precision steps of the stamp cover its few
+# microseconds.
+["traces/range".fields]
+"calls[*].value.range.history[*].carry" = { abs = 0.05, rel = 0.0 }
+"calls[*].value.range.history[*].rest" = { abs = 0.05, rel = 0.0 }
+"calls[*].value.range.history[*].landing_point" = { abs = 0.05, rel = 0.0 }
+"calls[*].value.range.history[*].rest_point" = { abs = 0.05, rel = 0.0 }
+"calls[*].value.range.mean_carry_m" = { abs = 0.05, rel = 0.0 }
+"calls[*].value.range.mean_offline_m" = { abs = 0.05, rel = 0.0 }
+"calls[*].value.range.sd_carry_m" = { abs = 0.071, rel = 0.0 }
+"calls[*].value.range.sd_offline_m" = { abs = 0.071, rel = 0.0 }
+# The report and the playback read the whole stroke, under traces/hole's bounds.
+"calls[*].value.events[*].report.launch" = { abs = 1e-4, rel = 1e-4 }
+"calls[*].value.events[*].report.flight" = { abs = 0.05 }
+"calls[*].value.events[*].report.flight.carry_m" = { abs = 0.1 }
+"calls[*].value.events[*].report.landing" = { abs = 1e-3 }
+"calls[*].value.report.launch" = { abs = 1e-4, rel = 1e-4 }
+"calls[*].value.report.flight" = { abs = 0.05 }
+"calls[*].value.report.flight.carry_m" = { abs = 0.1 }
+"calls[*].value.report.landing" = { abs = 1e-3 }
+"calls[*].value.playback.ball" = { abs = 0.05 }
+"calls[*].value.playback.time_s" = { abs = 0.01 }
+"calls[*].value.playback.rest_s" = { abs = 0.01 }
+
 [hole]
 abs = 0.0
 rel = 0.0

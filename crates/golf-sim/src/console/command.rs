@@ -135,6 +135,17 @@ pub enum Input {
     NextHole,
     Relief,
     PickUp,
+    /// Steps a range option's choice, wrapping past either end.
+    RangeStep {
+        option: i64,
+        steps: i32,
+    },
+    /// Selects a range option's choice by its index.
+    RangeSelect {
+        option: i64,
+        choice: i32,
+    },
+    RangeClearHistory,
     Other(Kind),
 }
 
@@ -220,6 +231,15 @@ impl Command {
             Kind::NextHole => Input::NextHole,
             Kind::Relief => Input::Relief,
             Kind::PickUp => Input::PickUp,
+            Kind::RangeStep => Input::RangeStep {
+                option: int("index")?,
+                steps: steps()?,
+            },
+            Kind::RangeSelect => Input::RangeSelect {
+                option: int("index")?,
+                choice: steps()?,
+            },
+            Kind::RangeClearHistory => Input::RangeClearHistory,
             other => Input::Other(other),
         };
         Ok(Self::new(int("time_usec")?, input))

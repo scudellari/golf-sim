@@ -164,7 +164,7 @@ impl AddressState {
     }
 
     /// Asks for a new preview once the change has rested.
-    pub(super) fn refresh(&mut self, now_usec: i64) {
+    pub(crate) fn refresh(&mut self, now_usec: i64) {
         self.preview_due_usec = Some(now_usec + PREVIEW_SETTLE_USEC);
     }
 
