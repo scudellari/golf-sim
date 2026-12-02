@@ -136,15 +136,15 @@ fn sweep_reports_score_distribution_and_totals() {
     );
     let report: Value = serde_json::from_slice(&bytes).unwrap();
     let row = &report["holes"][0];
-    assert_eq!(row["score_counts"], serde_json::json!({"3": 1, "5": 1}));
-    assert_eq!(row["mean"], 4.0);
-    assert_eq!(row["std_dev"], 1.0);
+    assert_eq!(row["score_counts"], serde_json::json!({"4": 1, "5": 1}));
+    assert_eq!(row["mean"], 4.5);
+    assert_eq!(row["std_dev"], 0.5);
     assert_eq!(row["fairways_hit"], 2);
     assert_eq!(row["greens_in_regulation"], 2);
-    assert_eq!(row["putts"], 4);
+    assert_eq!(row["putts"], 5);
     assert_eq!(row["penalties"], 0);
     assert_eq!(row["holed"], 2);
-    assert_eq!(row["finishes"].as_array().unwrap().len(), 8);
+    assert_eq!(row["finishes"].as_array().unwrap().len(), 9);
 }
 
 #[test]

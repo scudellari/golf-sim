@@ -8,7 +8,7 @@ use golf_sim::{
     stroke::{
         address::Setting,
         delivery::DeliveryInput,
-        results::Preview,
+        results::{End, Preview},
         stroke::{self, StrokeInput},
         tuning::{PUTT_REACH_SPEED, SPEED_AT_ZERO_POWER},
     },
@@ -19,6 +19,9 @@ use crate::protocol::ProfileName;
 const STROKE_LIMIT: usize = 20;
 /// The step the session snaps a putt's length to, a few inches of roll on a short putt.
 const PUTT_MARK_STEP: Real = 0.002;
+/// The trial putts a break read rolls after the first, and the pass it settles for.
+const READ_TRIES: usize = 6;
+const READ_CLOSE_M: Real = 0.01;
 const RELIEF_ORDER: [ReliefOption; 3] = [
     ReliefOption::Lateral,
     ReliefOption::BackOnLine,
@@ -188,13 +191,12 @@ impl Golfer {
                 choice.address = putt.address.clone();
             }
             let (power, preview) = fit_putt(hole, &mut choice, distance)?;
-            choice = choice.with_aim_direction(read_putt(
-                &preview,
-                aim,
-                point(ball.spot),
-                point(view.cup),
-                distance,
-            ));
+            let read = if view.mode == Mode::Caddie {
+                read_break(hole, &choice, power, aim, point(ball.spot), point(view.cup))?
+            } else {
+                read_putt(&preview, aim, point(ball.spot), point(view.cup), distance)
+            };
+            choice = choice.with_aim_direction(read);
             power
         };
         let chip = !putting && distance < 18.0;
@@ -355,6 +357,77 @@ fn read_putt(preview: &Preview, aim: Vec3, ball: Vec3, cup: Vec3, distance: Real
     }
 }
 
+/// At Caddie the golfer reads the whole break, as a good player reads a green: he rolls the putt
+/// on a copy of the hole with exact hands and turns the aim until its line runs over the cup. The
+/// start line the preview shows is under a metre, so it shows almost none of the break.
+fn read_break(
+    hole: &Hole,
+    choice: &StrokeChoice,
+    power: Real,
+    aim: Vec3,
+    ball: Vec3,
+    cup: Vec3,
+) -> Result<Vec3, String> {
+    let toward = Vec3::new(cup.x - ball.x, 0.0, cup.z - ball.z);
+    let distance = toward.length();
+    if distance < 0.2 {
+        return Ok(aim);
+    }
+    let at_cup = toward * (1.0 / distance);
+    let side = Vec3::new(-at_cup.z, 0.0, at_cup.x);
+    // The signed width the line passes the cup by, right positive, or None when it drops.
+    let pass = |angle: Real| -> Result<Option<Real>, String> {
+        let mut trial = hole.clone();
+        let mut putt = choice.clone().with_aim_direction(turn_aim(at_cup, angle));
+        putt.swing = Swing::Exact {
+            power,
+            timing_fault: 0.0,
+            strike_m: Some(Vec2::ZERO),
+        };
+        let step = trial
+            .act(Action::Stroke(putt))
+            .map_err(|error| error.to_string())?;
+        let stroke = step.stroke.ok_or("no stroke from a trial putt")?;
+        if stroke.outcome.end == End::Holed {
+            return Ok(None);
+        }
+        let nearest = stroke
+            .playback
+            .positions
+            .iter()
+            .map(|&p| Vec3::new(p.x - cup.x, 0.0, p.z - cup.z))
+            .min_by(|a, b| a.length().total_cmp(&b.length()))
+            .ok_or("no path from a trial putt")?;
+        Ok(Some(if nearest.dot(side) >= 0.0 {
+            nearest.length()
+        } else {
+            -nearest.length()
+        }))
+    };
+    // Secant steps on the pass width, from the line at the cup and a turn by its first miss.
+    let mut a = 0.0;
+    let Some(mut miss_a) = pass(a)? else {
+        return Ok(at_cup);
+    };
+    let mut best = (miss_a.abs(), a);
+    let mut b = -miss_a / distance;
+    for _ in 0..READ_TRIES {
+        let Some(miss_b) = pass(b)? else {
+            return Ok(turn_aim(at_cup, b));
+        };
+        if miss_b.abs() < best.0 {
+            best = (miss_b.abs(), b);
+        }
+        if miss_b.abs() < READ_CLOSE_M || miss_b == miss_a {
+            break;
+        }
+        let next = b - miss_b * (b - a) / (miss_b - miss_a);
+        (a, miss_a) = (b, miss_b);
+        b = next;
+    }
+    Ok(turn_aim(at_cup, best.1))
+}
+
 fn stock_carry(choice: &StrokeChoice, ball: LieReading) -> Real {
     // Without a plan, the club's stock yardage on level ground, independent of the lie.
     let surface = if ball.surface == Surface::Tee {
@@ -380,4 +453,50 @@ fn stock_carry(choice: &StrokeChoice, ball: LieReading) -> Real {
         Vec3::new(0.0, 0.0, -1.0),
     );
     stroke::stock_carry(&input)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use golf_sim::{
+        base::Seed,
+        course::course::Course,
+        records::hole::{Entry, HoleRecord},
+        setup::HoleSetup,
+    };
+
+    use super::*;
+
+    /// With exact hands at Caddie the golfer reads each putt's whole break, so his first putt drops.
+    #[test]
+    fn exact_hands_at_caddie_hole_the_first_putt() {
+        let course = Course::open(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/courses/test-course"),
+        )
+        .unwrap();
+        for number in 1..=3 {
+            for seed in 1..=5 {
+                let mut setup = HoleSetup::standard(&course, number, Seed(seed));
+                setup.settings.info_mode = Mode::Caddie;
+                let bytes = HoleRecord::begin(setup, HoleRecord::agent_driver("policy test"))
+                    .to_bytes()
+                    .unwrap();
+                let mut hole = Hole::resume(course.clone(), &bytes).unwrap();
+                let played = play(&mut hole, Mode::Caddie, Hands::Exact).unwrap();
+                let putts = hole
+                    .record()
+                    .entries
+                    .iter()
+                    .filter(|entry| {
+                        matches!(entry, Entry::Stroke(stroke) if stroke.facts.club_id == ClubId::Putter)
+                    })
+                    .count();
+                assert!(
+                    played.holed && putts <= 1,
+                    "hole {number}, seed {seed}: {putts} putts"
+                );
+            }
+        }
+    }
 }

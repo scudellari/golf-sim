@@ -123,8 +123,9 @@ fn exact_golfer_matches_most_reference_scores() {
     println!("{report}");
     // The batch policy is the core's own golfer, which follows the reference's golfer at each
     // level but not stroke for stroke. The records check replays the reference's strokes exactly.
-    // At Caddie this golfer reads a putt's roll where the reference's paces it from his last
-    // putts, so most Caddie plays here take a putt fewer.
+    // At Caddie this golfer reads a putt's roll and its whole break, where the reference's paces
+    // it from his last putts and reads only its start line. With exact hands he holes his first
+    // putt, so no Caddie play here takes more strokes than the reference's.
     let missed = |mode: &str| {
         let suffix = format!("/{mode}");
         mismatches
@@ -134,7 +135,11 @@ fn exact_golfer_matches_most_reference_scores() {
     };
     assert_eq!(missed("easy"), 0, "{report}");
     assert_eq!(missed("tour"), 0, "{report}");
-    assert!(missed("caddie") <= 12, "{report}");
+    let caddie_worse = actual
+        .iter()
+        .filter(|(id, played)| id.ends_with("/caddie") && **played > expected[*id])
+        .count();
+    assert_eq!(caddie_worse, 0, "{report}");
 }
 
 #[test]
