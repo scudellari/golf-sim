@@ -25,11 +25,12 @@ impl Console {
         let tee = setup.tee(course).expect("checked tee");
         let rules = self.shown.as_ref().unwrap_or(hole.rules());
         let strokes = rules.strokes();
-        let spot = self.address.situation.spot;
+        let spot = self.address.situation.ball.spot;
         let decide = phase == Phase::Decide;
         let done = phase == Phase::HoleDone;
-        let on_green =
-            self.address.situation.surface == Surface::Green && !decide && (!done || self.holed());
+        let on_green = self.address.situation.ball.surface == Surface::Green
+            && !decide
+            && (!done || self.holed());
         let on_tee = !decide && !done && self.in_teeing_area(spot);
         let own = tee.position;
         HoleView {
@@ -62,6 +63,7 @@ impl Console {
                 Phase::HoleDone => HolePrompt::HoleDone,
                 _ => HolePrompt::None,
             },
+            landing: None,
             relief_available: phase == Phase::Address
                 && hole
                     .rules()

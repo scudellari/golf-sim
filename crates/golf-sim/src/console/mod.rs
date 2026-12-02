@@ -12,15 +12,21 @@ pub mod swing;
 pub mod view;
 pub mod watch;
 
-use golf_sim_base::{PromptKind, Real, Surface, Vec2, Vec3, num::wrapf};
+use golf_sim_base::{ClubId, PromptKind, Real, Surface, Vec2, Vec3, num::wrapf};
+use golf_sim_conditions::lies::{BallLie, Sit};
 use golf_sim_rules::rulings::HoleRules;
-use golf_sim_stroke::{caddie, results::StrokeResult, stroke};
+use golf_sim_stroke::{
+    address::Address,
+    caddie,
+    results::{Preview, StrokeResult},
+    stroke,
+};
 
 use self::{
     address::{AddressState, Change, Setup, Situation},
     command::{Command, Input},
     swing::LiveSwing,
-    view::{AddressView, ConsoleView, Phase},
+    view::{AddressView, ConsoleView, HudView, Phase},
     watch::{REST_HOLD_S, Watch},
 };
 use crate::{
@@ -145,14 +151,32 @@ pub struct Console {
     shown: Option<HoleRules>,
     /// How long a ball that is not holed rests on screen before the next address.
     hold_s: Real,
+    /// The caddie's preview of the setup in hand: the last one handed back, and one that has
+    /// fallen due and waits to be. Easy and Caddie only.
+    preview: Option<Preview>,
+    preview_due: Option<Preview>,
+    /// Easy's preview to the rangefinder's point, handed back and waiting.
+    range_preview: Option<Preview>,
+    range_due: Option<Preview>,
+    /// The club and setup the stock carry was last read for, and the carry.
+    stock: Option<StockCarry>,
+}
+
+/// The stock carry of a club and setup. It reads nothing of the world, so it changes only with
+/// them.
+#[derive(Clone, Debug)]
+struct StockCarry {
+    club: ClubId,
+    address: Address,
+    carry_m: Option<Real>,
 }
 
 impl Console {
     /// A console at the first address of `hole`, which begins at the first stamp it hears.
     pub fn new(hole: Hole) -> Self {
         let placeholder = Situation {
-            spot: Vec3::ZERO,
-            surface: Surface::Tee,
+            ball: BallLie::on(Surface::Tee, Sit::Normal, Vec3::ZERO),
+            clock_s: 0.0,
             first_aim: Vec3::new(0.0, 0.0, -1.0),
             target: Vec3::ZERO,
         };
@@ -170,6 +194,11 @@ impl Console {
             report: None,
             shown: None,
             hold_s: REST_HOLD_S,
+            preview: None,
+            preview_due: None,
+            range_preview: None,
+            range_due: None,
+            stock: None,
         };
         console.begin(NOT_STARTED, true);
         console
@@ -219,8 +248,16 @@ impl Console {
                     self.take_up(asked);
                 }
             }
-            PreviewJob::Preview => self.preview_ready = false,
-            PreviewJob::Range => self.range_ready = false,
+            PreviewJob::Preview => {
+                if std::mem::take(&mut self.preview_ready) {
+                    self.preview = self.preview_due.take();
+                }
+            }
+            PreviewJob::Range => {
+                if std::mem::take(&mut self.range_ready) {
+                    self.range_preview = self.range_due.take();
+                }
+            }
         }
     }
 
@@ -257,7 +294,7 @@ impl Console {
             .expect("a played stroke has an entry");
         let report = observe::shot_report(facts, &result, self.address.situation.target);
         let pace = self.hole.record().setup.settings.pace;
-        self.watch = Some(Watch::new(result, impact, pace, self.hold_s));
+        self.watch = Some(Watch::new(result, impact, pace));
         self.report = Some(report.clone());
         self.shown = Some(shown);
         self.stage = Stage::Watch;
@@ -300,7 +337,16 @@ impl Console {
 
     /// Moves the console to `now_usec`: a preview that falls due, and the meter's cap and timeout.
     pub fn advance(&mut self, now_usec: i64) -> Result<Vec<Event>, ActionRefusal> {
-        let mut events = self.step(now_usec)?;
+        // A step that ends a swing or a watch moves the console on, and what the next stage has
+        // due by now falls due in the same call.
+        let mut events = Vec::new();
+        loop {
+            let more = self.step(now_usec)?;
+            if more.is_empty() {
+                break;
+            }
+            events.extend(more);
+        }
         if !self.defers_previews {
             // A plan that comes back changes the club and the setup, and the preview they need
             // may already be due, so it runs in the same call.
@@ -324,7 +370,9 @@ impl Console {
                     && range.due_usec.is_some_and(|due| now_usec >= due)
                 {
                     range.due_usec = None;
+                    let point = range.point;
                     self.range_ready = true;
+                    self.range_due = self.read_preview(Vec3::new(point.x, 0.0, point.y));
                 }
                 if self
                     .address
@@ -333,6 +381,7 @@ impl Console {
                 {
                     self.address.preview_due_usec = None;
                     self.preview_ready = true;
+                    self.preview_due = self.read_preview(self.preview_target());
                 }
                 Ok(Vec::new())
             }
@@ -341,7 +390,10 @@ impl Console {
                 self.finish_swing()
             }
             Stage::Watch => {
-                let hold_end = self.watch.as_ref().map_or(now_usec, Watch::hold_end_usec);
+                let hold_end = self
+                    .watch
+                    .as_ref()
+                    .map_or(now_usec, |watch| watch.hold_end_usec(self.hold_s));
                 Ok(if now_usec >= hold_end {
                     self.end_watch(hold_end)
                 } else {
@@ -381,9 +433,14 @@ impl Console {
                 .hole
                 .rules()
                 .last()
-                .map_or(address.situation.spot, |ruling| ruling.rest),
-            _ => address.situation.spot,
+                .map_or(address.situation.ball.spot, |ruling| ruling.rest),
+            _ => address.situation.ball.spot,
         };
+        let hud = self.hud(now_usec);
+        let mut hole = self.hole_view(phase);
+        if phase == Phase::Address {
+            hole.landing = self.landing(&hud, ball_position);
+        }
         ConsoleView {
             phase,
             address: AddressView {
@@ -405,12 +462,26 @@ impl Console {
             footprint: setup.address.footprint(setup.club),
             planning: self.plan.is_some(),
             meter,
-            hole: self.hole_view(phase),
+            hud,
+            hole,
             report: self.report.clone(),
             report_landed: playback.is_none_or(|playback| playback.landed),
             report_final: playback.is_none_or(|playback| playback.at_rest),
             playback,
         }
+    }
+
+    /// Where a centred, on-time swing along the aim lands: at Easy's carry in the day's air, or
+    /// else at the stock carry. None for a carry that reaches within 25 m of the flag.
+    fn landing(&self, hud: &HudView, ball: Vec3) -> Option<Vec3> {
+        let carry = hud.nominal_carry_m.or(hud.stock_carry_m)?;
+        let cup = self.address.situation.target;
+        let to_cup = Vec2::new(cup.x - ball.x, cup.z - ball.z).length();
+        (carry < to_cup - view::LANDING_SHORT_OF_FLAG_M).then(|| {
+            let landing = ball + self.address.aim() * carry;
+            let ground = self.hole.course().height_at(landing);
+            Vec3::new(landing.x, ground, landing.z)
+        })
     }
 
     fn mode(&self) -> Mode {
@@ -471,13 +542,13 @@ impl Console {
             .cup_position()
             .expect("checked cup");
         let situation = Situation {
-            spot: ball.spot,
-            surface: ball.surface,
+            ball,
+            clock_s: self.hole.clock_s(),
             first_aim: self.hole.first_aim(cup),
             target: cup,
         };
         let moved = first
-            || !same_point(situation.spot, self.address.situation.spot)
+            || !same_point(situation.ball.spot, self.address.situation.ball.spot)
             || situation.target != self.address.situation.target;
         let state = &mut self.address;
         if moved {
@@ -486,14 +557,17 @@ impl Console {
             state.before_plan = None;
             state.range = None;
             self.range_ready = false;
+            self.range_preview = None;
+            self.range_due = None;
             self.plan = None;
         }
+        // Every stroke moves the clock, so the world the last preview read is gone.
+        self.preview = None;
         state.situation = situation;
         state.start_usec = now_usec;
         state.flagstick_in = ball.surface != Surface::Green;
         self.stage = Stage::Address;
         self.stroke = None;
-        // Every stroke moves the clock, so the world the last preview read is gone.
         self.refresh(now_usec);
         let mut events = vec![Event::phase(Phase::Address, now_usec)];
         if again {
@@ -530,10 +604,46 @@ impl Console {
         });
     }
 
-    /// Asks for a new preview once the change has rested, in place of any on its way.
+    /// Asks for a new preview once the change has rested, in place of any on its way. The stock
+    /// carry follows the club and the setup at once.
     fn refresh(&mut self, now_usec: i64) {
         self.address.refresh(now_usec);
         self.preview_ready = false;
+        self.preview_due = None;
+        let setup = &self.address.setup;
+        let stale = self
+            .stock
+            .as_ref()
+            .is_none_or(|stock| stock.club != setup.club || !stock.address.same_as(&setup.address));
+        if stale {
+            let (input, _) = self.address_input();
+            let teed = self.address.situation.ball.is_teed();
+            self.stock = Some(StockCarry {
+                club: setup.club,
+                address: setup.address.clone(),
+                carry_m: observe::stock_carry_reading(input, teed).map(|carry| carry.exact_m),
+            });
+        }
+    }
+
+    /// The caddie's preview of the setup in hand to `target`, as it reads when its job falls due.
+    /// None at Tour, which shows none.
+    fn read_preview(&self, target: Vec3) -> Option<Preview> {
+        if !self.mode().has_caddie() {
+            return None;
+        }
+        let (input, _) = self.address_input();
+        let world = self.hole.world_at(self.address.situation.clock_s);
+        Some(stroke::preview(&input, &world, Some(target), None))
+    }
+
+    /// What the caddie reads the air to: the point the player clicked, or the stroke's target.
+    fn preview_target(&self) -> Vec3 {
+        self.address
+            .aim_point
+            .map_or(self.address.situation.target, |point| {
+                Vec3::new(point.x, 0.0, point.y)
+            })
     }
 
     /// Puts back the club, setup and aim of the stroke played again from this spot.
@@ -572,7 +682,7 @@ impl Console {
             return;
         };
         let state = &mut self.address;
-        let spot = state.situation.spot;
+        let spot = state.situation.ball.spot;
         let to = Vec2::new(plan.target.x - spot.x, plan.target.z - spot.z);
         let chosen = !same_point(plan.target, asked.target) && to.length() > 0.0;
         if (chosen || plan.aim_off_rad != 0.0) && state.before_plan.is_none() {
@@ -611,6 +721,7 @@ impl Console {
             Change::None => Vec::new(),
             Change::Range => {
                 self.range_ready = false;
+                self.range_due = None;
                 Vec::new()
             }
             Change::Setup => {

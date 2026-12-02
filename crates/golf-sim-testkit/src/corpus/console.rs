@@ -14,11 +14,11 @@ use golf_sim::{
     console::{
         Console, Event, PreviewJob,
         command::Command,
-        view::{ConsoleView, Phase},
+        view::{ConsoleView, HudView, Phase},
     },
     hole::Hole,
     observe::{ShotCause, ShotReport},
-    setup::{HoleSetup, PlaySettings},
+    setup::{HoleSetup, Mode, PlaySettings},
 };
 use golf_sim_base::{
     Real, Vec3,
@@ -370,6 +370,7 @@ fn reference_view(view: &Dict, path: &str) -> Result<Variant> {
             "planning",
             hud.get("planning").cloned().unwrap_or(Variant::Nil),
         ),
+        ("hud", reference_hud(hud, path)?),
     ]);
     for key in ["lead_foot_m", "trail_foot_m", "club_entry_m"] {
         fields.push((key, wide(footprint.get(key))?));
@@ -444,6 +445,7 @@ fn view_value(view: &ConsoleView) -> Variant {
         ),
         ("club_id", address.club.name().into()),
         ("planning", Variant::Bool(view.planning)),
+        ("hud", hud_value(&view.hud)),
         (
             "lead_foot_m",
             vec2(footprint.lead_foot_m.x, footprint.lead_foot_m.y),
@@ -589,6 +591,7 @@ fn reference_common_fields(view: &Dict, path: &str) -> Result<Vec<(&'static str,
     }
     counts.push(("pin", wide(hole.get("pin"))?));
     counts.push(("tee_offset", wide(hole.get("tee_offset"))?));
+    counts.push(("landing", finite_point(hole.get("landing"))?));
     let Some(Variant::Array(card)) = hole.get("card") else {
         return Err(format!("{path}.hole_view.card: expected array").into());
     };
@@ -680,6 +683,7 @@ fn common_fields(view: &ConsoleView) -> Vec<(&'static str, Variant)> {
         ("on_tee", Variant::Bool(hole.on_tee)),
         ("pin", vec3(hole.pin)),
         ("tee_offset", vec3(hole.tee_offset)),
+        ("landing", hole.landing.map_or(Variant::Nil, vec3)),
         ("card", Variant::Array(Array::new(card))),
     ];
     let playback = view.playback.map_or(Variant::Nil, |playback| {
@@ -789,6 +793,115 @@ fn report_value(report: &ShotReport) -> Variant {
     };
     fields.push(("cause", cause.into()));
     Variant::Dict(object_dict(fields))
+}
+
+const HUD_NUMBERS: [&str; 10] = [
+    "target_distance_m",
+    "plays_like_m",
+    "nominal_carry_m",
+    "stock_carry_m",
+    "aim_distance_m",
+    "range_distance_m",
+    "range_rise_m",
+    "range_plays_like_m",
+    "nominal_roll_m",
+    "face_half_width_m",
+];
+
+fn reference_hud(hud: &Dict, path: &str) -> Result<Variant> {
+    let mut fields = vec![
+        ("level", Variant::Int(integer(hud, "level")?.into())),
+        ("bag_index", Variant::Int(integer(hud, "bag_index")?.into())),
+        ("wind_mph", Variant::Int(integer(hud, "wind_mph")?.into())),
+        ("face_height_m", real(hud, "face_height_m", path)?.into()),
+        ("felt_wind_mps", wide(hud.get("felt_wind_mps"))?),
+        ("flag_wind_mps", wide(hud.get("flag_wind_mps"))?),
+        ("putt_line", points(hud.get("putt_line"))?),
+    ];
+    for key in ["face_is_wood", "putting"] {
+        fields.push((key, hud.get(key).cloned().unwrap_or(Variant::Nil)));
+    }
+    for key in HUD_NUMBERS {
+        fields.push((key, optional_real(hud, key, path)?));
+    }
+    Ok(Variant::Dict(object_dict(fields)))
+}
+
+fn hud_value(hud: &HudView) -> Variant {
+    // The reference's PlaySettings.InfoLevel, in its order.
+    let level: i64 = match hud.mode {
+        Mode::Easy => 0,
+        Mode::Caddie => 1,
+        Mode::Tour => 2,
+    };
+    let numbers: [Option<Real>; 10] = [
+        Some(hud.target_distance_m),
+        hud.plays_like_m,
+        hud.nominal_carry_m,
+        hud.stock_carry_m,
+        hud.aim_distance_m,
+        hud.range_distance_m,
+        hud.range_rise_m,
+        hud.range_plays_like_m,
+        hud.nominal_roll_m,
+        Some(hud.face_half_width_m),
+    ];
+    let mut fields = vec![
+        ("level", level.into()),
+        ("bag_index", hud.bag_index.into()),
+        ("wind_mph", hud.wind_mph.into()),
+        ("face_height_m", hud.face_height_m.into()),
+        ("felt_wind_mps", vec3(hud.felt_wind_mps)),
+        ("flag_wind_mps", vec3(hud.flag_wind_mps)),
+        (
+            "putt_line",
+            Variant::Array(Array::new(
+                hud.putt_line.iter().copied().map(vec3).collect(),
+            )),
+        ),
+        ("face_is_wood", Variant::Bool(hud.face_is_wood)),
+        ("putting", Variant::Bool(hud.putting)),
+    ];
+    fields.extend(
+        HUD_NUMBERS
+            .into_iter()
+            .zip(numbers)
+            .map(|(key, value)| (key, value.map_or(Variant::Nil, Variant::from))),
+    );
+    Variant::Dict(object_dict(fields))
+}
+
+/// A number the reference shows, or nil for one it does not (NAN, projected as null).
+fn optional_real(dict: &Dict, key: &str, path: &str) -> Result<Variant> {
+    match dict.get(key) {
+        None | Some(Variant::Nil) => Ok(Variant::Nil),
+        Some(Variant::Float(value)) if value.value().is_nan() => Ok(Variant::Nil),
+        _ => Ok(real(dict, key, path)?.into()),
+    }
+}
+
+/// A packed array of points, as vectors at double width.
+fn points(value: Option<&Variant>) -> Result<Variant> {
+    match value {
+        Some(Variant::PackedVector3Array(points)) => Ok(Variant::Array(Array::new(
+            points
+                .values
+                .iter()
+                .map(|&[x, y, z]| vec3(Vec3::new(x, y, z)))
+                .collect(),
+        ))),
+        _ => Err("expected a PackedVector3Array".into()),
+    }
+}
+
+/// A point the reference may leave at infinity for none.
+fn finite_point(value: Option<&Variant>) -> Result<Variant> {
+    let point = vector3(value)?;
+    Ok(if point.x.is_finite() {
+        vec3(point)
+    } else {
+        Variant::Nil
+    })
 }
 
 fn point3(point: [Real; 3]) -> Vec3 {

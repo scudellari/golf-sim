@@ -1,9 +1,10 @@
 //! The address a person builds before the swing: the club, its setup, the aim and the flagstick.
 
 use golf_sim_base::{
-    ClubId, Real, Surface, Vec2, Vec3,
+    ClubId, Real, Vec2, Vec3,
     num::{snappedf, wrapf},
 };
+use golf_sim_conditions::lies::BallLie;
 use golf_sim_stroke::{
     address::{Address, Intent, Setting},
     bag::{self, Group},
@@ -37,8 +38,10 @@ const UP: Vec3 = Vec3 {
 /// What one address is played from: the ball's spot and the line the golfer first faces.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Situation {
-    pub spot: Vec3,
-    pub surface: Surface,
+    /// The ball in play. Its spot is where the golfer addresses it.
+    pub ball: BallLie,
+    /// The round's clock at this address: the world the HUD and the previews read.
+    pub clock_s: Real,
     pub first_aim: Vec3,
     pub target: Vec3,
 }
@@ -208,7 +211,7 @@ impl AddressState {
                 return Change::Range;
             }
             Input::AimAt(point) => {
-                let spot = self.situation.spot;
+                let spot = self.situation.ball.spot;
                 let to = Vec3::new(point.x - spot.x, 0.0, point.y - spot.z);
                 if !point.x.is_finite() || !point.y.is_finite() || to.length() < MIN_AIM_POINT_M {
                     return Change::None;

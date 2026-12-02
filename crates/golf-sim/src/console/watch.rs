@@ -27,16 +27,14 @@ pub struct Watch {
     result: StrokeResult,
     impact_usec: i64,
     pace: Real,
-    hold_s: Real,
 }
 
 impl Watch {
-    pub fn new(result: StrokeResult, impact_usec: i64, pace: Real, hold_s: Real) -> Self {
+    pub fn new(result: StrokeResult, impact_usec: i64, pace: Real) -> Self {
         Self {
             result,
             impact_usec,
             pace,
-            hold_s,
         }
     }
 
@@ -44,13 +42,13 @@ impl Watch {
         &self.result
     }
 
-    /// The first instant at which the shot has played out and rested for its hold. A holed ball
+    /// The first instant at which the shot has played out and rested for `hold_s`. A holed ball
     /// always rests for the standard hold.
-    pub fn hold_end_usec(&self) -> i64 {
+    pub fn hold_end_usec(&self, hold_s: Real) -> i64 {
         let hold = if self.result.outcome.end == End::Holed {
             REST_HOLD_S
         } else {
-            self.hold_s
+            hold_s
         };
         self.impact_usec + ((self.rest_wall_s() + hold) * 1e6).ceil() as i64
     }

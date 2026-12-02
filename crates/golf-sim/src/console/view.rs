@@ -1,12 +1,22 @@
-//! The values a screen draws from the console at address and in the swing.
+//! The values a screen draws from the console: `view(now)` builds them and changes nothing.
 
 use golf_sim_base::{ClubId, Real, Vec2, Vec3};
 use golf_sim_course::legal::StanceFootprint;
-use golf_sim_stroke::address::Address;
+use golf_sim_physics::{facade::standard_club, samplers::GroundSampler, values::units::MPH};
+use golf_sim_stroke::{
+    address::Address,
+    bag::{self, Group},
+    caddie::{self, CaddieRead, Term},
+    results::Preview,
+};
 use golf_sim_swing::session::SwingView;
 
 pub use super::watch::PlaybackView;
-use crate::observe::{CardStroke, ShotReport};
+use super::{Console, Stage};
+use crate::{
+    observe::{CardStroke, ShotReport},
+    setup::Mode,
+};
 
 /// The reference's `SessionView.Phase`, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +60,7 @@ pub struct ConsoleView {
     pub planning: bool,
     /// The meter, at address none, and from the swing key on the swing in hand.
     pub meter: Option<SwingView>,
+    pub hud: HudView,
     pub hole: HoleView,
     /// The shot being played back, and a holed ball's last frame once the hole is done.
     pub playback: Option<PlaybackView>,
@@ -59,6 +70,50 @@ pub struct ConsoleView {
     /// all of it at rest.
     pub report_landed: bool,
     pub report_final: bool,
+}
+
+/// Easy shows no plays-like distance within this much of the distance itself.
+const EXACT_PLAYS_LIKE_M: Real = 0.5;
+/// The felt wind under this speed is a calm, with no speed shown.
+const CALM_MPS: Real = 0.2;
+/// A rangefinder point nearer the ball than this is read along the aim.
+const MIN_AIM_POINT_M: Real = 0.5;
+/// The target camera's landing shows only a carry this far short of the flag.
+pub(super) const LANDING_SHORT_OF_FLAG_M: Real = 25.0;
+
+/// What the HUD shows at address at the level in play. None is a number this level does not
+/// show.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HudView {
+    pub mode: Mode,
+    /// The club's place in the bag, from the driver.
+    pub bag_index: i64,
+    pub face_half_width_m: Real,
+    pub face_height_m: Real,
+    pub face_is_wood: bool,
+    pub putting: bool,
+    /// The felt wind to the mph, 0 in a calm.
+    pub wind_mph: i64,
+    pub felt_wind_mps: Vec3,
+    /// The wind as flags and trees show it, gust included.
+    pub flag_wind_mps: Vec3,
+    pub target_distance_m: Real,
+    /// Easy: the preview's, through the physics. Caddie: his rounded read, when it moves the
+    /// distance.
+    pub plays_like_m: Option<Real>,
+    /// Easy's carry of a centred, on-time swing in the day's air.
+    pub nominal_carry_m: Option<Real>,
+    /// The setup's carry in still standard air on level ground. None for a putt.
+    pub stock_carry_m: Option<Real>,
+    /// The flat distance to the point the player clicked to aim at.
+    pub aim_distance_m: Option<Real>,
+    pub range_distance_m: Option<Real>,
+    pub range_rise_m: Option<Real>,
+    pub range_plays_like_m: Option<Real>,
+    /// Easy's roll of a centred, on-time putt.
+    pub nominal_roll_m: Option<Real>,
+    /// The first metre of the preview's roll, at Easy and Caddie.
+    pub putt_line: Vec<Vec3>,
 }
 
 /// What the player is asked. None while a stroke is addressed, swung or watched.
@@ -89,7 +144,116 @@ pub struct HoleView {
     pub on_tee: bool,
     /// While on the tee, how far the stroke's spot lies from the tee's own point.
     pub tee_offset: Vec3,
+    /// Where a centred, on-time swing along the aim would land, for the target camera: Easy's
+    /// carry in the day's air, or the stock carry. At address only, and only short of the flag.
+    pub landing: Option<Vec3>,
     pub prompt: HolePrompt,
     pub relief_available: bool,
     pub card: Vec<CardStroke>,
+}
+
+impl Console {
+    /// The HUD for the address in hand, read in the world and from the ball of that address.
+    pub(super) fn hud(&self, now_usec: i64) -> HudView {
+        let mode = self.mode();
+        let state = &self.address;
+        let situation = &state.situation;
+        let club = state.setup.club;
+        let ball = situation.ball;
+        let spot = ball.spot;
+        let aim = state.aim();
+        let world = self.hole.world_at(situation.clock_s);
+        let gust_time_s = ((now_usec - state.start_usec) as Real / 1e6).max(0.0);
+        let wind = world.wind_readout(spot, gust_time_s);
+        let felt = wind.felt_mps;
+        let felt_speed = Vec2::new(felt.x, felt.z).length();
+        let face = standard_club(club);
+        let flat = |point: Vec3| Vec2::new(point.x - spot.x, point.z - spot.z).length();
+        // The caddie's rounded read, when it moves the distance. Easy reads through the physics,
+        // and Tour has no assists to read with.
+        let read = |target: Vec3, along: Vec3| {
+            (mode == Mode::Caddie)
+                .then(|| caddie::read(&world, &ball, along, target, &Term::ALL, None))
+                .filter(CaddieRead::adjusts)
+                .map(|read| read.plays_like_m)
+        };
+        let easy = mode == Mode::Easy;
+        let preview = self.preview.as_ref().filter(|_| mode.has_caddie());
+        let range = state
+            .range
+            .filter(|_| matches!(self.stage, Stage::Address))
+            .map(|range| {
+                let ground = world
+                    .ground()
+                    .sample_ground(range.point.x, range.point.y)
+                    .height_m;
+                let point = Vec3::new(range.point.x, ground + range.above_ground_m, range.point.y);
+                let rise = point.y - spot.y;
+                let along = Vec3::new(point.x - spot.x, 0.0, point.z - spot.z);
+                let plays_like = if easy {
+                    self.range_preview.as_ref().and_then(exact_plays_like)
+                } else {
+                    read(
+                        point,
+                        if along.length() > MIN_AIM_POINT_M {
+                            along.normalized()
+                        } else {
+                            aim
+                        },
+                    )
+                };
+                (Vec2::new(flat(point), rise).length(), rise, plays_like)
+            });
+        HudView {
+            mode,
+            bag_index: bag::ids()
+                .iter()
+                .position(|&id| id == club)
+                .map_or(-1, |index| index as i64),
+            face_half_width_m: face.face_half_width_m,
+            face_height_m: face.face_height_m,
+            face_is_wood: bag::group(club) == Group::Woods,
+            putting: club == ClubId::Putter,
+            wind_mph: if felt_speed < CALM_MPS {
+                0
+            } else {
+                (felt_speed / MPH).round() as i64
+            },
+            felt_wind_mps: felt,
+            flag_wind_mps: wind.mean_mps + wind.gust_mps,
+            target_distance_m: flat(situation.target),
+            plays_like_m: if easy {
+                preview.and_then(exact_plays_like)
+            } else {
+                read(self.preview_target(), aim)
+            },
+            nominal_carry_m: preview
+                .filter(|_| easy)
+                .and_then(|preview| finite(preview.carry_to_target_m).or(finite(preview.carry_m))),
+            stock_carry_m: self.stock.as_ref().and_then(|stock| stock.carry_m),
+            aim_distance_m: state
+                .aim_point
+                .map(|point| flat(Vec3::new(point.x, 0.0, point.y))),
+            range_distance_m: range.map(|(distance, _, _)| distance),
+            range_rise_m: range
+                .filter(|_| mode != Mode::Tour)
+                .map(|(_, rise, _)| rise),
+            range_plays_like_m: range.and_then(|(_, _, plays_like)| plays_like),
+            nominal_roll_m: preview
+                .filter(|_| easy)
+                .and_then(|preview| finite(preview.roll_m)),
+            putt_line: preview.map_or_else(Vec::new, |preview| preview.putt_line.clone()),
+        }
+    }
+}
+
+/// Easy's plays-like distance: the preview's, unrounded. None within half a metre of the
+/// distance itself.
+fn exact_plays_like(preview: &Preview) -> Option<Real> {
+    finite(preview.plays_like_m)
+        .filter(|plays_like| (plays_like - preview.target_distance_m).abs() >= EXACT_PLAYS_LIKE_M)
+}
+
+fn finite(value: Real) -> Option<Real> {
+    value.is_finite().then_some(value)
 }

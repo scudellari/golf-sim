@@ -37,6 +37,8 @@ const EXACT_PLAYS_LIKE_M: Real = 0.5;
 const PUTTING_DISTANCE_M: Real = 12.0;
 const LANDING_SHORT_OF_FLAG_M: Real = 25.0;
 const WIND_HEIGHTS_M: [Real; 6] = [0.01, 0.03, 0.06, 0.15, 0.4, 1.0];
+/// A putt pushed or pulled less than this has started on its line.
+const PUTT_ON_LINE_M: Real = 0.04;
 
 type Point = [Real; 3];
 
@@ -811,6 +813,17 @@ pub(crate) fn shot_report(facts: &StrokeFacts, result: &StrokeResult, cup: Vec3)
         ShotCause::None
     } else {
         ShotCause::Timing
+    };
+    // A putt that started on its line was not missed by its timing.
+    let pushed_m = shot.total_m() * fm::tan(launch.readout.launch_direction_rad);
+    let cause = if facts.club_id == ClubId::Putter
+        && cause == ShotCause::Timing
+        && !execution.timed_out
+        && pushed_m.abs() < PUTT_ON_LINE_M
+    {
+        ShotCause::None
+    } else {
+        cause
     };
     let proximity = horizontal(shot.rest_position - cup).length();
     ShotReport {
