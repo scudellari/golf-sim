@@ -9,7 +9,7 @@ use std::{
 };
 
 use golf_sim::{
-    base::{PromptKind, Vec2, corpus, digest::sha256_hex, variant::Variant},
+    base::{PromptKind, Vec2, corpus, digest::sha256_hex, fm, variant::Variant},
     course::course::Course,
     hole::Hole,
     records::hole::{Entry, StrokeEntry},
@@ -238,12 +238,10 @@ fn a_player_aims_off_the_calibration_hands_line_by_about_two_degrees() {
         .zip(&player)
         .map(|(hands, player)| {
             let (a, b) = (hands.facts.aim, player.facts.aim);
-            (a.x * b.z - a.z * b.x)
-                .atan2(a.x * b.x + a.z * b.z)
-                .to_degrees()
+            fm::atan2(a.x * b.z - a.z * b.x, a.x * b.x + a.z * b.z).to_degrees()
         })
         .collect();
-    let sd = (turns.iter().map(|turn| turn * turn).sum::<f64>() / turns.len() as f64).sqrt();
+    let sd = fm::sqrt(turns.iter().map(|turn| turn * turn).sum::<f64>() / turns.len() as f64);
     println!("player_scratch tee shots turn {sd:.2} deg rms off scratch's line over 40 seeds");
     assert!(turns.iter().all(|turn| *turn != 0.0), "{turns:?}");
     assert!((1.4..2.6).contains(&sd), "{sd}");
