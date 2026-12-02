@@ -338,6 +338,9 @@ pub fn surface_difficulty(surface: Surface) -> Real {
     }
 }
 
+/// The steepest bank a golfer keeps their balance on through a swing. On a steeper one the feet
+/// dig in and the stance costs no more.
+pub const STANCE_SLOPE_LIMIT_RAD: Real = 20.0 * PI / 180.0;
 pub const SLOPE_ACROSS_DIFFICULTY_PER_RAD: Real = 4.0;
 pub const SLOPE_ALONG_DIFFICULTY_PER_RAD: Real = 3.5;
 pub const SHORT_SWING_DIFFICULTY: Real = 0.7;

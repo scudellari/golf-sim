@@ -84,8 +84,8 @@ pub fn sized_swing_spec(
     let lie = &delivery.lie;
     let address = &delivery.address;
     let slopes = 1.0
-        + t::SLOPE_ACROSS_DIFFICULTY_PER_RAD * lie.slope_across_rad.abs()
-        + t::SLOPE_ALONG_DIFFICULTY_PER_RAD * lie.slope_along_rad.abs();
+        + t::SLOPE_ACROSS_DIFFICULTY_PER_RAD * delivery.stance_across_rad().abs()
+        + t::SLOPE_ALONG_DIFFICULTY_PER_RAD * delivery.stance_along_rad().abs();
     let length = lerpf(t::SHORT_SWING_DIFFICULTY, 1.0, address.swing_length);
     let grip = 1.0 + t::GRIP_WINDOW_PER_M * address.grip_down_m;
     let difficulty = t::club(delivery.club).difficulty
@@ -94,7 +94,7 @@ pub fn sized_swing_spec(
         * length
         / grip;
     let window = base_window_s / difficulty * assists.window_scale;
-    let lean = (lie.slope_along_rad * t::SLOPE_FAULT_BIAS_PER_RAD)
+    let lean = (delivery.stance_along_rad() * t::SLOPE_FAULT_BIAS_PER_RAD)
         .clamp(-t::FAULT_BIAS_LIMIT, t::FAULT_BIAS_LIMIT);
     let drift = if delivery.club == ClubId::Putter {
         t::PUTT_DRIFT_SCALE

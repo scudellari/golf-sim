@@ -220,7 +220,11 @@ pub fn read(
         if terms.contains(&Term::Stance) {
             let seven = ClubId::Iron7;
             let footprint = stroke::footprint(seven, &stroke::stock(seven));
-            let along = rad_to_deg(world.address_lie(*lie, &footprint, aim).slope_along_rad);
+            let along = rad_to_deg(
+                world
+                    .address_lie(*lie, &footprint, aim)
+                    .ball_slope_along_rad,
+            );
             if along.abs() >= STANCE_NAMED_DEG {
                 let reason = if along > 0.0 {
                     "an uphill lie"

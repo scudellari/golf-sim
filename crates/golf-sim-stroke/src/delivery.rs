@@ -48,9 +48,28 @@ impl DeliveryInput {
         }
     }
 
+    /// The slope along the aim that the golfer stands on: the ground under the feet, up to the
+    /// steepest bank a person keeps their balance on through a swing.
+    pub fn stance_along_rad(&self) -> Real {
+        clampf(
+            self.lie.slope_along_rad,
+            -t::STANCE_SLOPE_LIMIT_RAD,
+            t::STANCE_SLOPE_LIMIT_RAD,
+        )
+    }
+
+    /// The slope from the feet to the ball's line that the golfer stands on, limited the same way.
+    pub fn stance_across_rad(&self) -> Real {
+        clampf(
+            self.lie.slope_across_rad,
+            -t::STANCE_SLOPE_LIMIT_RAD,
+            t::STANCE_SLOPE_LIMIT_RAD,
+        )
+    }
+
     pub fn expected_speed_mps(&self, power: Real) -> Real {
         let speed_fraction = speed_fraction(power, self.club == ClubId::Putter);
-        let slopes = self.lie.slope_along_rad.abs() + self.lie.slope_across_rad.abs();
+        let slopes = self.stance_along_rad().abs() + self.stance_across_rad().abs();
         let feet_in_sand = Real::from(u8::from(self.lie.lead_foot_surface == Surface::Bunker))
             + Real::from(u8::from(self.lie.trail_foot_surface == Surface::Bunker));
         t::club_speed_mps(self.club)
@@ -61,7 +80,7 @@ impl DeliveryInput {
     }
 
     pub fn expected_toe_m(&self) -> Real {
-        let bias = t::SLOPE_TOE_BIAS_M_PER_RAD * self.lie.slope_across_rad;
+        let bias = t::SLOPE_TOE_BIAS_M_PER_RAD * self.stance_across_rad();
         if bias < 0.0 {
             (bias + t::GRIP_TOE_RELIEF_M_PER_M * self.address.grip_down_m).min(0.0)
         } else {
@@ -238,11 +257,9 @@ pub fn build<P: Probe>(
     let plane = deg_to_rad(row.plane_deg);
     let swing_direction = -Delivery::path_on_plane(0.0, plane, attack0) - address.stance_open_rad
         + deg_to_rad(pattern.path_deg * size + hidden.path_deg + spread.path_deg);
-    let tilt = if putter {
-        input.lie.ball_slope_along_rad
-    } else {
-        input.lie.slope_along_rad
-    };
+    // The club swings through the ground at the ball, so the arc and the loft tilt with the
+    // slope there, whatever the feet stand on.
+    let tilt = input.lie.ball_slope_along_rad;
     let delivery = Delivery {
         club_speed_mps: speed.max(0.0),
         attack_rad: attack + tilt,
@@ -250,7 +267,7 @@ pub fn build<P: Probe>(
         path_rad: Delivery::path_on_plane(swing_direction, plane, attack),
         face_rad: address.face_open_rad
             + deg_to_rad(pattern.face_deg * size + hidden.face_deg + spread.face_deg),
-        dynamic_lie_rad: t::SLOPE_LIE_FRACTION * input.lie.slope_across_rad,
+        dynamic_lie_rad: t::SLOPE_LIE_FRACTION * input.stance_across_rad(),
         sole_height_m: sole,
         strike_toe_m: clampf(toe, -club.face_half_width_m, club.face_half_width_m),
     };

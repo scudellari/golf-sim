@@ -23,11 +23,15 @@
 //! reach that leaves the shortest way to the target. With none in reach he names a drop with a
 //! penalty and hacks toward the nearest playable ground.
 //!
-//! In a bunker, the sand wedge splashes it within `SPLASH_RANGE_M` when the splash gets there.
-//! Otherwise a club is picked clean when the ball sits up or level, the face of the bunker on the
-//! line is below the club's launch, and the ball has room behind it for the strike. A buried lie or
-//! no such club calls for a wedge out, at the target or, when the caddie may choose, to playable
-//! ground. Failing a wedge, the sand wedge's face opens and splashes over the lowest lip.
+//! In a bunker, the sand wedge splashes it within `SPLASH_RANGE_M` when the splash gets there and
+//! its flight from the lie gets out of the sand. When it stays in, the caddie opens the face all
+//! the way, then takes the lob wedge's splash. When none gets out toward the target, he splashes
+//! out along another line, within `ESCAPE_TURN_MAX_DEG` and then all the way round; a target the
+//! player chose takes the splash at it. Otherwise a club is picked clean when the ball sits up or
+//! level, the face of the bunker on the line is below the club's launch, and the ball has room
+//! behind it for the strike. A buried lie or no such club calls for a wedge out, at the target or,
+//! when the caddie may choose, to playable ground. Failing a wedge, the sand wedge's face opens and
+//! splashes over the lowest lip.
 //!
 //! The caddie (`advise`) plans with the same rules from estimates: his read of the target and the
 //! player's yardage chart in place of the stroke played to rest. He putts from the fringe by a
@@ -44,7 +48,11 @@ use golf_sim_conditions::{
     lies::{BallLie, Sit},
     world::World,
 };
-use golf_sim_physics::{facade as sim, samplers::GroundSampler, values::EndReason};
+use golf_sim_physics::{
+    facade as sim,
+    samplers::GroundSampler,
+    values::{EndReason, ShotResult},
+};
 
 use crate::{
     address::{Address, Setting},
@@ -113,6 +121,8 @@ const FULL_CLUBS: [ClubId; 12] = [
 
 /// The wedges a caddie hands over to hack out of heavy grass or sand.
 const HACK_CLUBS: [ClubId; 2] = [ClubId::SandWedge, ClubId::LobWedge];
+/// The wedges a splash may use, the most loft last.
+const SPLASH_CLUBS: [ClubId; 2] = [ClubId::SandWedge, ClubId::LobWedge];
 /// From heavy grass or sand a shorter swing than this does not take the club through.
 const HACK_MIN_SWING: Real = 0.8;
 /// The bail-out is looked for this far either side of the line to the target, in these steps.
@@ -230,6 +240,8 @@ struct SandLines<'f> {
     faces: &'f mut Faces,
     limit: Real,
     lowest_face: bool,
+    /// The lines turn this far either side of the aim.
+    turn_max_deg: Real,
 }
 
 /// The face of the bunker on each turn from the aim, in the order each was first read.
@@ -238,6 +250,16 @@ struct Faces(Vec<(i64, Real)>);
 /// The ground a hack-out may go to.
 fn playable(surface: Surface) -> bool {
     caddie::playable(surface).is_some()
+}
+
+/// Whether a stroke came to rest on playable ground, in bounds and not lost.
+fn rests_in_play(world: &World<'_>, shot: &ShotResult) -> bool {
+    shot.end_reason == EndReason::Rest
+        && playable(shot.rest_surface)
+        && world.legal().is_none_or(|legal| {
+            !legal.out_of_bounds(shot.rest_position, sim::standard_ball().radius_m)
+                && !legal.in_lost_ball_zone(shot.rest_position)
+        })
 }
 
 /// What the plan reads: the world, the ball, the aim, the player's Stock for each club, and the
@@ -889,21 +911,31 @@ impl Planner<'_, '_, '_, '_> {
     /// A stroke from a bunker: a splash near the green, a club picked clean when the lie and the
     /// face allow one, and a wedge or a splash out otherwise.
     fn bunker(&mut self, distance: Real) -> ShotPlan {
+        let face = self.sand_face(self.aim);
+        let mut faces = Faces(vec![(0, face)]);
         if distance <= SPLASH_RANGE_M {
-            let setup = self.shot_setup(ShotKind::Bunker, ClubId::SandWedge);
-            let splash = self.fitted(
-                ShotKind::Bunker,
-                ClubId::SandWedge,
-                &setup,
-                distance,
-                distance,
-                None,
-            );
-            if splash.finish_m >= distance * (1.0 - FIT_SHARE) {
-                return splash;
+            let mut first = None;
+            for (club, setup) in self.splash_options() {
+                let splash = self.fitted(ShotKind::Bunker, club, &setup, distance, distance, None);
+                if splash.finish_m < distance * (1.0 - FIT_SHARE) {
+                    break;
+                }
+                if self.gets_out(club, &splash.address) {
+                    return splash;
+                }
+                first.get_or_insert(splash);
+            }
+            if let Some(first) = first {
+                // The player chose the target, so the splash goes at it. The caddie splashes out
+                // another way.
+                if !self.ask.choose_way_out {
+                    return first;
+                }
+                if let Some(out) = self.splash_escape(&mut faces) {
+                    return out;
+                }
             }
         }
-        let face = self.sand_face(self.aim);
         if self.ask.lie.sit != Sit::Down && face.is_finite() {
             let clubs: Vec<ClubId> = FULL_CLUBS
                 .into_iter()
@@ -920,7 +952,116 @@ impl Planner<'_, '_, '_, '_> {
                 }
             }
         }
-        self.sand_escape(distance, face)
+        self.sand_escape(distance, faces)
+    }
+
+    /// The splash setups a caddie reaches for, each higher than the last: the player's splash
+    /// slot on each wedge, and the same with the face opened all the way.
+    fn splash_options(&self) -> Vec<(ClubId, Address)> {
+        let mut out = Vec::new();
+        for club in SPLASH_CLUBS {
+            let setup = self.shot_setup(ShotKind::Bunker, club);
+            let [_, open] = Setting::Face.range(club);
+            let opened =
+                (setup.face_open_rad < open).then(|| setup.clone().with_value(Setting::Face, open));
+            out.push((club, setup));
+            if let Some(opened) = opened {
+                out.push((club, opened));
+            }
+        }
+        out
+    }
+
+    /// Whether the stroke's centred, on-time swing from the ball's own lie, along the aim in play,
+    /// gets over the face and comes to rest on playable ground in play. The caddie sees the face
+    /// and the lie, so he reads them as the Easy plan does.
+    fn gets_out(&self, club: ClubId, address: &Address) -> bool {
+        let world = self.ask.world;
+        let footprint = stroke::footprint(club, address);
+        let input = StrokeInput {
+            delivery: DeliveryInput {
+                club,
+                lie: world.address_lie(self.ask.lie, &footprint, self.aim),
+                address: address.clone(),
+                attempt_seed: Seed(0),
+            },
+            aim: self.aim,
+            gust_time_s: 0.0,
+            flagstick_in: false,
+        };
+        rests_in_play(world, &stroke::nominal_rest(&input, world))
+    }
+
+    /// A splash out to playable ground on another line: within `ESCAPE_TURN_MAX_DEG` of the aim,
+    /// then all the way round. None when no line gets out.
+    fn splash_escape(&mut self, faces: &mut Faces) -> Option<ShotPlan> {
+        let splash = self
+            .shot_setup(ShotKind::Bunker, ClubId::SandWedge)
+            .with_value(Setting::SwingLength, 1.0);
+        let reach = self.sand_reach(ClubId::SandWedge, &splash, ShotKind::Bunker);
+        // The splash needs speed to keep the open face's launch above the lip.
+        let least = splash
+            .clone()
+            .with_value(Setting::SwingLength, HACK_MIN_SWING);
+        let shortest = self.sand_reach(ClubId::SandWedge, &least, ShotKind::Bunker);
+        let near = self.way_out(
+            shortest,
+            reach,
+            Some(faces.splash_lines(ESCAPE_TURN_MAX_DEG)),
+        );
+        if let Some(plan) = self.splash_out(&near, -1) {
+            return Some(plan);
+        }
+        let all = self.way_out(shortest, reach, Some(faces.splash_lines(180.0)));
+        let seen = roundi(ESCAPE_TURN_MAX_DEG / ESCAPE_TURN_STEP_DEG);
+        self.splash_out(&all, seen)
+    }
+
+    /// The first of `exits`, best first, that a full splash reaches and gets out on, with the
+    /// first setup that gets out. Lines turned `seen` steps or fewer were tried already.
+    fn splash_out(&mut self, exits: &[WayOut], seen: i64) -> Option<ShotPlan> {
+        let spot = self.ask.lie.spot;
+        for exit in exits {
+            if exit.rank == Rank::Short {
+                break;
+            }
+            if exit.turn.abs() <= seen {
+                continue;
+            }
+            let point = exit.point;
+            let distance = flat(point, spot);
+            let found = self.turned_to(point, |planner| {
+                if let Some(caddie) = planner.caddie.as_mut() {
+                    caddie.sand_escape = true;
+                }
+                for (club, setup) in planner.splash_options() {
+                    let setup = setup.with_value(Setting::SwingLength, 1.0);
+                    if !planner.gets_out(club, &setup) {
+                        continue;
+                    }
+                    let fit = planner.fit(
+                        ShotKind::Bunker,
+                        club,
+                        &setup,
+                        distance,
+                        None,
+                        HACK_MIN_SWING,
+                    );
+                    if let Some(played) = fit.nearest_playable
+                        && planner.gets_out(club, &played.address)
+                    {
+                        return Some(plan_from(ShotKind::Bunker, club, &played, distance));
+                    }
+                }
+                None
+            });
+            if let Some(mut plan) = found {
+                plan.target = point;
+                plan.escape = Escape::HackOut { to: exit.surface };
+                return Some(plan);
+            }
+        }
+        None
     }
 
     /// The steepest rise from the bottom of the ball to the ground within `BUNKER_FACE_M` along
@@ -993,9 +1134,9 @@ impl Planner<'_, '_, '_, '_> {
     /// A wedge out of the sand: at the target when one clears the face and reaches or the player
     /// chose the target, to playable ground when the caddie may choose, and failing both, the sand
     /// wedge's open face over the lowest lip.
-    fn sand_escape(&mut self, distance: Real, face: Real) -> ShotPlan {
+    fn sand_escape(&mut self, distance: Real, mut faces: Faces) -> ShotPlan {
         let choose = self.ask.choose_way_out;
-        let mut faces = Faces(vec![(0, face)]);
+        let face = faces.0[0].1;
         let mut exits: Vec<SandExit> = Vec::new();
         let mut direct: Option<ShotPlan> = None;
         for club in HACK_CLUBS {
@@ -1028,6 +1169,7 @@ impl Planner<'_, '_, '_, '_> {
                     faces: &mut faces,
                     limit,
                     lowest_face: false,
+                    turn_max_deg: ESCAPE_TURN_MAX_DEG,
                 };
                 for line in self.way_out(shortest, reach, Some(lines)) {
                     if line.rank != Rank::Short {
@@ -1061,29 +1203,10 @@ impl Planner<'_, '_, '_, '_> {
             );
             return plan_from(ShotKind::Bunker, ClubId::SandWedge, &fit.nearest, distance);
         }
-        let reach = self.sand_reach(ClubId::SandWedge, &splash, ShotKind::Bunker);
-        // The splash needs speed to keep the open face's launch above the lip.
-        let least = splash
-            .clone()
-            .with_value(Setting::SwingLength, HACK_MIN_SWING);
-        let shortest = self.sand_reach(ClubId::SandWedge, &least, ShotKind::Bunker);
-        let lines = SandLines {
-            faces: &mut faces,
-            limit: Real::INFINITY,
-            lowest_face: true,
-        };
-        let splash_exits: Vec<SandExit> = self
-            .way_out(shortest, reach, Some(lines))
-            .into_iter()
-            .map(|line| SandExit {
-                line,
-                club: ClubId::SandWedge,
-                setup: splash.clone(),
-            })
-            .collect();
-        if let Some(plan) = self.play_sand_exit(&splash_exits, ShotKind::Bunker) {
+        if let Some(plan) = self.splash_escape(&mut faces) {
             return plan;
         }
+        let reach = self.sand_reach(ClubId::SandWedge, &splash, ShotKind::Bunker);
         // No playable ground is in reach: the splash over the lowest face, even when it only
         // moves the ball nearer the edge.
         let mut lowest = Real::INFINITY;
@@ -1248,7 +1371,10 @@ impl Planner<'_, '_, '_, '_> {
         let past = roundi(steps(ESCAPE_PAST_M));
         let patch = roundi(steps(ESCAPE_PATCH_M)) as usize;
         let wide_steps = roundi(steps(ESCAPE_WIDE_M));
-        let turns = roundi(ESCAPE_TURN_MAX_DEG / ESCAPE_TURN_STEP_DEG);
+        let turn_max_deg = sand
+            .as_ref()
+            .map_or(ESCAPE_TURN_MAX_DEG, |sand| sand.turn_max_deg);
+        let turns = roundi(turn_max_deg / ESCAPE_TURN_STEP_DEG);
         let mut exits = Vec::new();
         for k in -turns..=turns {
             let direction = self.turn(k);
@@ -1651,13 +1777,7 @@ impl Planner<'_, '_, '_, '_> {
             flagstick_in: false,
         };
         let shot = stroke::nominal_rest(&input, world);
-        let playable_rest = lie.surface == Surface::Bunker
-            && shot.end_reason == EndReason::Rest
-            && playable(shot.rest_surface)
-            && world.legal().is_none_or(|legal| {
-                !legal.out_of_bounds(shot.rest_position, sim::standard_ball().radius_m)
-                    && !legal.in_lost_ball_zone(shot.rest_position)
-            });
+        let playable_rest = lie.surface == Surface::Bunker && rests_in_play(world, &shot);
         let played = Try {
             club,
             kind,
@@ -1754,6 +1874,16 @@ struct Fit {
 }
 
 impl Faces {
+    /// The lines a splash out may take, within `turn_max_deg` of the aim, ordered by their face.
+    fn splash_lines(&mut self, turn_max_deg: Real) -> SandLines<'_> {
+        SandLines {
+            faces: self,
+            limit: Real::INFINITY,
+            lowest_face: true,
+            turn_max_deg,
+        }
+    }
+
     /// The face on `turn`, read the first time it is asked for.
     fn read(&mut self, turn: i64, face: impl FnOnce() -> Real) -> Real {
         if let Some(&(_, known)) = self.0.iter().find(|(k, _)| *k == turn) {
