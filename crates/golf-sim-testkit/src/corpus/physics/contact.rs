@@ -111,11 +111,12 @@ fn replay(call: &str, input: &Dict) -> Read<Option<Variant>> {
             bounce::restitution(real("normal_speed")?, &ground(input)?).into()
         }
         "turf_bounce.impact" => {
-            let hit = bounce::impact(
+            let hit = bounce::impact_with_slipping(
                 point("velocity")?,
                 point("spin")?,
                 &ground(input)?,
                 &ball(input)?,
+                real("slipping")?,
                 &mut NoProbe,
             );
             record! { velocity: vector(hit.velocity), spin: vector(hit.spin) }

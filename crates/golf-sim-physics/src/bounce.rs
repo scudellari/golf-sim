@@ -166,6 +166,22 @@ pub fn impact<P: Probe>(
     resolve_impact(velocity, spin, ground, ball, slipping, probe)
 }
 
+/// Resolves an impact on a green of class `slipping`, from 0 for rolling to 1 for slipping, or of
+/// the class its firmness gives when `slipping` is NaN, as the reference's optional argument does.
+pub fn impact_with_slipping<P: Probe>(
+    velocity: Vec3,
+    spin: Vec3,
+    ground: &GroundSample,
+    ball: &BallSpec,
+    slipping: Real,
+    probe: &mut P,
+) -> Outcome {
+    if slipping.is_nan() {
+        return impact(velocity, spin, ground, ball, probe);
+    }
+    resolve_impact(velocity, spin, ground, ball, slipping, probe)
+}
+
 /// Resolves an impact using a specified green class. Other surfaces ignore the class.
 pub fn impact_with_green_class<P: Probe>(
     velocity: Vec3,

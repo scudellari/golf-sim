@@ -197,6 +197,7 @@ pub(super) fn validate(runner: Runner, case: &Dict) -> Result {
             Dictionary("ball"),
             Dictionary("ground"),
             OptionalArray("ground_reads"),
+            Number("slipping"),
             Vector3("spin"),
             OptionalDictionary("terrain"),
             Vector3("velocity"),
