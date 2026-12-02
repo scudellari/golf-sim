@@ -1,6 +1,6 @@
 use golf_sim::{
     action::{Action, ReliefOption, StrokeChoice, Swing},
-    base::{ClubId, PromptKind, Real, Seed, Surface, Vec2, Vec3, fm},
+    base::{ClubId, PromptKind, Real, Seed, Surface, Vec2, Vec3, fm, num::snappedf},
     conditions::lies::{AddressLie, BallLie, Sit},
     hole::Hole,
     observe::{LieReading, Observation, Score},
@@ -10,13 +10,15 @@ use golf_sim::{
         delivery::DeliveryInput,
         results::Preview,
         stroke::{self, StrokeInput},
-        tuning::SPEED_AT_ZERO_POWER,
+        tuning::{PUTT_REACH_SPEED, SPEED_AT_ZERO_POWER},
     },
 };
 
 use crate::protocol::ProfileName;
 
 const STROKE_LIMIT: usize = 20;
+/// The step the session snaps a putt's length to, a few inches of roll on a short putt.
+const PUTT_MARK_STEP: Real = 0.002;
 const RELIEF_ORDER: [ReliefOption; 3] = [
     ReliefOption::Lateral,
     ReliefOption::BackOnLine,
@@ -70,7 +72,7 @@ impl Default for Golfer {
             last: None,
             reliefs_here: 0,
             tee_retries: 0,
-            putt_scale: 24.0,
+            putt_scale: 24.0 * PUTT_REACH_SPEED * PUTT_REACH_SPEED,
         }
     }
 }
@@ -168,7 +170,15 @@ impl Golfer {
         let mut power = if !putting {
             fit_stock(&mut choice, ball, distance)?
         } else if view.mode == Mode::Tour {
-            self.putt_power(distance)
+            // As the reference's Tour golfer does, set the putt's length to the power and press on
+            // the mark: the putting meter runs only a share past its mark.
+            let length = snappedf(self.putt_power(distance), PUTT_MARK_STEP);
+            choice.address = choice
+                .address
+                .clone()
+                .with_value(Setting::SwingLength, length)
+                .fit(club);
+            choice.address.swing_length
         } else {
             // The reference's Caddie golfer paces a putt from his last putts, as that level shows
             // no nominal roll. This golfer reads the roll at both levels, as a player judges the
