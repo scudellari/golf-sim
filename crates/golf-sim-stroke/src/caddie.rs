@@ -20,7 +20,7 @@ use golf_sim_physics::samplers::GroundSampler;
 
 use crate::stroke;
 
-const YARD: Real = 0.9144;
+pub const YARD: Real = 0.9144;
 const FOOT: Real = 0.3048;
 const MPH: Real = 0.44704;
 
@@ -359,19 +359,20 @@ fn wind(r: &mut CaddieRead, wind_mps: Vec3, aim: Vec3) {
     r.add(Term::Wind, metres, words, "");
 }
 
-/// The lie rule by surface, as (share, reason, then) for a ball sitting up, normal and down.
+/// The mown grass the player's chart is read from, by the ball's sit. A shot from it comes out
+/// with the grass's spin, about 45% of a clean lie's from the rough, so it carries and runs as a
+/// flyer, and the chart's row from the lie holds that. Its rule below adds no distance.
+pub const CHARTED: [Surface; 2] = [Surface::FirstCut, Surface::Rough];
+
+/// The lie rule by surface, as (share, reason, then) for a ball sitting up, normal and down. A
+/// `CHARTED` lie keeps only its words.
 fn surface_rule(surface: Surface, sit: Sit) -> Option<(Real, &'static str, &'static str)> {
     let rows: [(Real, &str, &str); 3] = match surface {
-        Surface::FirstCut => [
-            (0.0, "", ""),
-            (0.0, "", ""),
-            (0.03, "sitting down in the first cut", ""),
-        ],
         Surface::Rough => [
-            (-0.05, "a flyer lie", "It'll jump."),
-            (-0.03, "out of the rough", "It may jump."),
+            (0.0, "a flyer lie", "It'll jump."),
+            (0.0, "out of the rough", "It may jump."),
             (
-                0.05,
+                0.0,
                 "sitting down in the rough",
                 "It'll come out short and low.",
             ),
@@ -675,14 +676,15 @@ mod tests {
                 None,
                 Some((0.05, "off the path")),
             ),
+            (lie(Surface::FirstCut, Sit::Down), "", 150.0, None, None),
+            (lie(Surface::FirstCut, Sit::Normal), "", 150.0, None, None),
             (
-                lie(Surface::FirstCut, Sit::Down),
+                lie(Surface::Rough, Sit::Up),
                 "",
                 150.0,
                 None,
-                Some((0.03, "sitting down in the first cut")),
+                Some((0.0, "a flyer lie")),
             ),
-            (lie(Surface::FirstCut, Sit::Normal), "", 150.0, None, None),
             (
                 marsh,
                 "Marsh",

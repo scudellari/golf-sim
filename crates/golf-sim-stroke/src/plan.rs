@@ -164,6 +164,12 @@ const LAY_UP_REST: [Surface; 4] = [
 ];
 /// A lay-up takes the farthest club or one of the next few, at most this many in all.
 const LAY_UP_CLUBS: usize = 4;
+/// A caddie carries a ball this far onto a green past rough before it: the 5 yd his read is
+/// rounded to.
+const CARRY_ON_M: Real = 5.0 * caddie::YARD;
+/// The mown grass round a green, and the ground before it that holds a ball landing in it.
+const COLLAR: [Surface; 2] = [Surface::Fringe, Surface::FirstCut];
+const HOLDS: [Surface; 3] = [Surface::Rough, Surface::DeepRough, Surface::Bunker];
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
@@ -1560,10 +1566,11 @@ impl Planner<'_, '_, '_, '_> {
     }
 
     /// Where the caddie expects the stroke to rest and land: the chart's yardage for the setup,
-    /// from the nearest level lie onto the target's kind of ground, shortened by his read. A full
-    /// swing or a pitch at the green that lands short of it rolls out on the fairway, and keeps
-    /// what is left of its roll onto the green. A target that plays 10% long is reached by the
-    /// swing that goes 10% farther on the level.
+    /// from the nearest level lie (the ball's own in mown grass) onto the target's kind of
+    /// ground, shortened by his read. A full swing or a pitch at the green that lands short of it
+    /// rolls out on the fairway, and keeps what is left of its roll onto the green. An iron or
+    /// wedge that lands in rough before the green stops there. A target that plays 10% long is
+    /// reached by the swing that goes 10% farther on the level.
     fn estimate(&mut self, club: ClubId, address: &Address, kind: ShotKind) -> Try {
         let ask = self.ask;
         let (aim, target) = (self.aim, self.target);
@@ -1580,7 +1587,7 @@ impl Planner<'_, '_, '_, '_> {
         } else if putt_through
             || (!putter
                 && (kind == ShotKind::Bunker
-                    || rough_shot
+                    || caddie::CHARTED.contains(&lie.surface)
                     || (sand_escape && lie.sit != Sit::Down)))
         {
             (from, sit) = (lie.surface, lie.sit);
@@ -1627,10 +1634,23 @@ impl Planner<'_, '_, '_, '_> {
         if onto == Surface::Green && matches!(kind, ShotKind::Full | ShotKind::Pitch) && !rough_shot
         {
             let green_m = self.green_along();
-            if estimate.carry_m < green_m {
-                // It lands short of the green and rolls on the fairway. Past the green's edge it
-                // keeps the share of its green roll that the fairway left it, so the finish runs
-                // on without a gap.
+            // A wood lands flatter and runs on through the rough.
+            let band = if bag::group(club) == Group::Woods {
+                green_m
+            } else {
+                self.rough_along(green_m)
+            };
+            if band < green_m && estimate.carry_m >= band && estimate.carry_m < green_m + CARRY_ON_M
+            {
+                // The rough holds a ball that lands in it, so the caddie carries it and the
+                // collar by CARRY_ON_M. A landing on the green's first CARRY_ON_M also counts as
+                // stopped: that steers the fit past the rough, and is not a prediction of where
+                // the ball rests.
+                estimate.finish_m = estimate.carry_m;
+            } else if estimate.carry_m < green_m {
+                // It lands short of the green and rolls on the fairway, as far as any rough.
+                // Past the green's edge it keeps the share of its green roll that the
+                // fairway left it, so the finish runs on without a gap.
                 let fairway = self.yardage(
                     club,
                     address,
@@ -1642,7 +1662,9 @@ impl Planner<'_, '_, '_, '_> {
                 );
                 let fairway_roll = (fairway.finish_m - fairway.carry_m) * scale * keep;
                 let green_roll = estimate.finish_m - estimate.carry_m;
-                estimate.finish_m = if estimate.carry_m + fairway_roll <= green_m {
+                estimate.finish_m = if band < green_m {
+                    (estimate.carry_m + fairway_roll).min(band)
+                } else if estimate.carry_m + fairway_roll <= green_m {
                     estimate.carry_m + fairway_roll
                 } else {
                     green_m + green_roll * (1.0 - (green_m - estimate.carry_m) / fairway_roll)
@@ -1650,6 +1672,22 @@ impl Planner<'_, '_, '_, '_> {
             }
         }
         estimate
+    }
+
+    /// Where rough, heavy grass or sand that holds a ball begins before the green's collar of
+    /// fringe and first cut, along the aim in play, or `green_m` when none lies there.
+    fn rough_along(&self, green_m: Real) -> Real {
+        let spot = self.ask.lie.spot;
+        let mut d = green_m - LINE_STEP_M;
+        while d > 0.0 && COLLAR.contains(&self.surface_at(spot + self.aim * d)) {
+            d -= LINE_STEP_M;
+        }
+        let mut band = green_m;
+        while d > 0.0 && HOLDS.contains(&self.surface_at(spot + self.aim * d)) {
+            band = d;
+            d -= LINE_STEP_M;
+        }
+        band
     }
 
     /// Where the green begins along the aim in play, at most at the target, which is on it.
