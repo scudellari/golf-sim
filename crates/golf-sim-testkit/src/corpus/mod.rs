@@ -622,7 +622,7 @@ impl FixtureRun {
             Runner::WorldConstant => world::replay(case, course, shared_ground)?,
             Runner::StrokeDelivery => stroke::delivery::run(case)?,
             Runner::SwingStreams => swing::run(case)?,
-            Runner::RulesTransitions => rules::run(case, drift)?,
+            Runner::RulesTransitions => rules::run(case, course, drift)?,
             Runner::MathPrims
             | Runner::SeedStreams
             | Runner::GeometryCases
@@ -931,6 +931,7 @@ fn course_identity(case: &Dict) -> Option<&Dict> {
         })
         .or_else(|| input.and_then(|input| child(input, "course")))
         .or_else(|| child(case, "course"))
+        .or_else(|| input.and_then(rules::legal_identity))
 }
 
 fn child<'a>(dict: &'a Dict, name: &str) -> Option<&'a Dict> {

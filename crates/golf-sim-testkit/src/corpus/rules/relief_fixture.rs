@@ -11,10 +11,14 @@ use super::{
     read_condition, read_kind, read_relief, relief_origin, replay,
 };
 
-fn run(call: &str, input: &Dict) -> Read<Option<Variant>> {
+fn run(call: &str, input: &Dict, sand: Option<&Course>) -> Read<Option<Variant>> {
     let area = || read::at(input, "self", read_relief);
     let condition = || read::at(input, "self", read_condition);
-    let course = || read::at(input, "legal", |legal| legal_course(read::dict(legal)?));
+    let course = || {
+        read::at(input, "legal", |legal| {
+            legal_course(read::dict(legal)?, sand)
+        })
+    };
     let point = || read::vec3_at(input, "point");
     let plan = || read::vec2_at(input, "point");
     let radius = || read::real_at(input, "radius");
@@ -69,7 +73,7 @@ fn run(call: &str, input: &Dict) -> Read<Option<Variant>> {
             let spot = relief::nearest(relief_origin(input, &area)?, &area, &course()?.legal());
             position(point_value(spot.unwrap_or(NO_POINT)))
         }
-        "rules.after_drop" | "rules.place" => return replay(call, input),
+        "rules.after_drop" | "rules.place" => return replay(call, input, sand),
         _ => return Ok(None),
     }))
 }
@@ -139,7 +143,8 @@ pub(in crate::corpus) fn project(
             }
 
             let input = read::dict_at(case, "input")?;
-            let mut actual = run(call(case), input)
+            let sand = fixture.resolve_course(case)?;
+            let mut actual = run(call(case), input, sand.as_deref())
                 .map_err(|error| error.within("input"))?
                 .ok_or_else(|| format!("call: unexpected relief call {}", call(case)))?;
             let positional = matches!(

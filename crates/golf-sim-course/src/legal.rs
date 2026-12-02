@@ -45,7 +45,7 @@ impl PenaltyArea<'_> {
 
 #[derive(Debug)]
 pub struct LegalMap<'a> {
-    course: &'a Course,
+    sand: Option<&'a Course>,
     in_bounds: Vec<[Vec2; 4]>,
     out_of_bounds: Vec<&'a [Vec2]>,
     lost_ball: Vec<&'a [Vec2]>,
@@ -55,15 +55,18 @@ pub struct LegalMap<'a> {
 
 impl Course {
     pub fn legal(&self) -> LegalMap<'_> {
-        LegalMap::new(self)
+        LegalMap::new(self, Some(self))
     }
 }
 
 impl<'a> LegalMap<'a> {
-    pub fn new(course: &'a Course) -> Self {
+    /// The legal areas of `course`. `sand` is the course whose surface says where a bunker's sand
+    /// lies. Without one a bunker is sand to its edge, as the reference's map is without a surface
+    /// to read.
+    pub fn new(course: &'a Course, sand: Option<&'a Course>) -> Self {
         let data = course.data();
         let mut map = Self {
-            course,
+            sand,
             in_bounds: surface_outlines(data).collect(),
             out_of_bounds: Vec::new(),
             lost_ball: Vec::new(),
@@ -115,7 +118,9 @@ impl<'a> LegalMap<'a> {
     /// a bunker's edge is not part of the bunker, so a ball on a grass bank is in the general area
     /// (Rules of Golf, Definitions: Bunker).
     pub fn bunker_at(&self, point: Vec3) -> Option<&'a [Vec2]> {
-        if self.course.material_at(point).map(|material| material.kind) != Some(Surface::Bunker) {
+        if let Some(sand) = self.sand
+            && sand.material_at(point).map(|material| material.kind) != Some(Surface::Bunker)
+        {
             return None;
         }
         self.bunkers

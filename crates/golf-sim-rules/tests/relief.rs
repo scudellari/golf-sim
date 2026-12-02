@@ -4,6 +4,7 @@ use golf_sim_base::{
     PromptKind, Vec3,
     trace::{NoProbe, Phase, Trace},
 };
+use golf_sim_course::course::Course;
 use golf_sim_rules::{
     relief::{self, AbnormalKind, ReliefReason},
     rulings::RulesRefusal,
@@ -27,7 +28,8 @@ fn relief_matches_reference() {
 #[test]
 fn outside_bunker_reason_survives_drop_retries_and_placement() {
     let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
-    let (rules, area, course, first) = outside_bunker_case(&testdata).unwrap();
+    let test_course = Course::open(&testdata.join("courses/test-course")).unwrap();
+    let (rules, area, course, first) = outside_bunker_case(&testdata, &test_course).unwrap();
     let legal = course.legal();
     let mut trace = Trace::default();
 

@@ -6,7 +6,7 @@ use golf_sim_base::{
 };
 use golf_sim_course::{
     course::{Course, LegalKind, PenaltyColor},
-    legal::Area,
+    legal::{Area, LegalMap},
 };
 use golf_sim_rules::{
     relief::{self, AbnormalCondition, AbnormalKind},
@@ -25,10 +25,10 @@ mod relief_fixture;
 
 pub(super) use relief_fixture::{project, uses_generated_stroke};
 
-pub(super) fn run(case: &Dict, drift: bool) -> Result<Variant, String> {
+pub(super) fn run(case: &Dict, sand: Option<&Course>, drift: bool) -> Result<Variant, String> {
     let call = read::text_at(case, "call")?;
     let input = read::dict_at(case, "input")?;
-    let actual = replay(call, input)
+    let actual = replay(call, input, sand)
         .map_err(|error| error.within("input"))?
         .ok_or_else(|| format!("call: unexpected rules call {call}"))?;
     if drift || integers_match(read::field(case, "output")?, &actual) {
@@ -39,10 +39,14 @@ pub(super) fn run(case: &Dict, drift: bool) -> Result<Variant, String> {
 }
 
 /// Replays a rules call, or returns `None` for a call this runner does not know.
-fn replay(call: &str, input: &Dict) -> Read<Option<Variant>> {
+fn replay(call: &str, input: &Dict, sand: Option<&Course>) -> Read<Option<Variant>> {
     let rules = || read::at(input, "rules", read_rules);
     let relief = || read::at(input, "area", read_relief);
-    let legal = || read::at(input, "legal", |legal| legal_course(read::dict(legal)?));
+    let legal = || {
+        read::at(input, "legal", |legal| {
+            legal_course(read::dict(legal)?, sand)
+        })
+    };
     let from_area = || read::at(input, "from_area", |code| choice(AREAS, code));
     Ok(Some(match call {
         "rules.start_hole" => {
@@ -548,7 +552,53 @@ pub(super) fn legal_value(course: &Course) -> Variant {
     ])
 }
 
-fn legal_course(legal: &Dict) -> Read<std::sync::Arc<Course>> {
+/// A recorded legal map: its areas, and the course whose surface says where its bunkers' sand
+/// lies when the map is a course's own.
+pub struct LegalCourse<'s> {
+    areas: std::sync::Arc<Course>,
+    sand: Option<&'s Course>,
+}
+
+impl LegalCourse<'_> {
+    pub fn legal(&self) -> LegalMap<'_> {
+        LegalMap::new(&self.areas, self.sand)
+    }
+}
+
+/// The course identity a recorded legal map carries when it is a course's own map, which reads
+/// its bunkers' sand from the course's surface. A map a reference test builds has none.
+pub(super) fn legal_identity(input: &Dict) -> Option<&Dict> {
+    input
+        .get("legal")
+        .and_then(Variant::as_dict)
+        .and_then(|legal| legal.get("course"))
+        .and_then(Variant::as_dict)
+}
+
+fn legal_course<'s>(legal: &Dict, sand: Option<&'s Course>) -> Read<LegalCourse<'s>> {
+    let sand = match legal.get("course").and_then(Variant::as_dict) {
+        Some(identity) => {
+            let id = read::text_at(identity, "id").map_err(|error| error.within("course"))?;
+            let revision =
+                read::text_at(identity, "revision").map_err(|error| error.within("course"))?;
+            let course =
+                sand.filter(|course| course.data().id == id && course.revision() == revision);
+            Some(course.ok_or_else(|| {
+                FieldError::new(
+                    "course",
+                    format!("course {id} revision {revision} is unavailable"),
+                )
+            })?)
+        }
+        None => None,
+    };
+    Ok(LegalCourse {
+        areas: legal_areas(legal)?,
+        sand,
+    })
+}
+
+fn legal_areas(legal: &Dict) -> Read<std::sync::Arc<Course>> {
     let get = |key| read::items_at(legal, key);
     let bounds = get("in_bounds")?
         .iter()
@@ -824,9 +874,12 @@ fn enum_value<T: PartialEq>(choices: &[T], value: T) -> Variant {
         .into()
 }
 
-pub fn outside_bunker_case(
+/// The first outside-bunker relief request in the public transitions fixture, with the drop that
+/// follows it. `test_course` is the course its legal map reads sand from.
+pub fn outside_bunker_case<'s>(
     testdata: &std::path::Path,
-) -> super::Result<(HoleRules, ReliefArea, std::sync::Arc<Course>, Vec3)> {
+    test_course: &'s Course,
+) -> super::Result<(HoleRules, ReliefArea, LegalCourse<'s>, Vec3)> {
     let fixture = golf_sim_base::corpus::read(&testdata.join("rules/transitions/fixture.bin"))?;
     let header = fixture.as_dict().ok_or("expected a fixture header")?;
     let mut request = None;
@@ -841,7 +894,9 @@ pub fn outside_bunker_case(
                 request = Some((
                     rules()?,
                     area,
-                    read::at(input, "legal", |legal| legal_course(read::dict(legal)?))?,
+                    read::at(input, "legal", |legal| {
+                        legal_course(read::dict(legal)?, Some(test_course))
+                    })?,
                 ));
             }
         } else if call == "rules.after_drop"
