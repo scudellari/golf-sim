@@ -228,6 +228,23 @@ discrete_share = 0.0
 # it, before the trace goes on from the reference's rest.
 ["traces/hole".fields]
 "calls[*].value.rest" = { abs = 0.05, rel = 0.0 }
+# A stroke's report and its playback read that whole stroke, under physics/strokes's bounds: the
+# launch to 1e-4 relative or 1e-5 near zero, the lengths to 0.05 m, and the air time and the
+# landing to 1e-3.
+"calls[*].value.events[*].report.launch" = { abs = 1e-5, rel = 1e-4 }
+"calls[*].value.events[*].report.flight" = { abs = 0.05 }
+"calls[*].value.events[*].report.landing" = { abs = 1e-3 }
+"calls[*].value.report.launch" = { abs = 1e-5, rel = 1e-4 }
+"calls[*].value.report.flight" = { abs = 0.05 }
+"calls[*].value.report.landing" = { abs = 1e-3 }
+"calls[*].value.playback.ball" = { abs = 0.05 }
+"calls[*].value.playback.time_s" = { abs = 0.01 }
+"calls[*].value.playback.rest_s" = { abs = 0.01 }
+# The card's rests are the rests the trace goes on from: the ground under the reference's rest,
+# a ball's radius below its centre.
+"calls[*].value.hole.card[*].from" = { abs = 0.05 }
+"calls[*].value.hole.card[*].rest" = { abs = 0.05 }
+"calls[*].value.hole.card[*].distance_m" = { abs = 0.05 }
 
 [hole]
 abs = 0.0

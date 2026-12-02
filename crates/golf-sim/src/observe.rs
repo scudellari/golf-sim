@@ -13,7 +13,7 @@ use golf_sim_physics::{
         units::{FOOT, MPH, YARD},
     },
 };
-use golf_sim_rules::rulings::{ReliefOption, Status};
+use golf_sim_rules::rulings::{HoleRules, ReliefOption, Status};
 use golf_sim_stroke::{
     address::Address,
     bag::{self, Group},
@@ -744,9 +744,25 @@ fn green_overlay(world: &World<'_>, outline: &[Vec2], speed_m: Real) -> Option<G
 fn score(hole: &Hole, par: i64, length_yd: i64) -> Score {
     let rules = hole.rules();
     let strokes = rules.strokes();
-    let penalties = rules.penalties();
+    Score {
+        number: hole.record().setup.hole,
+        par,
+        length_yd,
+        strokes,
+        next_stroke: (hole.prompt().kind != PromptKind::Done).then_some(strokes + 1),
+        penalties: rules.penalties(),
+        to_par: strokes as i64 - par,
+        provisional: rules
+            .last()
+            .is_some_and(|ruling| ruling.provisional.is_some()),
+        card: card(hole, rules),
+    }
+}
+
+/// The card's line for each stroke `rules` has ruled on, numbered with the penalties before it.
+pub(crate) fn card(hole: &Hole, rules: &HoleRules) -> Vec<CardStroke> {
     let mut number = 0;
-    let card = rules
+    rules
         .rulings
         .iter()
         .filter_map(|ruling| {
@@ -769,23 +785,10 @@ fn score(hole: &Hole, par: i64, length_yd: i64) -> Score {
             number += ruling.penalty_strokes;
             Some(row)
         })
-        .collect();
-    Score {
-        number: hole.record().setup.hole,
-        par,
-        length_yd,
-        strokes,
-        next_stroke: (hole.prompt().kind != PromptKind::Done).then_some(strokes + 1),
-        penalties,
-        to_par: strokes as i64 - par,
-        provisional: rules
-            .last()
-            .is_some_and(|ruling| ruling.provisional.is_some()),
-        card,
-    }
+        .collect()
 }
 
-fn shot_report(facts: &StrokeFacts, result: &StrokeResult, cup: Vec3) -> ShotReport {
+pub(crate) fn shot_report(facts: &StrokeFacts, result: &StrokeResult, cup: Vec3) -> ShotReport {
     let shot = &result.playback;
     let launch = shot.launch.expect("a played stroke records its launch");
     let execution = facts.execution;

@@ -1,12 +1,12 @@
 //! `traces/hole`: a played hole's session trace, run through the console call by call.
 //!
 //! Every handle, advance, preview and stroke hand-back is played on the console in the order the
-//! reference received it. Their events are compared, and every view the reference drew at address
-//! and in the swing is compared field by field over what the console owns: the setup, the aim,
-//! the stance, the caddie's plan on its way and the meter. The hole's screens, the HUD's numbers
-//! and the playback are not part of this layer yet. Each stroke continues from the rest the
-//! reference's next address shows (ADR 0009), so a stroke's small drift does not move the next
-//! address.
+//! reference received it. Their events are compared, with an impact's shot report. Every view is
+//! compared field by field over what the console owns. In every phase that is the ball, the
+//! hole's numbers and card, the playback and the last stroke's report. At address and in the
+//! swing it is also the setup, the aim, the stance, the caddie's plan on its way and the meter.
+//! Each stroke continues from the rest the reference's next address shows (ADR 0009), so a
+//! stroke's small drift does not move the next address.
 
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ use golf_sim::{
         view::{ConsoleView, Phase},
     },
     hole::Hole,
+    observe::{ShotCause, ShotReport},
     setup::{HoleSetup, PlaySettings},
 };
 use golf_sim_base::{
@@ -92,7 +93,11 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
                 console.defer_previews(matches!(call.get("argument"), Some(Variant::Bool(true))));
                 continue;
             }
-            "defer_strokes" | "hold_rest" => continue,
+            "hold_rest" => {
+                console.hold_rest(real(call, "argument", &path)?);
+                continue;
+            }
+            "defer_strokes" => continue,
             "handle" | "advance" | "finish_stroke" => {
                 let mut events = match name {
                     "handle" => console.handle(Command::from_dict(dict(call, "argument")?)?)?,
@@ -147,16 +152,11 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
             "view" => {
                 let result = result.as_dict().ok_or(format!("{path}: expected a view"))?;
                 let reference_phase = phase_of(result.get("phase"), &path)?;
+                let view = console.view(stamp);
                 if !matches!(reference_phase, Phase::Address | Phase::Swing) {
-                    (
-                        phase_value(reference_phase),
-                        phase_value(console.view(stamp).phase),
-                    )
+                    (reference_common(result, &path)?, common_value(&view))
                 } else {
-                    (
-                        reference_view(result, &path)?,
-                        view_value(&console.view(stamp)),
-                    )
+                    (reference_view(result, &path)?, view_value(&view))
                 }
             }
             other => return Err(format!("{path}: unknown call {other:?}").into()),
@@ -280,6 +280,10 @@ fn reference_events(result: &Variant, path: &str) -> Result<Variant> {
             let event = event
                 .as_dict()
                 .ok_or(format!("{path}.result: expected an event"))?;
+            let report = match event.get("report") {
+                Some(Variant::Dict(report)) => reference_report(report, path)?,
+                _ => Variant::Nil,
+            };
             Ok(object([
                 ("kind", Variant::Int(integer(event, "kind")?.into())),
                 (
@@ -287,6 +291,7 @@ fn reference_events(result: &Variant, path: &str) -> Result<Variant> {
                     Variant::Int(integer(event, "time_usec")?.into()),
                 ),
                 ("phase", Variant::Int(integer(event, "phase")?.into())),
+                ("report", report),
             ]))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -302,6 +307,10 @@ fn events_value(events: &[Event]) -> Variant {
                     ("kind", (event.kind as i64).into()),
                     ("time_usec", event.time_usec.into()),
                     ("phase", (event.phase as i64).into()),
+                    (
+                        "report",
+                        event.report.as_ref().map_or(Variant::Nil, report_value),
+                    ),
                 ])
             })
             .collect(),
@@ -349,11 +358,10 @@ fn reference_view(view: &Dict, path: &str) -> Result<Variant> {
     let address = dict(view, "address")?;
     let hud = dict(view, "hud")?;
     let footprint = dict(view, "footprint")?;
-    let mut fields = vec![
-        ("phase", view.get("phase").cloned().unwrap_or(Variant::Nil)),
+    let mut fields = reference_common_fields(view, path)?;
+    fields.extend([
         ("aim", wide(view.get("aim"))?),
         ("aim_point", point_xz(view.get("aim_point"))?),
-        ("ball_position", wide(view.get("ball_position"))?),
         (
             "club_id",
             hud.get("club_id").cloned().unwrap_or(Variant::Nil),
@@ -362,7 +370,7 @@ fn reference_view(view: &Dict, path: &str) -> Result<Variant> {
             "planning",
             hud.get("planning").cloned().unwrap_or(Variant::Nil),
         ),
-    ];
+    ]);
     for key in ["lead_foot_m", "trail_foot_m", "club_entry_m"] {
         fields.push((key, wide(footprint.get(key))?));
     }
@@ -426,15 +434,14 @@ fn view_value(view: &ConsoleView) -> Variant {
         ("slope_along_rad", address.slope_along_rad),
         ("slope_across_rad", address.slope_across_rad),
     ];
-    let mut fields = vec![
-        ("phase", (view.phase as i64).into()),
+    let mut fields = common_fields(view);
+    fields.extend([
         ("aim", vec3(view.aim)),
         (
             "aim_point",
             view.aim_point
                 .map_or(Variant::Nil, |point| vec2(point.x, point.y)),
         ),
-        ("ball_position", vec3(view.ball_position)),
         ("club_id", address.club.name().into()),
         ("planning", Variant::Bool(view.planning)),
         (
@@ -449,7 +456,7 @@ fn view_value(view: &ConsoleView) -> Variant {
             "club_entry_m",
             vec2(footprint.club_entry_m.x, footprint.club_entry_m.y),
         ),
-    ];
+    ]);
     fields.extend(values.into_iter().map(|(key, value)| (key, value.into())));
     fields.push(("teed", Variant::Bool(address.teed)));
     fields.push(("flagstick_in", Variant::Bool(address.flagstick_in)));
@@ -490,8 +497,302 @@ fn meter_value(meter: &SwingView) -> Variant {
     Variant::Dict(object_dict(fields))
 }
 
-fn phase_value(phase: Phase) -> Variant {
-    object([("phase", (phase as i64).into())])
+/// What every view draws, in any phase: the ball, the hole's numbers, the playback and the
+/// last stroke's report.
+fn reference_common(view: &Dict, path: &str) -> Result<Variant> {
+    Ok(Variant::Dict(object_dict(reference_common_fields(
+        view, path,
+    )?)))
+}
+
+fn common_value(view: &ConsoleView) -> Variant {
+    Variant::Dict(object_dict(common_fields(view)))
+}
+
+/// The report's numbers in groups that take their own bounds: the ball and the club at impact,
+/// the flight's lengths, its air time and landing, the club's face, and the swing's.
+const REPORT_GROUPS: [(&str, &[&str]); 5] = [
+    (
+        "launch",
+        &[
+            "ball_speed_mps",
+            "launch_angle_rad",
+            "launch_direction_rad",
+            "spin_rate_rad_s",
+            "spin_axis_rad",
+            "club_speed_mps",
+            "smash_factor",
+            "attack_angle_rad",
+            "club_path_rad",
+            "face_angle_rad",
+            "face_to_path_rad",
+            "dynamic_loft_rad",
+            "strike_toe_m",
+            "strike_up_m",
+        ],
+    ),
+    (
+        "flight",
+        &[
+            "carry_m",
+            "total_m",
+            "offline_m",
+            "total_offline_m",
+            "apex_m",
+            "proximity_m",
+        ],
+    ),
+    ("landing", &["hang_time_s", "land_angle_rad"]),
+    (
+        "club",
+        &[
+            "best_up_m",
+            "face_half_width_m",
+            "face_height_m",
+            "face_center_height_m",
+        ],
+    ),
+    (
+        "swing",
+        &["power", "target_power", "timing_error_s", "timing_fault"],
+    ),
+];
+
+const REPORT_FLAGS: [&str; 3] = ["is_wood", "timed_out", "on_time"];
+
+const REPORT_CODES: [&str; 3] = ["quality", "end", "cause"];
+
+const PLAYBACK_REALS: [&str; 2] = ["time_s", "rest_s"];
+
+const PLAYBACK_FLAGS: [&str; 3] = ["landed", "at_rest", "holed"];
+
+const HOLE_COUNTS: [&str; 9] = [
+    "number",
+    "par",
+    "length_yd",
+    "stroke",
+    "strokes",
+    "penalties",
+    "prompt",
+    "relief_available",
+    "provisional",
+];
+
+fn reference_common_fields(view: &Dict, path: &str) -> Result<Vec<(&'static str, Variant)>> {
+    let hole = dict(view, "hole_view")?;
+    let mut counts = Vec::new();
+    for key in HOLE_COUNTS {
+        counts.push((key, hole.get(key).cloned().unwrap_or(Variant::Nil)));
+    }
+    for key in ["on_green", "on_tee"] {
+        counts.push((key, hole.get(key).cloned().unwrap_or(Variant::Nil)));
+    }
+    counts.push(("pin", wide(hole.get("pin"))?));
+    counts.push(("tee_offset", wide(hole.get("tee_offset"))?));
+    let Some(Variant::Array(card)) = hole.get("card") else {
+        return Err(format!("{path}.hole_view.card: expected array").into());
+    };
+    let card = card
+        .items
+        .iter()
+        .map(|shot| {
+            let shot = shot
+                .as_dict()
+                .ok_or(format!("{path}.hole_view.card: expected a shot"))?;
+            Ok(object([
+                ("number", Variant::Int(integer(shot, "number")?.into())),
+                ("from", wide(shot.get("from"))?),
+                ("rest", wide(shot.get("rest"))?),
+                ("distance_m", real(shot, "distance_m", path)?.into()),
+                (
+                    "rest_surface",
+                    Variant::Int(integer(shot, "rest_surface")?.into()),
+                ),
+                (
+                    "penalty_strokes",
+                    Variant::Int(integer(shot, "penalty_strokes")?.into()),
+                ),
+            ]))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    counts.push(("card", Variant::Array(Array::new(card))));
+    let playback = match view.get("playback") {
+        Some(Variant::Dict(playback)) => {
+            let mut fields = vec![("ball", wide(playback.get("ball"))?)];
+            for key in PLAYBACK_REALS {
+                fields.push((key, real(playback, key, path)?.into()));
+            }
+            for key in PLAYBACK_FLAGS {
+                fields.push((key, playback.get(key).cloned().unwrap_or(Variant::Nil)));
+            }
+            Variant::Dict(object_dict(fields))
+        }
+        _ => Variant::Nil,
+    };
+    let report = match view.get("report") {
+        Some(Variant::Dict(report)) => reference_report(report, path)?,
+        _ => Variant::Nil,
+    };
+    Ok(vec![
+        ("phase", view.get("phase").cloned().unwrap_or(Variant::Nil)),
+        ("ball_position", wide(view.get("ball_position"))?),
+        ("hole", Variant::Dict(object_dict(counts))),
+        ("playback", playback),
+        ("report", report),
+        (
+            "report_landed",
+            view.get("report_landed").cloned().unwrap_or(Variant::Nil),
+        ),
+        (
+            "report_final",
+            view.get("report_final").cloned().unwrap_or(Variant::Nil),
+        ),
+    ])
+}
+
+fn common_fields(view: &ConsoleView) -> Vec<(&'static str, Variant)> {
+    let hole = &view.hole;
+    let card = hole
+        .card
+        .iter()
+        .map(|shot| {
+            object([
+                ("number", (shot.number as i64).into()),
+                ("from", vec3(point3(shot.from))),
+                ("rest", vec3(point3(shot.rest))),
+                ("distance_m", shot.distance.exact_m.into()),
+                ("rest_surface", (shot.rest_surface as i64).into()),
+                ("penalty_strokes", (shot.penalties as i64).into()),
+            ])
+        })
+        .collect();
+    let counts = vec![
+        ("number", hole.number.into()),
+        ("par", hole.par.into()),
+        ("length_yd", hole.length_yd.into()),
+        ("stroke", (hole.stroke as i64).into()),
+        ("strokes", (hole.strokes as i64).into()),
+        ("penalties", (hole.penalties as i64).into()),
+        ("prompt", (hole.prompt as i64).into()),
+        ("relief_available", Variant::Bool(hole.relief_available)),
+        ("provisional", Variant::Bool(hole.provisional)),
+        ("on_green", Variant::Bool(hole.on_green)),
+        ("on_tee", Variant::Bool(hole.on_tee)),
+        ("pin", vec3(hole.pin)),
+        ("tee_offset", vec3(hole.tee_offset)),
+        ("card", Variant::Array(Array::new(card))),
+    ];
+    let playback = view.playback.map_or(Variant::Nil, |playback| {
+        object([
+            ("ball", vec3(playback.ball)),
+            ("time_s", playback.time_s.into()),
+            ("rest_s", playback.rest_s.into()),
+            ("landed", Variant::Bool(playback.landed)),
+            ("at_rest", Variant::Bool(playback.at_rest)),
+            ("holed", Variant::Bool(playback.holed)),
+        ])
+    });
+    vec![
+        ("phase", (view.phase as i64).into()),
+        ("ball_position", vec3(view.ball_position)),
+        ("hole", Variant::Dict(object_dict(counts))),
+        ("playback", playback),
+        (
+            "report",
+            view.report.as_ref().map_or(Variant::Nil, report_value),
+        ),
+        ("report_landed", Variant::Bool(view.report_landed)),
+        ("report_final", Variant::Bool(view.report_final)),
+    ]
+}
+
+fn reference_report(report: &Dict, path: &str) -> Result<Variant> {
+    let mut fields = Vec::new();
+    for (group, keys) in REPORT_GROUPS {
+        let values = keys
+            .iter()
+            .map(|key| Ok((*key, real(report, key, path)?.into())))
+            .collect::<Result<Vec<_>>>()?;
+        fields.push((group, Variant::Dict(object_dict(values))));
+    }
+    for key in REPORT_FLAGS {
+        fields.push((key, report.get(key).cloned().unwrap_or(Variant::Nil)));
+    }
+    for key in REPORT_CODES {
+        fields.push((key, Variant::Int(integer(report, key)?.into())));
+    }
+    Ok(Variant::Dict(object_dict(fields)))
+}
+
+fn report_value(report: &ShotReport) -> Variant {
+    let groups: [&[Real]; 5] = [
+        &[
+            report.ball_speed_mps,
+            report.launch_angle_rad,
+            report.launch_direction_rad,
+            report.spin_rate_rad_s,
+            report.spin_axis_rad,
+            report.club_speed_mps,
+            report.smash_factor,
+            report.attack_angle_rad,
+            report.club_path_rad,
+            report.face_angle_rad,
+            report.face_to_path_rad,
+            report.dynamic_loft_rad,
+            report.strike_toe_m,
+            report.strike_up_m,
+        ],
+        &[
+            report.carry.exact_m,
+            report.total.exact_m,
+            report.offline.exact_m,
+            report.total_offline.exact_m,
+            report.apex_m,
+            report.proximity.exact_m,
+        ],
+        &[report.hang_time_s, report.land_angle_rad],
+        &[
+            report.best_up_m,
+            report.face_half_width_m,
+            report.face_height_m,
+            report.face_center_height_m,
+        ],
+        &[
+            report.power,
+            report.target_power,
+            report.timing_error_s,
+            report.timing_fault,
+        ],
+    ];
+    let mut fields: Vec<(&str, Variant)> = REPORT_GROUPS
+        .into_iter()
+        .zip(groups)
+        .map(|((group, keys), values)| {
+            let values = keys
+                .iter()
+                .zip(values)
+                .map(|(key, value)| (*key, (*value).into()));
+            (group, Variant::Dict(object_dict(values)))
+        })
+        .collect();
+    fields.push(("is_wood", Variant::Bool(report.is_wood)));
+    fields.push(("timed_out", Variant::Bool(report.timed_out)));
+    fields.push(("on_time", Variant::Bool(report.on_time)));
+    fields.push(("quality", (report.quality as i64).into()));
+    fields.push(("end", (report.end as i64).into()));
+    // The reference's ShotReport.Cause, in its order.
+    let cause: i64 = match report.cause {
+        ShotCause::None => 0,
+        ShotCause::Strike => 1,
+        ShotCause::Timing => 2,
+        ShotCause::Power => 3,
+    };
+    fields.push(("cause", cause.into()));
+    Variant::Dict(object_dict(fields))
+}
+
+fn point3(point: [Real; 3]) -> Vec3 {
+    Vec3::new(point[0], point[1], point[2])
 }
 
 fn phase_of(value: Option<&Variant>, path: &str) -> Result<Phase> {

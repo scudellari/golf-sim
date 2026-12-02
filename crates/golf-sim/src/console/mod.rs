@@ -12,7 +12,8 @@ pub mod swing;
 pub mod view;
 pub mod watch;
 
-use golf_sim_base::{PromptKind, Surface, Vec2, Vec3, num::wrapf};
+use golf_sim_base::{PromptKind, Real, Surface, Vec2, Vec3, num::wrapf};
+use golf_sim_rules::rulings::HoleRules;
 use golf_sim_stroke::{caddie, results::StrokeResult, stroke};
 
 use self::{
@@ -20,9 +21,11 @@ use self::{
     command::{Command, Input},
     swing::LiveSwing,
     view::{AddressView, ConsoleView, Phase},
+    watch::{REST_HOLD_S, Watch},
 };
 use crate::{
     hole::{FIRST_CLUB, Hole, PressedStroke, prompt::ActionRefusal},
+    observe::{self, ShotReport},
     setup::Mode,
 };
 
@@ -47,12 +50,13 @@ pub enum EventKind {
 }
 
 /// Something that happened at a stamp. A phase change names the new phase; every other event
-/// carries the address phase, as the reference's events do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// carries the address phase, as the reference's events do. An impact carries the stroke's report.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub kind: EventKind,
     pub time_usec: i64,
     pub phase: Phase,
+    pub report: Option<ShotReport>,
 }
 
 impl Event {
@@ -61,6 +65,7 @@ impl Event {
             kind,
             time_usec,
             phase: Phase::Address,
+            report: None,
         }
     }
 
@@ -132,8 +137,14 @@ pub struct Console {
     defers_previews: bool,
     defers_strokes: bool,
     stroke: Option<StrokeJob>,
-    /// The last stroke the hole played, as the playback shows it.
-    result: Option<StrokeResult>,
+    /// The last stroke the hole played, as the playback shows it. A holed ball's stays for the
+    /// hole's last frame.
+    watch: Option<Watch>,
+    report: Option<ShotReport>,
+    /// The rules the hole's numbers show while a stroke is watched: those before it.
+    shown: Option<HoleRules>,
+    /// How long a ball that is not holed rests on screen before the next address.
+    hold_s: Real,
 }
 
 impl Console {
@@ -141,6 +152,7 @@ impl Console {
     pub fn new(hole: Hole) -> Self {
         let placeholder = Situation {
             spot: Vec3::ZERO,
+            surface: Surface::Tee,
             first_aim: Vec3::new(0.0, 0.0, -1.0),
             target: Vec3::ZERO,
         };
@@ -154,7 +166,10 @@ impl Console {
             defers_previews: false,
             defers_strokes: false,
             stroke: None,
-            result: None,
+            watch: None,
+            report: None,
+            shown: None,
+            hold_s: REST_HOLD_S,
         };
         console.begin(NOT_STARTED, true);
         console
@@ -174,6 +189,12 @@ impl Console {
     /// `pending_stroke` until `finish_stroke` hands it back, and the console stays in the swing.
     pub fn defer_strokes(&mut self, on: bool) {
         self.defers_strokes = on;
+    }
+
+    /// How long a ball that is not holed rests on screen before the next address. Never less than
+    /// the standard hold.
+    pub fn hold_rest(&mut self, seconds: Real) {
+        self.hold_s = seconds.max(REST_HOLD_S);
     }
 
     pub fn pending_previews(&self) -> Vec<PreviewJob> {
@@ -214,7 +235,7 @@ impl Console {
     /// The last stroke the hole played. A seeded stroke's is the simulated result, before the
     /// hole moved on from the given rest.
     pub fn last_result(&self) -> Option<&StrokeResult> {
-        self.result.as_ref()
+        self.watch.as_ref().map(Watch::result)
     }
 
     /// Plays a stroke whose swing has ended and starts its playback. Outside the stroke's commit
@@ -224,16 +245,35 @@ impl Console {
             return Ok(Vec::new());
         }
         let impact = job.impact_usec();
+        let shown = self.hole.rules().clone();
         let step = match job.rest {
             Some(rest) => self.hole.act_pressed_seeded(job.stroke, rest)?,
             None => self.hole.act_pressed(job.stroke)?,
         };
-        self.result = step.stroke;
+        let result = step.stroke.expect("a played stroke has a result");
+        let facts = self
+            .hole
+            .last_address()
+            .expect("a played stroke has an entry");
+        let report = observe::shot_report(facts, &result, self.address.situation.target);
+        let pace = self.hole.record().setup.settings.pace;
+        self.watch = Some(Watch::new(result, impact, pace, self.hold_s));
+        self.report = Some(report.clone());
+        self.shown = Some(shown);
         self.stage = Stage::Watch;
         Ok(vec![
-            Event::new(EventKind::Impact, impact),
+            Event {
+                report: Some(report),
+                ..Event::new(EventKind::Impact, impact)
+            },
             Event::phase(Phase::Watch, impact),
         ])
+    }
+
+    /// Ends the playback at `time_usec` and moves on to what the hole asks next.
+    fn end_watch(&mut self, time_usec: i64) -> Vec<Event> {
+        self.shown = None;
+        self.begin(time_usec, false)
     }
 
     /// Applies one command at its stamp, after whatever falls due without a command up to it.
@@ -250,7 +290,7 @@ impl Console {
             Stage::Watch => {
                 // The player skips the rest of the flight.
                 if matches!(command.input, Input::Skip | Input::SwingPress) {
-                    events.extend(self.begin(now, false));
+                    events.extend(self.end_watch(now));
                 }
             }
             Stage::Commit(_) | Stage::Other(_) => {}
@@ -300,7 +340,15 @@ impl Console {
                 live.advance(now_usec);
                 self.finish_swing()
             }
-            Stage::Commit(_) | Stage::Watch | Stage::Other(_) => Ok(Vec::new()),
+            Stage::Watch => {
+                let hold_end = self.watch.as_ref().map_or(now_usec, Watch::hold_end_usec);
+                Ok(if now_usec >= hold_end {
+                    self.end_watch(hold_end)
+                } else {
+                    Vec::new()
+                })
+            }
+            Stage::Commit(_) | Stage::Other(_) => Ok(Vec::new()),
         }
     }
 
@@ -314,13 +362,30 @@ impl Console {
             Stage::Swing(live) | Stage::Commit(live) => Some(live.view_at(now_usec)),
             _ => None,
         };
+        let phase = match self.stage {
+            Stage::Address => Phase::Address,
+            Stage::Swing(_) | Stage::Commit(_) => Phase::Swing,
+            Stage::Watch => Phase::Watch,
+            Stage::Other(phase) => phase,
+        };
+        // A holed hole ends on the last frame of the stroke that holed it, with the ball in the
+        // cup. A ruling, or a hole done otherwise, shows the ball where the rules left it.
+        let held = phase == Phase::HoleDone && self.holed();
+        let playback = self
+            .watch
+            .as_ref()
+            .filter(|_| phase == Phase::Watch || held)
+            .map(|watch| watch.view_at(now_usec));
+        let ball_position = match phase {
+            Phase::Decide | Phase::HoleDone if !held => self
+                .hole
+                .rules()
+                .last()
+                .map_or(address.situation.spot, |ruling| ruling.rest),
+            _ => address.situation.spot,
+        };
         ConsoleView {
-            phase: match self.stage {
-                Stage::Address => Phase::Address,
-                Stage::Swing(_) | Stage::Commit(_) => Phase::Swing,
-                Stage::Watch => Phase::Watch,
-                Stage::Other(phase) => phase,
-            },
+            phase,
             address: AddressView {
                 club: setup.club,
                 address: setup.address.clone(),
@@ -336,10 +401,15 @@ impl Console {
             aim,
             aim_point: address.aim_point,
             target: address.situation.target,
-            ball_position: address.situation.spot,
+            ball_position,
             footprint: setup.address.footprint(setup.club),
             planning: self.plan.is_some(),
             meter,
+            hole: self.hole_view(phase),
+            report: self.report.clone(),
+            report_landed: playback.is_none_or(|playback| playback.landed),
+            report_final: playback.is_none_or(|playback| playback.at_rest),
+            playback,
         }
     }
 
@@ -402,6 +472,7 @@ impl Console {
             .expect("checked cup");
         let situation = Situation {
             spot: ball.spot,
+            surface: ball.surface,
             first_aim: self.hole.first_aim(cup),
             target: cup,
         };

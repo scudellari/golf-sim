@@ -1,7 +1,7 @@
 //! The address a person builds before the swing: the club, its setup, the aim and the flagstick.
 
 use golf_sim_base::{
-    ClubId, Real, Vec2, Vec3,
+    ClubId, Real, Surface, Vec2, Vec3,
     num::{snappedf, wrapf},
 };
 use golf_sim_stroke::{
@@ -38,6 +38,7 @@ const UP: Vec3 = Vec3 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Situation {
     pub spot: Vec3,
+    pub surface: Surface,
     pub first_aim: Vec3,
     pub target: Vec3,
 }
