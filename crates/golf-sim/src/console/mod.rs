@@ -723,8 +723,11 @@ impl Console {
     fn handle_address(&mut self, command: Command) -> Vec<Event> {
         let now = command.time_usec;
         if is_player_choice(command.input) {
-            // The player's own choice wins over a plan still on its way.
-            self.plan = None;
+            // The player's own choice wins over a plan still on its way. The hole took up the
+            // plan to the flag as the golfer arrived, and gives it up too.
+            if self.plan.take().is_some_and(|asked| asked.arriving) {
+                self.hole.drop_plan();
+            }
         }
         let easy = self.mode() == Mode::Easy;
         match self.address.handle(command.input, now, easy) {

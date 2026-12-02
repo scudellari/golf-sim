@@ -132,6 +132,10 @@ fn the_caddie_plan_is_taken_up_when_it_comes_back() {
         ))
         .unwrap();
     assert!(!console.view(10).planning, "the player's choice wins");
+    assert!(
+        console.hole().plan().is_none(),
+        "the hole keeps no plan the player never took up"
+    );
 
     let mut console = self::console(Mode::Easy);
     console.defer_previews(true);

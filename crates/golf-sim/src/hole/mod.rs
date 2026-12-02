@@ -197,6 +197,12 @@ impl Hole {
         self.plan()
     }
 
+    /// Gives up the plan in hand, as a player who changes the club, the setup or the aim before
+    /// the caddie's plan comes back never takes it up.
+    pub(crate) fn drop_plan(&mut self) {
+        self.in_hand = None;
+    }
+
     /// Readies the hole as the golfer arrives at address, as the reference's session does when it
     /// enters a prompt to play. A stroke played again holds the club and setup it replays, and
     /// keeps the plan in hand if the ball has not moved. Otherwise the golfer takes the putter on
