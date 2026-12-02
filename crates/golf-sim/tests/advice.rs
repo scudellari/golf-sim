@@ -131,7 +131,9 @@ fn a_picked_point_is_previewed_and_read_along_the_line_to_it() {
         let along = Vec3::new(address.aim[0], 0.0, address.aim[2]);
         // The golfer aims off the line to the point by the plan's turn for the crosswind.
         let turn = hole.plan().unwrap().aim_off_rad;
-        let aimed = to_point.normalized().rotated(Vec3::new(0.0, 1.0, 0.0), turn);
+        let aimed = to_point
+            .normalized()
+            .rotated(Vec3::new(0.0, 1.0, 0.0), turn);
         assert!((along - aimed).length() < 1e-12, "{mode:?}");
         let preview = address.preview.unwrap();
         let carry = preview.carry_to_target_m.unwrap();
