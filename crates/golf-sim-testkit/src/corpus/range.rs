@@ -13,7 +13,7 @@ use golf_sim::{
         Range, RangeJob,
         layout::RangeLayout,
         setup::{RangeOption, RangeSetup},
-        view::{RangeSessionView, RangeView},
+        view::RangeView,
     },
     setup::Profile,
 };
@@ -25,9 +25,9 @@ use golf_sim_base::{
 use super::{
     Result,
     console::{
-        dict, events_value, integer, meter_value, object, object_dict, phase_of, playback_value,
-        reference_address, reference_events, reference_playback, reference_report, report_value,
-        step, vec2, vec3, wide,
+        AddressParts, address_value, dict, events_value, integer, object, object_dict, phase_of,
+        playback_value, reference_address, reference_events, reference_playback, reference_report,
+        report_value, step, vec2, vec3, wide,
     },
     projection::{Pair, Projected, compared, rows},
 };
@@ -149,7 +149,14 @@ fn run_case(case: &Dict) -> Result<Pair> {
                     Phase::Address | Phase::Swing
                 ) {
                     reference.extend(reference_address(result, &path)?);
-                    ours.extend(address_fields(&view));
+                    ours.extend(address_value(&AddressParts {
+                        address: &view.address,
+                        aim: view.aim,
+                        aim_point: view.aim_point,
+                        footprint: &view.footprint,
+                        planning: false,
+                        meter: view.meter.as_ref(),
+                    }));
                 }
                 reference.push(("range", reference_range(dict(result, "range_view")?)?));
                 ours.push(("range", range_value(&view.range)));
@@ -173,55 +180,6 @@ fn run_case(case: &Dict) -> Result<Pair> {
             ("choices", choices_value(range.setup())),
         ]),
     ))
-}
-
-/// The range's values in the order `reference_address` reads the reference's.
-fn address_fields(view: &RangeSessionView) -> Vec<(&'static str, Variant)> {
-    let address = &view.address;
-    let setup = &address.address;
-    let footprint = &view.footprint;
-    let mut fields = vec![
-        ("aim", vec3(view.aim)),
-        (
-            "aim_point",
-            view.aim_point
-                .map_or(Variant::Nil, |point| vec2(point.x, point.y)),
-        ),
-        ("club_id", address.club.name().into()),
-        ("planning", Variant::Bool(false)),
-    ];
-    for (key, point) in [
-        ("lead_foot_m", footprint.lead_foot_m),
-        ("trail_foot_m", footprint.trail_foot_m),
-        ("club_entry_m", footprint.club_entry_m),
-    ] {
-        fields.push((key, vec2(point.x, point.y)));
-    }
-    let reals: [(&str, Real); 10] = [
-        ("aim_offset_rad", address.aim_offset_rad),
-        ("stance_open_rad", setup.stance_open_rad),
-        ("ball_forward_m", setup.ball_forward_m),
-        ("face_open_rad", setup.face_open_rad),
-        ("hands_forward_rad", setup.hands_forward_rad),
-        ("grip_down_m", setup.grip_down_m),
-        ("swing_length", setup.swing_length),
-        ("tee_height_m", setup.tee_height_m),
-        ("slope_along_rad", address.slope_along_rad),
-        ("slope_across_rad", address.slope_across_rad),
-    ];
-    fields.extend(reals.into_iter().map(|(key, value)| (key, value.into())));
-    fields.extend([
-        ("teed", Variant::Bool(address.teed)),
-        ("flagstick_in", Variant::Bool(address.flagstick_in)),
-        ("shape", i64::from(address.shape).into()),
-        ("height", i64::from(address.height).into()),
-        ("slot", address.slot.into()),
-        (
-            "meter",
-            view.meter.as_ref().map_or(Variant::Nil, meter_value),
-        ),
-    ]);
-    fields
 }
 
 fn job_name(job: RangeJob) -> &'static str {

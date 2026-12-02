@@ -29,7 +29,7 @@ pub(super) struct Practice {
 impl Practice {
     pub fn build(setup: &RangeSetup) -> Self {
         let mut plane = PlaneGround::new(setup.ground(Surface::Fairway), Vec3::ZERO);
-        for area in &setup.layout.areas {
+        for area in &setup.layout().areas {
             plane.add_patch(
                 area.rect.position,
                 area.rect.end(),
@@ -60,7 +60,7 @@ impl Practice {
             ground,
             ConstantAir::new(setup.air()),
             BallLie::on(setup.surface(), setup.sit(), spot),
-            Some(setup.layout.cup),
+            Some(setup.layout().cup),
             0.0,
         );
         Self {

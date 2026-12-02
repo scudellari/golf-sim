@@ -155,7 +155,7 @@ const GREEN_SPEEDS_FT: [Real; 3] = [8.0, 10.0, 12.0];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RangeSetup {
-    pub layout: Arc<RangeLayout>,
+    layout: Arc<RangeLayout>,
     choices: [usize; 10],
     /// Every attempt's seed derives from this.
     pub session_seed: Seed,
@@ -195,6 +195,11 @@ impl RangeSetup {
             .into_iter()
             .map(|option| (option.name().to_owned(), self.choice(option) as i64))
             .collect()
+    }
+
+    /// The practice ground the choices index into, which the range cannot change under them.
+    pub fn layout(&self) -> &Arc<RangeLayout> {
+        &self.layout
     }
 
     pub fn choice(&self, option: RangeOption) -> usize {

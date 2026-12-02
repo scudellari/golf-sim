@@ -56,8 +56,9 @@ pub enum RangeJob {
     Breakdown,
 }
 
-/// A stroke whose swing has ended and that the range has not played yet.
-#[derive(Clone, Debug)]
+/// A stroke whose swing has ended and that the range has not played yet. It cannot be copied, so
+/// the one handed back is the one that waits.
+#[derive(Debug)]
 pub struct RangeStroke {
     input: StrokeInput,
     execution: Execution,
@@ -641,7 +642,7 @@ impl Range {
         };
         let target = setup.choice(RangeOption::Target);
         RangeView {
-            layout: Arc::clone(&setup.layout),
+            layout: Arc::clone(setup.layout()),
             revision: self.revision,
             station: setup.choice(RangeOption::Station),
             target,

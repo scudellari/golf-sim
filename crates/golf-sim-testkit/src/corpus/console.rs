@@ -15,7 +15,7 @@ use golf_sim::{
     console::{
         Console, Event, PreviewJob,
         command::Command,
-        view::{ConsoleView, HudView, Phase, ReliefView},
+        view::{AddressView, ConsoleView, HudView, Phase, ReliefView},
         watch::PlaybackView,
     },
     hole::Hole,
@@ -23,9 +23,10 @@ use golf_sim::{
     setup::{HoleSetup, Mode, PlaySettings},
 };
 use golf_sim_base::{
-    Real, Vec3,
+    Real, Vec2, Vec3,
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
+use golf_sim_course::legal::StanceFootprint;
 use golf_sim_swing::session::SwingView;
 
 use super::{
@@ -423,9 +424,34 @@ pub(super) fn reference_address(view: &Dict, path: &str) -> Result<Vec<(&'static
 }
 
 fn view_value(view: &ConsoleView) -> Variant {
-    let address = &view.address;
+    let mut fields = common_fields(view);
+    fields.push(("hud", hud_value(&view.hud)));
+    fields.extend(address_value(&AddressParts {
+        address: &view.address,
+        aim: view.aim,
+        aim_point: view.aim_point,
+        footprint: &view.footprint,
+        planning: view.planning,
+        meter: view.meter.as_ref(),
+    }));
+    Variant::Dict(object_dict(fields))
+}
+
+/// What the console owns at address and in the swing, as a session's view holds it.
+pub(super) struct AddressParts<'a> {
+    pub address: &'a AddressView,
+    pub aim: Vec3,
+    pub aim_point: Option<Vec2>,
+    pub footprint: &'a StanceFootprint,
+    pub planning: bool,
+    pub meter: Option<&'a SwingView>,
+}
+
+/// The fields of `reference_address`, in its order.
+pub(super) fn address_value(parts: &AddressParts<'_>) -> Vec<(&'static str, Variant)> {
+    let address = parts.address;
     let setup = &address.address;
-    let footprint = &view.footprint;
+    let footprint = parts.footprint;
     let values: [(&str, Real); 10] = [
         ("aim_offset_rad", address.aim_offset_rad),
         ("stance_open_rad", setup.stance_open_rad),
@@ -438,17 +464,16 @@ fn view_value(view: &ConsoleView) -> Variant {
         ("slope_along_rad", address.slope_along_rad),
         ("slope_across_rad", address.slope_across_rad),
     ];
-    let mut fields = common_fields(view);
-    fields.push(("hud", hud_value(&view.hud)));
-    fields.extend([
-        ("aim", vec3(view.aim)),
+    let mut fields = vec![
+        ("aim", vec3(parts.aim)),
         (
             "aim_point",
-            view.aim_point
+            parts
+                .aim_point
                 .map_or(Variant::Nil, |point| vec2(point.x, point.y)),
         ),
         ("club_id", address.club.name().into()),
-        ("planning", Variant::Bool(view.planning)),
+        ("planning", Variant::Bool(parts.planning)),
         (
             "lead_foot_m",
             vec2(footprint.lead_foot_m.x, footprint.lead_foot_m.y),
@@ -461,21 +486,18 @@ fn view_value(view: &ConsoleView) -> Variant {
             "club_entry_m",
             vec2(footprint.club_entry_m.x, footprint.club_entry_m.y),
         ),
-    ]);
+    ];
     fields.extend(values.into_iter().map(|(key, value)| (key, value.into())));
     fields.push(("teed", Variant::Bool(address.teed)));
     fields.push(("flagstick_in", Variant::Bool(address.flagstick_in)));
     fields.push(("shape", i64::from(address.shape).into()));
     fields.push(("height", i64::from(address.height).into()));
     fields.push(("slot", address.slot.into()));
-    fields.push((
-        "meter",
-        view.meter.as_ref().map_or(Variant::Nil, meter_value),
-    ));
-    Variant::Dict(object_dict(fields))
+    fields.push(("meter", parts.meter.map_or(Variant::Nil, meter_value)));
+    fields
 }
 
-pub(super) fn meter_value(meter: &SwingView) -> Variant {
+fn meter_value(meter: &SwingView) -> Variant {
     let values: [(&str, Real); 14] = [
         ("club_speed_mps", meter.club_speed_mps),
         ("meter", meter.meter),

@@ -69,6 +69,10 @@ fn a_stance_tilts_the_pad_under_the_ball() {
     assert_eq!(column(0), 0.0);
     let (near_target, behind) = (column(9), column(27));
     assert!(near_target > 0.0 && behind < 0.0, "{near_target} {behind}");
+    // The pad holds its full grade out to 2.5 m from the ball, in half-metre cells.
+    let close = |actual: f64, expected: f64| (actual - expected).abs() < 1e-9;
+    assert!(close(column(14), 0.07 * 2.0) && close(column(13), 0.07 * 2.5));
+    assert!(column(12) < 0.07 * 3.0, "{}", column(12));
     assert!(view.address.slope_along_rad != 0.0);
 }
 
@@ -171,11 +175,17 @@ fn a_skip_puts_the_next_ball_down_and_the_history_keeps_sixty() {
     let mut range = range();
     let mut now = 1_000_000;
     let mut first = None;
-    for _ in 0..61 {
+    for shot in 0..61 {
         let impact = swing(&mut range, now);
         first.get_or_insert(range.view(impact).range.history[0].clone());
         now = impact + 100_000;
-        let events = range.handle(Command::new(now, Input::Skip));
+        // A press of the swing key skips the playback as the skip key does.
+        let skip = if shot % 2 == 0 {
+            Input::Skip
+        } else {
+            Input::SwingPress
+        };
+        let events = range.handle(Command::new(now, skip));
         assert_eq!(events.len(), 1);
         assert_eq!(
             (events[0].kind, events[0].time_usec, events[0].phase),
@@ -203,4 +213,46 @@ fn the_choices_read_as_the_reference_labels_them() {
         setup.labels(RangeOption::Target),
         ["17 yd", "22 yd", "27 yd"]
     );
+}
+
+#[test]
+fn the_air_the_wind_and_the_greens_reach_the_stroke() {
+    let summer = mark_after(&[(RangeOption::Air, 1)]);
+    let cold = mark_after(&[(RangeOption::Air, 2)]);
+    assert!(summer.carry.x > cold.carry.x, "{summer:?} {cold:?}");
+
+    let calm = mark_after(&[]);
+    let from_the_right =
+        mark_after(&[(RangeOption::WindSpeed, 3), (RangeOption::WindDirection, 2)]);
+    assert!(
+        from_the_right.carry.y < calm.carry.y - 1.0,
+        "{from_the_right:?} {calm:?}"
+    );
+
+    let putting_green = (RangeOption::Station, 4);
+    let slow = mark_after(&[putting_green, (RangeOption::GreenSpeed, 0)]);
+    let fast = mark_after(&[putting_green, (RangeOption::GreenSpeed, 2)]);
+    assert!(fast.rest.x > slow.rest.x, "{fast:?} {slow:?}");
+}
+
+#[test]
+fn the_aim_holds_until_the_ball_or_the_target_moves() {
+    let mut range = range();
+    let aim = Input::AimStep {
+        steps: 4,
+        big: false,
+    };
+    range.handle(Command::new(1_000_000, aim));
+    let turned = range.view(1_000_000).address.aim_offset_rad;
+    assert!(turned != 0.0);
+    range.handle(Command::new(1_100_000, Input::ClubStep(1)));
+    assert_eq!(range.view(1_100_000).address.aim_offset_rad, turned);
+    range.handle(Command::new(
+        1_200_000,
+        Input::RangeStep {
+            option: RangeOption::Target as i64,
+            steps: 1,
+        },
+    ));
+    assert_eq!(range.view(1_200_000).address.aim_offset_rad, 0.0);
 }
