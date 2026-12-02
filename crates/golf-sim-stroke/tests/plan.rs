@@ -8,10 +8,13 @@ fn every_recorded_plan_and_its_strokes_match() {
     let fixture = FixtureRun::read(&path, None, &[]).unwrap();
     let case_count = fixture.cases().len();
     let report = fixture.check().unwrap();
-    // A suite plan made in a reference test's own ground sampler.
-    assert_eq!(report.refused.len(), 1, "{report}");
+    // Suite plans made in a reference test's own ground samplers.
+    assert_eq!(report.refused.len(), 2, "{report}");
     assert!(
-        report.refused[0].reason.contains("\"test_sampler\""),
+        report
+            .refused
+            .iter()
+            .all(|refusal| refusal.reason.contains("\"test_sampler\"")),
         "{report}"
     );
     assert_eq!(report.checked + report.refused.len(), case_count);

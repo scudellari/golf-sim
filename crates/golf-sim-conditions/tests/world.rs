@@ -41,12 +41,23 @@ fn matches_world_fixture() {
             )
         })
         .collect();
+    let sampler = "unsupported ground sampler \"test_sampler\"";
     assert_eq!(
         refused,
-        [(
-            "suite/test_sand_and_short_rough/test_a_splash_gets_out_when_every_face_is_too_steep_for_stock/world.address_lie",
-            "unsupported ground sampler \"test_sampler\""
-        )]
+        [
+            (
+                "suite/test_sand_and_short_rough/test_a_splash_gets_out_when_every_face_is_too_steep_for_stock/world.address_lie",
+                sampler
+            ),
+            (
+                "suite/test_sand_and_short_rough/test_the_caddies_splash_clears_the_face_it_faces/world.address_lie",
+                sampler
+            ),
+            (
+                "suite/test_sand_and_short_rough/test_the_caddies_splash_clears_the_face_it_faces/world.address_lie",
+                sampler
+            ),
+        ]
     );
     assert_eq!(report.checked + report.refused.len(), case_count);
     assert!(report.discrete.is_empty());
