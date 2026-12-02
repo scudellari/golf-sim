@@ -23,12 +23,10 @@ fn matches_facade_fixture() {
     let path = testdata().join("physics/facade/fixture.bin");
     let fixture = corpus::FixtureRun::read(&path, None, &[]).unwrap();
     let case_count = fixture.cases().len();
-    // Each case samples the day generator's ground and air.
+    // Each case samples the day generator's ground, and the air named here.
     let expected_generated = [
-        ("play/test-course/1/027308", "generated_air"),
-        ("play/test-course/1/028126", "generated_air"),
-        ("play/test-course/3/000525", "generated_air"),
-        ("play/test-course/3/011161", "generated_air"),
+        ("play/test-course/2/001225", "generated_air"),
+        ("play/test-course/3/000546", "constant_air"),
     ];
     for case in fixture.cases() {
         let id = case.get("id").and_then(Variant::as_str).unwrap();
@@ -61,7 +59,7 @@ fn matches_facade_fixture() {
     assert_eq!(golden, 1);
     assert_eq!(golf_sim_physics::tunables::VERSION, "0.15.0");
     assert_eq!(report.checked + report.skipped.len(), case_count);
-    assert_eq!(report.skipped.len(), 21);
+    assert_eq!(report.skipped.len(), 19);
     assert_eq!(
         report
             .skipped

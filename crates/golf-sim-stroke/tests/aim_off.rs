@@ -2,7 +2,7 @@
 //! mph across the line for each 100 yards of carry, seen from where the stroke rests. The plan's
 //! target stays the flag.
 
-use golf_sim_base::{Real, Surface, Vec2, Vec3};
+use golf_sim_base::{Real, Surface, Vec2, Vec3, fm};
 use golf_sim_conditions::{
     lies::{BallLie, Sit},
     world::World,
@@ -69,7 +69,7 @@ fn a_crosswind_approach_aims_off_into_the_wind_by_the_rule_of_thumb() {
     for (level, plan) in plans(Vec3::new(3.0, 0.0, 0.0)) {
         assert_eq!(plan.kind, ShotKind::Full, "{level}: a full swing");
         assert_eq!(plan.target, CUP, "{level}: the target stays the flag");
-        let wanted = (drift(3.0, plan.carry_m) / plan.finish_m).atan();
+        let wanted = fm::atan2(drift(3.0, plan.carry_m), plan.finish_m);
         assert!(
             plan.aim_off_rad > 0.0 && (plan.aim_off_rad - wanted).abs() < 1e-9,
             "{level}: aimed {} rad left, the rule of thumb {wanted}",
