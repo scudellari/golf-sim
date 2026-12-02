@@ -7,10 +7,16 @@ use golf_sim_base::{
 use golf_sim_stroke::{
     address::{Address, Intent, Setting},
     bag::{self, Group},
+    caddie::ShotKind,
+    plan,
     tuning::INTENT_STEPS,
 };
 
-use super::command::{Input, IntentField};
+use super::{
+    NOT_STARTED,
+    command::{Input, IntentField},
+};
+use crate::hole::MIN_AIM_POINT_M;
 
 /// A turn of the aim by one step, and the steps a big turn takes.
 const AIM_STEP_RAD: Real = 0.5 * std::f64::consts::PI / 180.0;
@@ -21,8 +27,6 @@ const MARK_FINE_STEP: Real = 0.01;
 const PUTT_MARK_STEP: Real = 0.002;
 /// A change of club, address or aim must rest this long before the caddie's preview runs.
 pub const PREVIEW_SETTLE_USEC: i64 = 150_000;
-/// A click nearer the ball than this does not aim: it gives no bearing worth the name.
-pub const MIN_AIM_POINT_M: Real = 0.5;
 
 const UP: Vec3 = Vec3 {
     x: 0.0,
@@ -88,8 +92,8 @@ pub struct AddressState {
     /// The aim as it stood before the plan taken up turned it, as offset and point.
     pub before_plan: Option<(Real, Option<Vec2>)>,
     pub flagstick_in: bool,
-    /// The stamp the address began at, or None until the console first hears a time.
-    pub start_usec: Option<i64>,
+    /// The stamp the address began at, or `NOT_STARTED` until the console first hears a time.
+    pub start_usec: i64,
     /// When the caddie's preview of the setup in hand falls due.
     pub preview_due_usec: Option<i64>,
     /// The rangefinder's point, how far above the ground it is, and when Easy's read of it falls due.
@@ -112,7 +116,7 @@ impl AddressState {
             aim_point: None,
             before_plan: None,
             flagstick_in,
-            start_usec: None,
+            start_usec: NOT_STARTED,
             preview_due_usec: None,
             range: None,
         }
@@ -125,13 +129,6 @@ impl AddressState {
             .normalized()
     }
 
-    /// What the caddie reads the air to: the point the player clicked, or the stroke's target.
-    pub fn preview_target(&self) -> Vec3 {
-        self.aim_point.map_or(self.situation.target, |point| {
-            Vec3::new(point.x, 0.0, point.y)
-        })
-    }
-
     /// The offset that turns the first aim along `direction`.
     pub fn offset_toward(&self, direction: Vec3) -> Real {
         -self.situation.first_aim.signed_angle_to(direction, UP)
@@ -139,6 +136,27 @@ impl AddressState {
 
     pub fn select_club(&mut self, club: ClubId) {
         self.setup = Setup::stock(club);
+    }
+
+    /// Puts every setting back to the selected slot's: Stock, or a wedge's shot type.
+    fn reset_to_slot(&mut self) {
+        let club = self.setup.club;
+        let slots = slots(club);
+        let slot = self.setup.slot.clamp(0, slots.len() as i64);
+        let address = usize::try_from(slot - 1)
+            .ok()
+            .and_then(|index| slots.get(index))
+            .map_or_else(
+                || Address::stock(club),
+                |&kind| plan::shot_address(kind, club),
+            );
+        self.setup = Setup {
+            club,
+            address,
+            slot,
+            shape: 0,
+            height: 0,
+        };
     }
 
     /// Asks for a new preview once the change has rested.
@@ -151,13 +169,13 @@ impl AddressState {
         let club = self.setup.club;
         match input {
             Input::Club(index) => {
-                let Some(club) = usize::try_from(index)
+                // An index off the bag changes no club, but the preview still waits as for a change.
+                if let Some(club) = usize::try_from(index)
                     .ok()
                     .and_then(|index| bag::ids().get(index))
-                else {
-                    return Change::None;
-                };
-                self.select_club(*club);
+                {
+                    self.select_club(*club);
+                }
             }
             Input::ClubStep(steps) => self.select_club(bag::step(club, steps)),
             Input::IntentStep { field, steps } => self.step_intent(field, steps),
@@ -217,7 +235,14 @@ impl AddressState {
                     .with_value(Setting::SwingLength, snappedf(power, snap))
                     .fit(club);
             }
-            Input::ResetAddress => self.setup = Setup::stock(club),
+            Input::ResetAddress => self.reset_to_slot(),
+            Input::PresetSelect(slot) => {
+                if !(0..=slots(club).len() as i64).contains(&slot) {
+                    return Change::None;
+                }
+                self.setup.slot = slot;
+                self.reset_to_slot();
+            }
             Input::Flagstick(flagstick_in) => self.flagstick_in = flagstick_in,
             Input::SwingPress => return Change::Swing,
             _ => return Change::None,
@@ -279,5 +304,16 @@ impl AddressState {
             self.aim_offset_rad = offset;
             self.aim_point = point;
         }
+    }
+}
+
+/// The shot types with a slot after Stock in `club`'s group: the wedges keep the pitch, the chip
+/// and the bunker shot. The player's own presets come with the profile, which the console does
+/// not hold yet.
+pub fn slots(club: ClubId) -> &'static [ShotKind] {
+    if bag::group(club) == Group::Wedges {
+        &[ShotKind::Pitch, ShotKind::Chip, ShotKind::Bunker]
+    } else {
+        &[]
     }
 }

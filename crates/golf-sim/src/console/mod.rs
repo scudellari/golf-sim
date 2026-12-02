@@ -12,12 +12,8 @@ pub mod swing;
 pub mod view;
 pub mod watch;
 
-use golf_sim_base::{ClubId, PromptKind, Surface, Vec2, Vec3, num::wrapf};
-use golf_sim_stroke::{
-    bag::{self, Group},
-    caddie::{self, ShotKind},
-    stroke,
-};
+use golf_sim_base::{PromptKind, Surface, Vec2, Vec3, num::wrapf};
+use golf_sim_stroke::{caddie, results::StrokeResult, stroke};
 
 use self::{
     address::{AddressState, Change, Setup, Situation},
@@ -26,14 +22,12 @@ use self::{
     view::{AddressView, ConsoleView, Phase},
 };
 use crate::{
-    hole::{Hole, PressedStroke, prompt::ActionRefusal},
+    hole::{FIRST_CLUB, Hole, PressedStroke, prompt::ActionRefusal},
     setup::Mode,
 };
 
 /// The start of an address that has not heard a time yet.
 pub const NOT_STARTED: i64 = -1;
-/// The club the reference's golfer holds before the first stroke.
-const FIRST_CLUB: ClubId = ClubId::Iron7;
 
 /// The reference's `SessionEvent.Kind`, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +117,8 @@ enum Stage {
 struct PlanAsked {
     usec: i64,
     target: Vec3,
+    /// The plan to the flag as the golfer arrives, which the hole has already taken up.
+    arriving: bool,
 }
 
 #[derive(Debug)]
@@ -136,6 +132,8 @@ pub struct Console {
     defers_previews: bool,
     defers_strokes: bool,
     stroke: Option<StrokeJob>,
+    /// The last stroke the hole played, as the playback shows it.
+    result: Option<StrokeResult>,
 }
 
 impl Console {
@@ -156,6 +154,7 @@ impl Console {
             defers_previews: false,
             defers_strokes: false,
             stroke: None,
+            result: None,
         };
         console.begin(NOT_STARTED, true);
         console
@@ -212,13 +211,24 @@ impl Console {
         self.stroke.take()
     }
 
-    /// Plays a stroke whose swing has ended and starts its playback.
+    /// The last stroke the hole played. A seeded stroke's is the simulated result, before the
+    /// hole moved on from the given rest.
+    pub fn last_result(&self) -> Option<&StrokeResult> {
+        self.result.as_ref()
+    }
+
+    /// Plays a stroke whose swing has ended and starts its playback. Outside the stroke's commit
+    /// it plays nothing.
     pub fn finish_stroke(&mut self, job: StrokeJob) -> Result<Vec<Event>, ActionRefusal> {
+        if !matches!(self.stage, Stage::Commit(_)) {
+            return Ok(Vec::new());
+        }
         let impact = job.impact_usec();
-        match job.rest {
+        let step = match job.rest {
             Some(rest) => self.hole.act_pressed_seeded(job.stroke, rest)?,
             None => self.hole.act_pressed(job.stroke)?,
         };
+        self.result = step.stroke;
         self.stage = Stage::Watch;
         Ok(vec![
             Event::new(EventKind::Impact, impact),
@@ -238,8 +248,9 @@ impl Console {
                 events.extend(self.finish_swing()?);
             }
             Stage::Watch => {
+                // The player skips the rest of the flight.
                 if matches!(command.input, Input::Skip | Input::SwingPress) {
-                    events.extend(self.end_watch(now));
+                    events.extend(self.begin(now, false));
                 }
             }
             Stage::Commit(_) | Stage::Other(_) => {}
@@ -269,10 +280,8 @@ impl Console {
         self.start_address(now_usec);
         match &mut self.stage {
             Stage::Address => {
-                let easy = self.mode() == Mode::Easy;
                 if let Some(range) = &mut self.address.range
                     && range.due_usec.is_some_and(|due| now_usec >= due)
-                    && easy
                 {
                     range.due_usec = None;
                     self.range_ready = true;
@@ -354,8 +363,8 @@ impl Console {
     }
 
     fn start_address(&mut self, now_usec: i64) {
-        if self.address.start_usec == Some(NOT_STARTED) {
-            self.address.start_usec = Some(now_usec);
+        if self.address.start_usec == NOT_STARTED {
+            self.address.start_usec = now_usec;
         }
     }
 
@@ -382,13 +391,15 @@ impl Console {
                 ];
             }
         }
-        let Some(ball) = self.hole.ball_lie() else {
-            return Vec::new();
-        };
-        let world = self.hole.world_at(self.hole.clock_s());
-        let Some(cup) = world.cup_position() else {
-            return Vec::new();
-        };
+        let ball = self
+            .hole
+            .ball_lie()
+            .expect("a ball in play at a prompt to play");
+        let cup = self
+            .hole
+            .world_at(self.hole.clock_s())
+            .cup_position()
+            .expect("checked cup");
         let situation = Situation {
             spot: ball.spot,
             first_aim: self.hole.first_aim(cup),
@@ -406,14 +417,13 @@ impl Console {
             self.range_ready = false;
             self.plan = None;
         }
-        // Every stroke moves the clock, so the world the last preview read is gone.
-        self.preview_ready = false;
         state.situation = situation;
-        state.start_usec = Some(now_usec);
-        state.refresh(now_usec);
+        state.start_usec = now_usec;
         state.flagstick_in = ball.surface != Surface::Green;
         self.stage = Stage::Address;
         self.stroke = None;
+        // Every stroke moves the clock, so the world the last preview read is gone.
+        self.refresh(now_usec);
         let mut events = vec![Event::phase(Phase::Address, now_usec)];
         if again {
             self.restore();
@@ -431,12 +441,13 @@ impl Console {
         let handed = self.hole.handed_club(cup);
         if handed != self.address.setup.club {
             self.address.select_club(handed);
-            self.address.refresh(now_usec);
+            self.refresh(now_usec);
         }
-        self.plan_to(cup, now_usec);
+        self.plan_to(cup, now_usec, true);
     }
 
-    fn plan_to(&mut self, target: Vec3, now_usec: i64) {
+    /// Asks the caddie for his plan to `target`. The hole takes it up only when it comes back.
+    fn plan_to(&mut self, target: Vec3, now_usec: i64, arriving: bool) {
         if self.mode() == Mode::Tour {
             return;
         }
@@ -444,7 +455,14 @@ impl Console {
         self.plan = Some(PlanAsked {
             usec: now_usec,
             target,
+            arriving,
         });
+    }
+
+    /// Asks for a new preview once the change has rested, in place of any on its way.
+    fn refresh(&mut self, now_usec: i64) {
+        self.address.refresh(now_usec);
+        self.preview_ready = false;
     }
 
     /// Puts back the club, setup and aim of the stroke played again from this spot.
@@ -463,8 +481,7 @@ impl Console {
         self.address.setup = setup;
         self.address.aim_offset_rad = offset;
         self.address.before_plan = None;
-        let start = self.address.start_usec.unwrap_or(NOT_STARTED);
-        self.address.refresh(start);
+        self.refresh(self.address.start_usec);
     }
 
     /// Takes up the caddie's plan that the hole holds: its club and setup, in the slot of its
@@ -473,10 +490,16 @@ impl Console {
         if !matches!(self.stage, Stage::Address) {
             return;
         }
-        let Some((plan, _, _)) = self.hole.plan_line() else {
+        // The hole took up the plan to the flag as the golfer arrived. A plan to a point the
+        // player picked is taken up now, as the reference takes it up when its job comes back.
+        let plan = if asked.arriving {
+            self.hole.plan()
+        } else {
+            self.hole.plan_to(asked.target)
+        };
+        let Some(plan) = plan.cloned() else {
             return;
         };
-        let plan = plan.clone();
         let state = &mut self.address;
         let spot = state.situation.spot;
         let to = Vec2::new(plan.target.x - spot.x, plan.target.z - spot.z);
@@ -496,11 +519,14 @@ impl Console {
         state.setup = Setup {
             club: plan.club,
             address: plan.address.clone(),
-            slot: slot_of(plan.kind, bag::group(plan.club)),
+            slot: address::slots(plan.club)
+                .iter()
+                .position(|&kind| kind == plan.kind)
+                .map_or(0, |index| index as i64 + 1),
             shape: 0,
             height: 0,
         };
-        state.refresh(asked.usec);
+        self.refresh(asked.usec);
     }
 
     fn handle_address(&mut self, command: Command) -> Vec<Event> {
@@ -517,21 +543,12 @@ impl Console {
                 Vec::new()
             }
             Change::Setup => {
-                self.address.refresh(now);
-                self.preview_ready = false;
+                self.refresh(now);
                 Vec::new()
             }
             Change::AimedAt(point) => {
-                if self.mode() != Mode::Tour
-                    && self
-                        .hole
-                        .plan_to(Vec3::new(point.x, 0.0, point.y))
-                        .is_some()
-                {
-                    self.plan_to(Vec3::new(point.x, 0.0, point.y), now);
-                }
-                self.address.refresh(now);
-                self.preview_ready = false;
+                self.plan_to(Vec3::new(point.x, 0.0, point.y), now, false);
+                self.refresh(now);
                 Vec::new()
             }
             Change::Swing => {
@@ -565,7 +582,7 @@ impl Console {
                 flagstick_in: state.flagstick_in,
                 execution,
                 presses,
-                address_usec: state.start_usec.unwrap_or(NOT_STARTED),
+                address_usec: state.start_usec,
             },
             rest: None,
         };
@@ -577,11 +594,6 @@ impl Console {
             return Ok(Vec::new());
         }
         self.finish_stroke(job)
-    }
-
-    /// The player skips the rest of the flight: the next address begins, or the hole's phase.
-    fn end_watch(&mut self, now_usec: i64) -> Vec<Event> {
-        self.begin(now_usec, false)
     }
 }
 
@@ -596,22 +608,9 @@ fn is_player_choice(input: Input) -> bool {
             | Input::AimTurn(_)
             | Input::SwingLength { .. }
             | Input::ResetAddress
+            | Input::PresetSelect(_)
             | Input::SwingPress
     )
-}
-
-/// The preset slot of a shot type: the wedges keep a slot for the pitch, the chip and the
-/// bunker shot after Stock. Every other shot is Stock.
-fn slot_of(kind: ShotKind, group: Group) -> i64 {
-    if group != Group::Wedges {
-        return 0;
-    }
-    match kind {
-        ShotKind::Pitch => 1,
-        ShotKind::Chip => 2,
-        ShotKind::Bunker => 3,
-        ShotKind::Full | ShotKind::Putt => 0,
-    }
 }
 
 fn same_point(a: Vec3, b: Vec3) -> bool {

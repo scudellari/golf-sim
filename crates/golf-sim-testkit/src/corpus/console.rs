@@ -73,7 +73,7 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
         Some(Variant::Array(calls)) => calls.items.as_slice(),
         _ => return Err("output.calls: expected array".into()),
     };
-    let rests = rests_after_strokes(calls)?;
+    let seeds = rests_after_strokes(calls)?;
     let mut expected = Vec::new();
     let mut actual = Vec::new();
     let mut phase = Phase::Address;
@@ -93,24 +93,41 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
                 continue;
             }
             "defer_strokes" | "hold_rest" => continue,
-            "handle" => {
-                let command = Command::from_dict(dict(call, "argument")?)?;
-                let mut events = console.handle(command)?;
-                if !defers && let Some(job) = console.take_stroke() {
-                    events.extend(finish(&mut console, job, &rests, &mut strokes)?);
+            "handle" | "advance" | "finish_stroke" => {
+                let mut events = match name {
+                    "handle" => console.handle(Command::from_dict(dict(call, "argument")?)?)?,
+                    "advance" => console.advance(stamp)?,
+                    _ => Vec::new(),
+                };
+                // A stroke the reference played in this call, at once or handed back.
+                let job = if name == "finish_stroke" {
+                    Some(
+                        console
+                            .take_stroke()
+                            .ok_or(format!("{path}: no stroke waits"))?,
+                    )
+                } else if defers {
+                    None
+                } else {
+                    console.take_stroke()
+                };
+                let mut rests = None;
+                if let Some(job) = job {
+                    let (more, rest) = finish(&mut console, job, &seeds, &mut strokes)?;
+                    events.extend(more);
+                    rests = rest;
                 }
-                (reference_events(result, &path)?, events_value(&events))
-            }
-            "advance" => (
-                reference_events(result, &path)?,
-                events_value(&console.advance(stamp)?),
-            ),
-            "finish_stroke" => {
-                let job = console
-                    .take_stroke()
-                    .ok_or(format!("{path}: no stroke waits"))?;
-                let events = finish(&mut console, job, &rests, &mut strokes)?;
-                (reference_events(result, &path)?, events_value(&events))
+                let reference = reference_events(result, &path)?;
+                let ours = events_value(&events);
+                match rests {
+                    // The plan position of the rest: the view shows the ball on the ground, and
+                    // the playback's rest is its centre.
+                    Some((seed, simulated)) => (
+                        object([("events", reference), ("rest", vec2(seed.x, seed.z))]),
+                        object([("events", ours), ("rest", vec2(simulated.x, simulated.z))]),
+                    ),
+                    None => (object([("events", reference)]), object([("events", ours)])),
+                }
             }
             "finish_preview" => {
                 let argument = dict(call, "argument")?;
@@ -165,21 +182,30 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
     ))
 }
 
+/// The rest a stroke was seeded from, and the rest it reached on its own.
+type SeededRest = (Vec3, Vec3);
+
 /// Plays a stroke from the rest the reference shows at its next address, or from its own rest
-/// when no address follows.
+/// when no address follows. With a seed it also returns the seed and the simulated rest, which
+/// are compared as a whole stroke's rest.
 fn finish(
     console: &mut Console,
     job: golf_sim::console::StrokeJob,
-    rests: &[Option<Vec3>],
+    seeds: &[Option<Vec3>],
     strokes: &mut usize,
-) -> Result<Vec<Event>> {
-    let rest = rests.get(*strokes).copied().flatten();
+) -> Result<(Vec<Event>, Option<SeededRest>)> {
+    let seed = seeds.get(*strokes).copied().flatten();
     *strokes += 1;
-    let job = match rest {
-        Some(rest) => job.seeded(rest),
-        None => job,
+    let Some(seed) = seed else {
+        return Ok((console.finish_stroke(job)?, None));
     };
-    Ok(console.finish_stroke(job)?)
+    let events = console.finish_stroke(job.seeded(seed))?;
+    let simulated = console
+        .last_result()
+        .ok_or("a played stroke has a result")?
+        .playback
+        .rest_position;
+    Ok((events, Some((seed, simulated))))
 }
 
 /// For each stroke in order, the ball's position at the address that follows it.
@@ -218,7 +244,8 @@ fn rests_after_strokes(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
 
 fn last_phase(projected: &Variant, current: Phase) -> Phase {
     let mut phase = current;
-    if let Variant::Array(events) = projected {
+    if let Some(Variant::Array(events)) = projected.as_dict().and_then(|value| value.get("events"))
+    {
         for event in &events.items {
             if let Some(event) = event.as_dict()
                 && event.get("kind") == Some(&Variant::from(0_i64))
@@ -348,6 +375,16 @@ fn reference_view(view: &Dict, path: &str) -> Result<Variant> {
     for key in ["shape", "height"] {
         fields.push((key, Variant::Int(integer(address, key)?.into())));
     }
+    let Some(Variant::Array(slots)) = address.get("slots") else {
+        return Err(format!("{path}.address.slots: expected array").into());
+    };
+    let selected = slots.items.iter().position(|slot| {
+        slot.as_dict().and_then(|slot| slot.get("selected")) == Some(&Variant::Bool(true))
+    });
+    fields.push((
+        "slot",
+        selected.map_or(Variant::Nil, |slot| (slot as i64).into()),
+    ));
     let meter = match view.get("meter") {
         Some(Variant::Dict(meter)) => {
             let mut values = vec![
@@ -418,6 +455,7 @@ fn view_value(view: &ConsoleView) -> Variant {
     fields.push(("flagstick_in", Variant::Bool(address.flagstick_in)));
     fields.push(("shape", i64::from(address.shape).into()));
     fields.push(("height", i64::from(address.height).into()));
+    fields.push(("slot", address.slot.into()));
     fields.push((
         "meter",
         view.meter.as_ref().map_or(Variant::Nil, meter_value),

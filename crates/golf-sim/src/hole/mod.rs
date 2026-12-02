@@ -64,9 +64,9 @@ pub struct Hole {
 }
 
 /// The club the reference's golfer holds before the first stroke.
-pub(super) const FIRST_CLUB: ClubId = ClubId::Iron7;
+pub(crate) const FIRST_CLUB: ClubId = ClubId::Iron7;
 /// A picked point closer to the ball than this gives no line to plan along.
-const MIN_AIM_POINT_M: Real = 0.5;
+pub(crate) const MIN_AIM_POINT_M: Real = 0.5;
 
 /// A plan taken up: the caddie's shot, the line it is played along, the point it is read to, and
 /// the spot it was planned from.

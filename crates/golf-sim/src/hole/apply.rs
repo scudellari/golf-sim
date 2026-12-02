@@ -147,7 +147,7 @@ impl Hole {
         flagstick_in: bool,
     ) -> (StrokeInput, SwingSpec) {
         let world = self.world_at(self.clock_s);
-        let input = self.stroke_input(club, &address.clone().fit(club), aim, flagstick_in, &world);
+        let input = self.stroke_input(club, address, aim, flagstick_in, &world);
         let spec = self.record.setup.settings.meter_spec(&input);
         (input, spec)
     }

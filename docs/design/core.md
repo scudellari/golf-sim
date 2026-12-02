@@ -136,7 +136,7 @@ A person drives a game with key presses, not decisions. The `Console` turns stam
 
 The console holds no rule. It only produces actions, so a person and a test reach the same `apply`.
 
-`traces/hole` checks the console against the reference's session traces. The corpus plays each trace's calls on a `Console` in order and compares the events of every call, the previews handed back, and the views at address and in the swing: the setup, the aim, the stance, the caddie's plan on its way and the meter. Each stroke continues from the rest the reference's next address shows, as `records/holes` does ([ADR 0009](../adr/0009-each-recorded-stroke-is-checked-from-its-recorded-rest.md)). The hole's screens, the HUD's numbers and the playback are compared from C30 on.
+`traces/hole` checks the console against the reference's session traces. The corpus plays each trace's calls on a `Console` in order and compares the events of every call, the previews handed back, and the views at address and in the swing: the setup, the aim, the stance, the caddie's plan on its way and the meter. A stroke the console plays is compared at its rest as a whole stroke, and the trace then goes on from the rest the reference's next address shows, as `records/holes` does ([ADR 0009](../adr/0009-each-recorded-stroke-is-checked-from-its-recorded-rest.md)). The hole's screens, the HUD's numbers and the playback are compared from C30 on. The console does not hold the player's profile yet, so its slots are Stock and the wedges' shot types, and the preset edits, the play settings and the demo are not taken at address.
 
 ### The world one stroke reads
 

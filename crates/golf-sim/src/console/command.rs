@@ -126,6 +126,8 @@ pub enum Input {
     },
     ResetAddress,
     Flagstick(bool),
+    /// The preset slot of the club's group. Slot 0 is Stock.
+    PresetSelect(i64),
     SwingPress,
     Steer(Vec2),
     Skip,
@@ -209,6 +211,7 @@ impl Command {
                 fine: flag("big")?,
             },
             Kind::ResetAddress => Input::ResetAddress,
+            Kind::PresetSelect => Input::PresetSelect(int("index")?),
             Kind::Flagstick => Input::Flagstick(flag("big")?),
             Kind::SwingPress => Input::SwingPress,
             Kind::Steer => Input::Steer(vector()?),

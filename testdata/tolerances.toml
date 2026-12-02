@@ -218,6 +218,17 @@ f32_steps = 8
 discrete_share = 0.0
 fields = { position = { abs = 0.001, rel = 0.0 }, time_s = { abs = 1e-6, rel = 0.0 } }
 
+["traces/hole"]
+abs = 0.0
+rel = 0.0
+f32_steps = 8
+discrete_share = 0.0
+
+# A stroke the console plays is a whole stroke, compared at its rest as physics/strokes compares
+# it, before the trace goes on from the reference's rest.
+["traces/hole".fields]
+"calls[*].value.rest" = { abs = 0.05, rel = 0.0 }
+
 [hole]
 abs = 0.0
 rel = 0.0

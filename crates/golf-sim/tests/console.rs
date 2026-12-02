@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use golf_sim::{
+    action::{Action, StrokeChoice, Swing},
     console::{
         Console, EventKind, PreviewJob,
         command::{Command, Input},
@@ -10,9 +11,9 @@ use golf_sim::{
     records::hole::{Entry, HoleRecord},
     setup::{HoleSetup, Mode},
 };
-use golf_sim_base::{Seed, variant::Variant};
+use golf_sim_base::{ClubId, PromptKind, Seed, Vec3, variant::Variant};
 use golf_sim_course::course::Course;
-use golf_sim_stroke::address::Setting;
+use golf_sim_stroke::{address::Setting, caddie::ShotKind, plan};
 
 fn console(mode: Mode) -> Console {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
@@ -102,8 +103,16 @@ fn the_caddie_plan_is_taken_up_when_it_comes_back() {
     console.defer_previews(true);
     let before = console.view(0);
     assert!(before.planning);
-    assert_eq!(console.pending_previews()[0], PreviewJob::Plan);
+    console.advance(200_000).unwrap();
+    assert_eq!(
+        console.pending_previews(),
+        [PreviewJob::Plan, PreviewJob::Preview]
+    );
     console.finish_preview(PreviewJob::Plan);
+    assert!(
+        console.pending_previews().is_empty(),
+        "the plan's setup replaces the preview on its way"
+    );
     let after = console.view(0);
     assert!(!after.planning);
     let plan = console.hole().plan().unwrap();
@@ -123,6 +132,27 @@ fn the_caddie_plan_is_taken_up_when_it_comes_back() {
         ))
         .unwrap();
     assert!(!console.view(10).planning, "the player's choice wins");
+
+    let mut console = self::console(Mode::Easy);
+    console.defer_previews(true);
+    console.finish_preview(PreviewJob::Plan);
+    let arrival = console.hole().plan().cloned();
+    let ball = console.view(0).ball_position;
+    console
+        .handle(Command::new(
+            20,
+            Input::AimAt(golf_sim_base::Vec2::new(ball.x + 30.0, ball.z + 5.0)),
+        ))
+        .unwrap();
+    assert!(console.view(20).planning);
+    console
+        .handle(Command::new(30, Input::AimTurn(0.01)))
+        .unwrap();
+    assert_eq!(
+        console.hole().plan().cloned(),
+        arrival,
+        "a plan the player cancelled is never taken up"
+    );
 }
 
 #[test]
@@ -145,5 +175,78 @@ fn a_command_reads_from_the_references_fields() {
                 big: true,
             }
         )
+    );
+}
+
+#[test]
+fn a_ball_played_again_restores_the_club_setup_and_aim() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+    let course = Course::open(&data.join("courses/test-course")).unwrap();
+    let mut setup = HoleSetup::standard(&course, 1, Seed(1));
+    setup.settings.info_mode = Mode::Tour;
+    let mut hole = Hole::start(course, setup).unwrap();
+    let ball = hole.ball_lie().unwrap();
+    let aim = hole
+        .advice()
+        .unwrap()
+        .first_aim
+        .rotated(Vec3::new(0.0, 1.0, 0.0), 0.8);
+    let mut choice =
+        StrokeChoice::stock(ClubId::Driver, ball.spot + aim * 100.0).with_swing(Swing::Exact {
+            power: 0.95,
+            timing_fault: 0.0,
+            strike_m: None,
+        });
+    choice.address = choice.address.with_value(Setting::SwingLength, 0.95);
+    hole.act(Action::Stroke(choice)).unwrap();
+    assert_eq!(hole.prompt().kind, PromptKind::MaybeLost);
+    hole.act(Action::GoForward).unwrap();
+    assert!(hole.prompt().from_last_spot());
+
+    let console = Console::new(hole);
+    let view = console.view(0);
+    let Some(Entry::Stroke(played)) = console.hole().record().entries.first() else {
+        panic!("expected the stroke first");
+    };
+    assert_eq!(view.address.club, ClubId::Driver);
+    assert_eq!(view.address.address, played.facts.address);
+    assert!(view.aim.distance_to(played.facts.aim) < 1e-9);
+    assert!(!view.planning);
+}
+
+#[test]
+fn a_wedge_slot_resets_to_its_shot_setup() {
+    let mut console = console(Mode::Tour);
+    console.handle(Command::new(0, Input::Club(11))).unwrap();
+    console
+        .handle(Command::new(10, Input::PresetSelect(2)))
+        .unwrap();
+    let chip = console.view(10).address;
+    assert_eq!(chip.slot, 2);
+    assert_eq!(
+        chip.address,
+        plan::shot_address(ShotKind::Chip, ClubId::SandWedge)
+    );
+    console
+        .handle(Command::new(
+            20,
+            Input::Adjust {
+                setting: Setting::Face,
+                steps: 3,
+                big: false,
+            },
+        ))
+        .unwrap();
+    console
+        .handle(Command::new(30, Input::ResetAddress))
+        .unwrap();
+    assert_eq!(console.view(30).address.address, chip.address);
+    console
+        .handle(Command::new(40, Input::PresetSelect(4)))
+        .unwrap();
+    assert_eq!(
+        console.view(40).address.slot,
+        2,
+        "the sand wedge has three shot slots"
     );
 }
