@@ -3300,7 +3300,9 @@ mod tests {
         let mut choice = StrokeChoice::stock(ClubId::Putter, direction)
             .with_aim_direction(direction)
             .with_swing(Swing::Exact {
-                power: 0.5,
+                // Half the putter's full speed, as a stroke of 0.5 gave before the putter's speed
+                // rose to PUTT_REACH_SPEED times its length.
+                power: 0.5 / golf_sim_stroke::tuning::PUTT_REACH_SPEED,
                 timing_fault: 0.0,
                 strike_m: None,
             });

@@ -139,7 +139,7 @@ fn a_putts_length_steps_by_a_share() {
         let longer = address.adjust(ClubId::Putter, Setting::SwingLength, 2);
         let share = longer.swing_length / length;
         assert!(
-            (share - t::PUTT_LENGTH_STEP_SHARE.powi(2)).abs() < 1e-12,
+            (share - t::PUTT_LENGTH_STEP_SHARE * t::PUTT_LENGTH_STEP_SHARE).abs() < 1e-12,
             "{share}"
         );
     }

@@ -719,7 +719,7 @@ mod tests {
             panic!("expected a hole bundle");
         };
         assert_eq!(bundle.manifest.focus.stroke, 1);
-        assert_eq!(stroke_count(&bundle.hole_record()?), 4);
+        assert_eq!(stroke_count(&bundle.hole_record()?), 3);
         assert_eq!(bundle.traces.len(), 3);
         println!("Planted change failed at expected.strokes[0].rest and saved a bundle.");
 
@@ -731,8 +731,8 @@ mod tests {
 
         PLANT_REST_REGRESSION.set(false);
         handle(&generated, Some(&repros), &mut out)?;
-        assert!(String::from_utf8(out.clone())?.contains("passed (4 strokes, score 4)"));
-        println!("Generated scenario passed (4 strokes, score 4) on the original build.");
+        assert!(String::from_utf8(out.clone())?.contains("passed (3 strokes, score 3)"));
+        println!("Generated scenario passed (3 strokes, score 3) on the original build.");
 
         PLANT_REST_REGRESSION.set(true);
         let failure = handle(&generated, Some(&repros), &mut out).unwrap_err();
