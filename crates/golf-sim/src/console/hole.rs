@@ -6,7 +6,7 @@ use golf_sim_base::{PromptKind, Real, Surface, Vec2, Vec3, fm, geometry};
 use golf_sim_course::legal::StanceFootprint;
 use golf_sim_physics::samplers::GroundSampler;
 use golf_sim_rules::{
-    relief::{self, ReliefArea},
+    relief::{self, AbnormalKind, ReliefArea},
     rulings::{ReliefOption, Status},
     transitions,
 };
@@ -248,7 +248,12 @@ impl Console {
                 .filter(|ball| ball.is_finite())
                 .or(rules.last().map(|ruling| ruling.rest));
         }
-        self.hole.act(action)?;
+        // A decision the rules refuse, such as relief with no ground to drop on, is said to the
+        // player and changes nothing.
+        if self.hole.act(action).is_err() {
+            return Ok(vec![Event::new(EventKind::Message, now)]);
+        }
+        self.decide.menu = None;
         self.shown = None;
         let mut events = self.begin(now, false);
         events.push(Event::new(EventKind::RecordChanged, now));
@@ -287,36 +292,41 @@ impl Console {
             })
             .collect();
         let in_penalty = legal.penalty_at(here, RELIEF_BALL_RADIUS_M).is_some();
-        let candidates = if in_penalty {
-            transitions::penalty_options(rules)
+        let choices = if in_penalty {
+            let options = transitions::penalty_options(rules);
+            if options.is_empty() {
+                return Vec::new();
+            }
+            options
         } else {
+            // The reference's order and its checks: each condition that interferes, relief
+            // outside the bunker when one does there, an embedded ball, and the unplayable options.
+            let mut area = self.hole.relief_area(ReliefOption::Cancel, &world);
+            area.footprint = footprint.clone();
             let in_bunker = legal.bunker_at(here).is_some();
-            [
-                ReliefOption::TemporaryWater,
-                ReliefOption::GroundUnderRepair,
-                ReliefOption::ImmovableObstruction,
-                ReliefOption::BunkerAbnormalOutside,
-                ReliefOption::Embedded,
-            ]
-            .into_iter()
-            .chain(relief::unplayable_options(rules, in_bunker, false))
-            .collect()
+            let mut choices = vec![ReliefOption::Cancel];
+            for condition in relief_ground::conditions(self.hole.course(), here, Default::default())
+            {
+                let option = match condition.kind {
+                    AbnormalKind::TemporaryWater => ReliefOption::TemporaryWater,
+                    AbnormalKind::GroundUnderRepair => ReliefOption::GroundUnderRepair,
+                    AbnormalKind::ImmovableObstruction => ReliefOption::ImmovableObstruction,
+                };
+                if !choices.contains(&option)
+                    && relief::relief_available(rules, legal, &area, &condition)
+                {
+                    choices.push(option);
+                }
+            }
+            if in_bunker && choices.len() > 1 {
+                choices.push(ReliefOption::BunkerAbnormalOutside);
+            }
+            if relief::embedded_available(rules, &area, legal) {
+                choices.push(ReliefOption::Embedded);
+            }
+            choices.extend(relief::unplayable_options(rules, in_bunker, false));
+            choices
         };
-        let mut choices: Vec<ReliefOption> = candidates
-            .into_iter()
-            .filter(|&option| {
-                self.hole.accepts_decision(&Action::Relief {
-                    option,
-                    footprint: footprint.clone(),
-                })
-            })
-            .collect();
-        if choices.is_empty() && in_penalty {
-            return Vec::new();
-        }
-        if !in_penalty {
-            choices.insert(0, ReliefOption::Cancel);
-        }
         self.decide.menu = Some(ReliefMenu { choices, footprint });
         self.decide.selected = 0;
         self.stage = Stage::Other(Phase::Decide);

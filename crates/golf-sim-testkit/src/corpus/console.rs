@@ -125,8 +125,7 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
                 let reference = reference_events(result, &path)?;
                 let ours = events_value(&events);
                 match rests {
-                    // The plan position of the rest: the view shows the ball on the ground, and
-                    // the playback's rest is its centre.
+                    // The rest's plan position, as physics/strokes compares a whole stroke.
                     Some((seed, simulated)) => (
                         object([("events", reference), ("rest", vec2(seed.x, seed.z))]),
                         object([("events", ours), ("rest", vec2(simulated.x, simulated.z))]),
@@ -204,7 +203,8 @@ fn finish(
     Ok((events, Some((seed, simulated))))
 }
 
-/// For each stroke in order, the ball's position at the address that follows it.
+/// For each stroke in order, the ball's centre where it came to rest: from the next address, or
+/// from the ruling the stroke led to, which shows the ball where the rules have it.
 fn rests_after_strokes(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
     let mut rests = Vec::new();
     let mut waiting = false;
@@ -226,14 +226,18 @@ fn rests_after_strokes(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
         } else if waiting
             && name == "view"
             && let Some(view) = result.as_dict()
-            && view.get("phase") == Some(&Variant::from(0_i64))
         {
-            // The view shows the ground under the ball; the stroke rests at the ball's centre.
-            let radius = real(view, "ball_radius_m", "view")?;
-            rests.push(Some(
-                vector3(view.get("ball_position"))? + Vec3::new(0.0, radius, 0.0),
-            ));
-            waiting = false;
+            let ball = vector3(view.get("ball_position"));
+            if view.get("phase") == Some(&Variant::from(0_i64)) {
+                // An address shows the ground under the ball.
+                let radius = real(view, "ball_radius_m", "view")?;
+                rests.push(Some(ball? + Vec3::new(0.0, radius, 0.0)));
+                waiting = false;
+            } else if view.get("phase") == Some(&Variant::from(3_i64)) {
+                // A ruling shows the stroke's rest itself.
+                rests.push(Some(ball?));
+                waiting = false;
+            }
         }
     }
     if waiting {

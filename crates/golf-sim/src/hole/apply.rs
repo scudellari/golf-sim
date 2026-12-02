@@ -496,7 +496,7 @@ impl Hole {
         Ok(())
     }
 
-    fn relief_area(&self, option: ReliefOption, world: &World<'_>) -> ReliefArea {
+    pub(crate) fn relief_area(&self, option: ReliefOption, world: &World<'_>) -> ReliefArea {
         let setup = &self.record.setup;
         let hole = self.course.hole(setup.hole).expect("checked hole");
         ReliefArea {

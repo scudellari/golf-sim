@@ -154,7 +154,7 @@ impl Hole {
             .ok_or(ActionRefusal::Rules(Refusal::NotNow { prompt }))
     }
 
-    pub(crate) fn accepts_decision(&self, action: &Action) -> bool {
+    fn accepts_decision(&self, action: &Action) -> bool {
         // A ruling can offer a drop whose area has no usable ground. Ask the
         // same decision path as act, including its ground checks.
         let mut trial = self.untraced();

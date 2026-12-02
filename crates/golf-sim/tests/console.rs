@@ -296,6 +296,7 @@ fn an_unplayable_ball_is_dropped_through_the_relief_menu() {
     assert_eq!(console.view(now).phase, Phase::Address);
 
     // The last unplayable option is a lateral drop, one stroke's penalty.
+    let lay = console.view(now).ball_position;
     console.handle(Command::new(now, Input::Relief)).unwrap();
     console
         .handle(Command::new(
@@ -306,6 +307,10 @@ fn an_unplayable_ball_is_dropped_through_the_relief_menu() {
             },
         ))
         .unwrap();
+    assert!(
+        console.view(now).hole.selected_option > 0,
+        "the cursor wraps to the last option"
+    );
     now += 20_000;
     let chosen = kinds(console.handle(Command::new(now, Input::Skip)).unwrap());
     assert_eq!(
@@ -320,6 +325,12 @@ fn an_unplayable_ball_is_dropped_through_the_relief_menu() {
     let relief = dropping.hole.relief.expect("a drop offers its spots");
     assert!(!relief.spots.is_empty());
     assert!(!dropping.hole.relief_menu);
+    assert_eq!(dropping.ball_position, relief.original);
+    assert!(
+        (relief.original - lay).length() < 0.05,
+        "the drop is taken from where the ball lay"
+    );
+    let spot = relief.spots[relief.selected];
     now += 20_000;
     let dropped = kinds(console.handle(Command::new(now, Input::Skip)).unwrap());
     assert_eq!(
@@ -330,4 +341,9 @@ fn an_unplayable_ball_is_dropped_through_the_relief_menu() {
     assert_eq!(after.phase, Phase::Address);
     assert_eq!(after.hole.penalties, 1);
     assert_eq!(after.hole.stroke, 3);
+    let moved = after.ball_position - spot;
+    assert!(
+        golf_sim_base::Vec2::new(moved.x, moved.z).length() < 2.0,
+        "the ball is played from where it was dropped"
+    );
 }
