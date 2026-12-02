@@ -250,9 +250,10 @@ impl Console {
         }
         // A decision the rules refuse, such as relief with no ground to drop on, is said to the
         // player and changes nothing.
-        if self.hole.act(action).is_err() {
-            return Ok(vec![Event::new(EventKind::Message, now)]);
-        }
+        match self.hole.act(action) {
+            Err(ActionRefusal::Rules(_)) => return Ok(vec![Event::new(EventKind::Message, now)]),
+            step => step?,
+        };
         self.decide.menu = None;
         self.shown = None;
         let mut events = self.begin(now, false);

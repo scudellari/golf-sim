@@ -228,14 +228,24 @@ fn rests_after_strokes(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
             && let Some(view) = result.as_dict()
         {
             let ball = vector3(view.get("ball_position"));
-            if view.get("phase") == Some(&Variant::from(0_i64)) {
-                // An address shows the ground under the ball.
+            let hole = dict(view, "hole_view")?;
+            let flag = |key: &str| hole.get(key) == Some(&Variant::Bool(true));
+            let phase = view.get("phase");
+            if phase == Some(&Variant::from(0_i64))
+                || (phase == Some(&Variant::from(3_i64)) && flag("relief_menu"))
+            {
+                // An address, and the relief menu opened there, show the ground under the ball.
                 let radius = real(view, "ball_radius_m", "view")?;
                 rests.push(Some(ball? + Vec3::new(0.0, radius, 0.0)));
                 waiting = false;
-            } else if view.get("phase") == Some(&Variant::from(3_i64)) {
-                // A ruling shows the stroke's rest itself.
-                rests.push(Some(ball?));
+            } else if phase == Some(&Variant::from(3_i64)) {
+                // A ruling shows the stroke's rest itself, except after a provisional, where it
+                // shows the original ball: the provisional then goes on from its own rest.
+                rests.push(if flag("provisional") {
+                    None
+                } else {
+                    Some(ball?)
+                });
                 waiting = false;
             }
         }
