@@ -11,7 +11,7 @@ use golf_sim_conditions::{grounds::CourseGround, world::World};
 use golf_sim_course::course::{Course, Cup, Tee};
 use golf_sim_physics::{plane::ConstantAir, samplers::AirSample};
 use golf_sim_stroke::{
-    address::{Address, Assists, Forgiveness, Preset},
+    address::{Address, Forgiveness, Preset},
     bag::Group,
     stroke::{self, StrokeInput},
 };
@@ -110,10 +110,6 @@ impl PlaySettings {
         }
     }
 
-    pub fn window_scale(self) -> Real {
-        self.forgiveness().window_scale()
-    }
-
     pub fn strike_mode(self) -> StrikeMode {
         match self.strike_variant {
             StrikeVariant::A => StrikeMode::Reticle,
@@ -128,13 +124,6 @@ impl PlaySettings {
 
     pub fn shows_slopes(self) -> bool {
         self.info_mode != Mode::Tour || self.tour_slopes
-    }
-
-    pub fn assists(self) -> Assists {
-        Assists {
-            window_scale: self.window_scale(),
-            strike_mode: self.strike_mode(),
-        }
     }
 
     pub fn apply(&mut self, setting: PlaySetting, value: Real) -> bool {

@@ -373,15 +373,6 @@ pub enum Forgiveness {
 }
 
 impl Forgiveness {
-    /// The meter's timing window over the tuning's base window.
-    pub fn window_scale(self) -> Real {
-        match self {
-            Self::Casual => 1.4,
-            Self::Club => 1.2,
-            Self::Championship => 1.0,
-        }
-    }
-
     /// The full-swing meter's ring half-width.
     pub fn meter_window_s(self) -> Real {
         t::METER_WINDOW_S[self as usize]

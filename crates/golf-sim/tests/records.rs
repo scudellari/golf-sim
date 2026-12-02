@@ -492,11 +492,9 @@ fn profiles_round_trip_settings_presets_and_stock() {
     assert_eq!(settings.pace, 2.0);
     assert_eq!(settings.info_mode, Mode::Tour);
     assert!(!settings.shows_slopes());
-    assert_eq!(settings.window_scale(), 1.0);
     assert!(settings.apply(PlaySetting::TourSlopes, 1.0));
     assert!(settings.shows_slopes());
     assert_eq!(settings.strike_variant, StrikeVariant::A);
-    assert_eq!(PlaySettings::default().window_scale(), 1.2);
 
     let mut profile = Profile {
         settings,

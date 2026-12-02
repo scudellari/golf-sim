@@ -206,7 +206,7 @@ fn replay_judges_stamped_presses_again() {
         },
         aim,
     );
-    let spec = stroke::swing_spec(&input, setup.settings.assists());
+    let spec = setup.settings.meter_spec(&input);
     let address_usec = 1_000_000;
     let start = address_usec + 250_000;
     let power = start + 550_000;

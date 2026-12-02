@@ -299,8 +299,8 @@ impl StrokeRepro {
                 timing_fault: execution.real("timing_fault")?,
                 timed_out: execution.boolean("timed_out")?,
                 strike_m,
-                // Format 1 stores only the fields delivery uses. The core judges every swing
-                // against the default pure zone.
+                // Format 1 stores only the fields delivery uses. A stroke repro holds the
+                // nominal execution, which keeps the default pure zone.
                 pure_fault: DEFAULT_PURE_FAULT,
                 timing_error_s: 0.0,
                 impact_usec: 0,

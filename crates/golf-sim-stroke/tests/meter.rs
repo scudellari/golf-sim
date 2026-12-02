@@ -97,3 +97,53 @@ fn a_full_swing_meter_matches_the_references_window_and_pure_zone() {
         }
     }
 }
+
+/// Each level's early and late side, in Casual, Club and Championship order.
+type Sides = [(Real, Real); 3];
+
+/// On a heavy lie and a sloped stance each side of the window rests on the floor of 40% of the
+/// half-width or leans above it, as the reference's `meter_spec` gives them.
+#[test]
+fn a_full_swing_meter_floors_each_side_as_the_reference_does() {
+    let cases: [(ClubId, Surface, Real, Real, Sides); 2] = [
+        (
+            ClubId::Wood3,
+            Surface::DeepRough,
+            0.2,
+            0.15,
+            [(0.00464, 0.00464), (0.00264, 0.00264), (0.001488, 0.001488)],
+        ),
+        (
+            ClubId::Driver,
+            Surface::Bunker,
+            -0.2,
+            0.1,
+            [
+                (0.00464, 0.00478730158730159),
+                (0.00264, 0.00272380952380952),
+                (0.001488, 0.0015352380952381),
+            ],
+        ),
+    ];
+    let levels = [
+        Forgiveness::Casual,
+        Forgiveness::Club,
+        Forgiveness::Championship,
+    ];
+    for (club, surface, along, across, sides) in cases {
+        let world = level(surface);
+        let mut input = input(&world, club, 1.0);
+        input.delivery.lie.slope_along_rad = along;
+        input.delivery.lie.slope_across_rad = across;
+        input.delivery.lie.ball_slope_along_rad = along;
+        for (forgiveness, (early_s, late_s)) in levels.into_iter().zip(sides) {
+            let spec = stroke::meter_spec(&input, forgiveness, StrikeMode::Reticle);
+            for (side, want) in [(spec.window_early_s, early_s), (spec.window_late_s, late_s)] {
+                assert!(
+                    (side - want).abs() < 1e-15,
+                    "{club:?} in {surface:?} at {forgiveness:?}: {side} s against {want} s"
+                );
+            }
+        }
+    }
+}
