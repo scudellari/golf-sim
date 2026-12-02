@@ -18,7 +18,7 @@ use golf_sim::{
 use golf_sim_testkit::items::hole::{masked_record_bytes, record_for_current_build};
 use serde_json::{Value, json};
 
-const REVISION: &str = "7fafefcdd32e7d98af741c4c2d474dc0e7b2b22c718dce950c12fef3151d3378";
+const REVISION: &str = "1d816969ff3ba8f33d0cc9dc4c7ab1925aac6fbd90f263f5b3d967ce74e5b77b";
 
 #[test]
 fn drive_chip_and_putt_match_with_and_without_a_trace() {

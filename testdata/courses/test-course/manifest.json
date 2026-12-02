@@ -2,10 +2,10 @@
 	"format": "links-lab-course",
 	"format_version": 1,
 	"bake_version": "0.9.0",
-	"baker_hash": "fe58c84409b75d2afb1885d267bfbcb6a574f1a4357842bcc064aa626398139b",
+	"baker_hash": "4ac77e7235c0f26c0dd3679a773f7f7b0cf31de9a7f5a281a2deeadcd8d977e4",
 	"source_hash": "1d7a0396235a2083914a5e506863547c52c1b73236dd10609b35cf2648d7ef2b",
 	"course_id": "test-course",
-	"course_revision": "7fafefcdd32e7d98af741c4c2d474dc0e7b2b22c718dce950c12fef3151d3378",
+	"course_revision": "1d816969ff3ba8f33d0cc9dc4c7ab1925aac6fbd90f263f5b3d967ce74e5b77b",
 	"holes": [
 		1,
 		2,
@@ -14,9 +14,9 @@
 	"files": [
 		{
 			"path": "course.payload",
-			"sha256": "a474558b975362fe72ad1ac945201770a20cf37bfd7ac92b612ea58281d4b841",
-			"bytes": 1921007,
-			"uncompressed_bytes": 7118360,
+			"sha256": "9fa855785d83e4e2e671f3534843d2f74737cc229a9b0947a534eb9fdc5b949d",
+			"bytes": 1921726,
+			"uncompressed_bytes": 7119224,
 			"compression": "zstd"
 		}
 	],

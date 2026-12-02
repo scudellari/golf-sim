@@ -4,11 +4,11 @@
     "release": "0.2.3",
     "commit": "dev"
   },
-  "time": 1796183547,
+  "time": 1796188479,
   "note": "",
   "course": {
     "id": "test-course",
-    "revision": "7fafefcdd32e7d98af741c4c2d474dc0e7b2b22c718dce950c12fef3151d3378"
+    "revision": "1d816969ff3ba8f33d0cc9dc4c7ab1925aac6fbd90f263f5b3d967ce74e5b77b"
   },
   "focus": {
     "hole": 1,

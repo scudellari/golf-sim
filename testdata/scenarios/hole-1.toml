@@ -8,7 +8,7 @@ tolerance_m = 0.001
 [[actions]]
 
 [actions.stroke]
-aim_at = [175.9989479166295, 20.827499389648438, 64.45871076641485]
+aim_at = [175.98952867689087, 20.827499389648438, 62.552880456486115]
 club = "driver"
 
 [actions.stroke.swing.exact]
@@ -19,51 +19,37 @@ timing_fault = 0.0
 [[actions]]
 
 [actions.stroke]
-aim_at = [448.1172492942241, 24.84200007168246, 72.6434811180006]
-club = "lw"
+aim_at = [448.1613136068941, 24.903489891862794, 75.27450091381132]
+club = "sw"
 
 [actions.stroke.address]
-swing_length = 0.8999999999999999
+swing_length = 0.68
 
 [actions.stroke.swing.exact]
-power = 0.8980319087024091
+power = 0.68
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
 [[actions]]
 
 [actions.stroke]
-aim_at = [322.4583832528885, 25.944139345131283, 50.85513716926184]
+aim_at = [506.09576843900743, 25.84958541194932, 42.87750811992229]
 club = "putter"
 
 [actions.stroke.address]
-swing_length = 0.7499999999999998
+swing_length = 0.39999999999999963
 
 [actions.stroke.swing.exact]
-power = 0.6339894038123166
-strike_m = [0.0, 0.0]
-timing_fault = 0.0
-
-[[actions]]
-
-[actions.stroke]
-aim_at = [510.58017490044915, 25.827091593461073, 91.29403030471049]
-club = "putter"
-
-[actions.stroke.address]
-swing_length = 0.5499999999999996
-
-[actions.stroke.swing.exact]
-power = 0.44261152076141413
+power = 0.3318192556802397
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
 [expected]
-score = 4
+score = 3
 
 [[expected.strokes]]
 end = "at_rest"
-rest = [348.1962005631729, 24.863338326896773, 76.6163919509909]
+rest = [348.23083654170966, 24.903489891862794, 71.54626359241406]
 
 [expected.strokes.lie]
 sit = "normal"
@@ -71,15 +57,7 @@ surface = "fairway"
 
 [[expected.strokes]]
 end = "at_rest"
-rest = [419.407633105741, 25.965476877148713, 75.36723526324745]
-
-[expected.strokes.lie]
-sit = "normal"
-surface = "green"
-
-[[expected.strokes]]
-end = "at_rest"
-rest = [412.14581883279635, 25.848426594693443, 73.66798294443869]
+rest = [411.3590678474079, 25.84958541194932, 74.89246651467293]
 
 [expected.strokes.lie]
 sit = "normal"
