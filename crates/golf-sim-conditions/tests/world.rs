@@ -46,10 +46,6 @@ fn matches_world_fixture() {
         refused,
         [
             (
-                "suite/test_sand_and_short_rough/test_a_splash_at_the_foot_of_a_face_swings_along_the_sand_under_the_ball/world.settle",
-                sampler
-            ),
-            (
                 "suite/test_sand_and_short_rough/test_a_splash_gets_out_when_every_face_is_too_steep_for_stock/world.address_lie",
                 sampler
             ),
