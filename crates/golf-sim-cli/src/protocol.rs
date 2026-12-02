@@ -88,7 +88,8 @@ wire_enum!(WireAloft, "Aloft", Same, More, Less);
 /// The batch golfer's skill profiles. `scratch` and `hcp15` are the calibration hands: each swing
 /// style's solid and pure targets are defined on them, so they stay as they are. The `player_`
 /// profiles model real players of that handicap, fitted to published amateur round statistics, and
-/// balance sweeps play them.
+/// balance sweeps play them. A player's aim error is the batch golfer's, so a stroke sent with a
+/// player's profile aims where it is sent.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, ValueEnum)]
 #[serde(rename_all = "snake_case")]
 #[value(rename_all = "snake_case")]

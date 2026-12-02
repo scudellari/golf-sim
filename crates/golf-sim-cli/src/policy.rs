@@ -37,17 +37,18 @@ pub enum Hands {
 }
 
 impl Hands {
-    /// A seeded draw of how far a stroke's aim strays from the line the golfer chose.
-    fn aim_error_rad(self, hole: &Hole, strokes: usize) -> Real {
+    /// A seeded draw of how far a stroke's aim strays from the line the golfer chose, or none
+    /// for hands that aim true.
+    fn aim_error_rad(self, hole: &Hole, strokes: usize) -> Option<Real> {
         let Self::Profile(profile) = self else {
-            return 0.0;
+            return None;
         };
         let sd = profile.aim_sd_deg();
         if sd == 0.0 {
-            return 0.0;
+            return None;
         }
         let seed = hole.record().setup.seed.derive(&format!("aim/{strokes}"));
-        (sd * SeedStream::new(seed).next_gaussian()).to_radians()
+        Some((sd * SeedStream::new(seed).next_gaussian()).to_radians())
     }
 }
 
@@ -174,8 +175,10 @@ impl Golfer {
             }
             None => address.club,
         };
-        if club != ClubId::Putter {
-            aim = turn_aim(aim, hands.aim_error_rad(hole, view.score.strokes));
+        if club != ClubId::Putter
+            && let Some(error) = hands.aim_error_rad(hole, view.score.strokes)
+        {
+            aim = turn_aim(aim, error);
         }
         let mut choice =
             StrokeChoice::stock(club, point(address.aim_point)).with_aim_direction(aim);

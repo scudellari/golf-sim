@@ -48,7 +48,11 @@ fn rows(bytes: &[u8]) -> impl Iterator<Item = Value> {
 
 #[test]
 fn worker_count_preserves_json_bytes_for_exact_and_profile_swings() {
-    for swing in [&["--exact"][..], &["--profile", "hcp15"][..]] {
+    for swing in [
+        &["--exact"][..],
+        &["--profile", "hcp15"][..],
+        &["--profile", "player_scratch"][..],
+    ] {
         let run = |jobs| {
             let mut args = vec!["--holes", "1", "--seeds", "1-200", "--jobs", jobs];
             args.extend(swing);
