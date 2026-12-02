@@ -28,6 +28,7 @@ use golf_sim_stroke::{
 };
 
 use apply::Commit;
+pub(crate) use apply::PressedStroke;
 
 use crate::{
     action::{Action, StrokeChoice},

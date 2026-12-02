@@ -136,6 +136,8 @@ A person drives a game with key presses, not decisions. The `Console` turns stam
 
 The console holds no rule. It only produces actions, so a person and a test reach the same `apply`.
 
+`traces/hole` checks the console against the reference's session traces. The corpus plays each trace's calls on a `Console` in order and compares the events of every call, the previews handed back, and the views at address and in the swing: the setup, the aim, the stance, the caddie's plan on its way and the meter. Each stroke continues from the rest the reference's next address shows, as `records/holes` does ([ADR 0009](../adr/0009-each-recorded-stroke-is-checked-from-its-recorded-rest.md)). The hole's screens, the HUD's numbers and the playback are compared from C30 on.
+
 ### The world one stroke reads
 
 A `World` is a value that holds the ground, the air, the cup, the clock, the legal areas and the round's moment. A stroke reads one world. The world changes only when `apply` commits a stroke, through a new clock or new wear.

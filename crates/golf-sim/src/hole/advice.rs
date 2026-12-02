@@ -92,7 +92,7 @@ impl Hole {
         Ok(stroke::preview(&input, &world, target, None))
     }
 
-    pub(super) fn first_aim(&self, cup: Vec3) -> Vec3 {
+    pub(crate) fn first_aim(&self, cup: Vec3) -> Vec3 {
         let ball = self.ball_lie;
         let tee = self.record.setup.tee(&self.course).expect("checked tee");
         let to_cup = flat(cup - ball.spot);

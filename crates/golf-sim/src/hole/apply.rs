@@ -30,11 +30,11 @@ use golf_sim_swing::{
     spec::SwingSpec,
 };
 
-use super::{Hole, Step, relief_ground};
+use super::{Hole, Step, prompt::ActionRefusal, relief_ground};
 use crate::{
     action::{Action, Aim, StrokeChoice},
     records::hole::{
-        DecisionEntry, DecisionKind, Entry, Fields, Refusal, StrokeEntry, StrokeFacts,
+        DecisionEntry, DecisionKind, Entry, Fields, Refusal, StrokeEntry, StrokeFacts, SwingPress,
     },
     setup::{dictionary, vector3},
 };
@@ -135,6 +135,76 @@ impl Hole {
             swing: StrokeEntry::swing_dict(choice.swing),
             address_usec: Some(SETTLE_USEC),
         })))
+    }
+
+    /// The stroke input of a setup at address, with the meter it swings on: what the console
+    /// judges a person's presses against.
+    pub(crate) fn address_input(
+        &self,
+        club: ClubId,
+        address: &Address,
+        aim: Vec3,
+        flagstick_in: bool,
+    ) -> (StrokeInput, SwingSpec) {
+        let world = self.world_at(self.clock_s);
+        let input = self.stroke_input(club, &address.clone().fit(club), aim, flagstick_in, &world);
+        let spec = self.record.setup.settings.meter_spec(&input);
+        (input, spec)
+    }
+
+    /// Plays a stroke a person pressed at the console. Its entry keeps the presses and the
+    /// address's start, so a replay judges the meter and the gust time again.
+    pub(crate) fn act_pressed(&mut self, pressed: PressedStroke) -> Result<Step, ActionRefusal> {
+        self.commit_pressed(pressed, Commit::Live)
+    }
+
+    /// Plays a pressed stroke as [`Hole::act_seeded`] plays a choice: the hole continues from
+    /// `rest`.
+    pub(crate) fn act_pressed_seeded(
+        &mut self,
+        pressed: PressedStroke,
+        rest: Vec3,
+    ) -> Result<Step, ActionRefusal> {
+        self.commit_pressed(pressed, Commit::Seeded { rest })
+    }
+
+    fn commit_pressed(
+        &mut self,
+        pressed: PressedStroke,
+        commit: Commit,
+    ) -> Result<Step, ActionRefusal> {
+        let PressedStroke {
+            club,
+            address,
+            slot,
+            shape,
+            height,
+            aim,
+            flagstick_in,
+            execution,
+            presses,
+            address_usec,
+        } = pressed;
+        let entry = Entry::Stroke(Box::new(StrokeEntry {
+            facts: StrokeFacts {
+                attempt: self.attempt as i64,
+                club_id: club,
+                address: address.fit(club),
+                slot,
+                shape,
+                height,
+                aim,
+                flagstick_in,
+                execution,
+                gust_time_s: gust_time(execution.impact_usec, address_usec)?,
+                clock_s: self.clock_s,
+                rest: self.ball_lie.spot,
+                lie: self.ball_lie,
+            },
+            swing: StrokeEntry::pressed_swing(presses),
+            address_usec: Some(address_usec),
+        }));
+        Ok(self.apply(entry, commit)?)
     }
 
     pub(super) fn apply(&mut self, mut entry: Entry, commit: Commit) -> Result<Step, Refusal> {
@@ -762,4 +832,20 @@ fn invalid(path: &str, message: impl Into<String>) -> Refusal {
         message: message.into(),
     }
     .into()
+}
+
+/// A stroke as a person pressed it: the setup in hand, the judged meter, every press and steer
+/// from the first, and the stamp the address began at.
+#[derive(Clone, Debug)]
+pub(crate) struct PressedStroke {
+    pub club: ClubId,
+    pub address: Address,
+    pub slot: i64,
+    pub shape: i64,
+    pub height: i64,
+    pub aim: Vec3,
+    pub flagstick_in: bool,
+    pub execution: Execution,
+    pub presses: Vec<SwingPress>,
+    pub address_usec: i64,
 }

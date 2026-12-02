@@ -13,6 +13,7 @@
 )]
 
 mod case_fields;
+mod console;
 mod course;
 mod courses;
 mod foundation;
@@ -81,6 +82,7 @@ enum Runner {
     RecordsHoles,
     HoleAdvice,
     HoleObserve,
+    TracesHole,
 }
 
 impl Runner {
@@ -96,6 +98,7 @@ impl Runner {
                 | Self::RecordsHoles
                 | Self::HoleAdvice
                 | Self::HoleObserve
+                | Self::TracesHole
         )
     }
 
@@ -124,6 +127,7 @@ impl Runner {
             "records/holes" => Self::RecordsHoles,
             "hole/advice" => Self::HoleAdvice,
             "hole/observe" => Self::HoleObserve,
+            "traces/hole" => Self::TracesHole,
             _ => return Err(format!("no corpus runner for fixture key {key:?}").into()),
         })
     }
@@ -368,6 +372,7 @@ impl FixtureRun {
             Runner::HoleAdvice | Runner::HoleObserve => {
                 (hole::addresses(self, replay, drift)?, None)
             }
+            Runner::TracesHole => (console::traces(self, replay)?, Some("console")),
             _ => return Err("runner uses unprojected output".into()),
         };
         let departures = if self.runner == Runner::RulesRelief {
@@ -631,7 +636,8 @@ impl FixtureRun {
             | Runner::StrokePlan
             | Runner::RecordsHoles
             | Runner::HoleAdvice
-            | Runner::HoleObserve => {
+            | Runner::HoleObserve
+            | Runner::TracesHole => {
                 return Err("runner uses projected output".into());
             }
         }
