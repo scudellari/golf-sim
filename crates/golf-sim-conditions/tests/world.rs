@@ -53,10 +53,6 @@ fn matches_world_fixture() {
                 "suite/test_sand_and_short_rough/test_the_caddies_splash_clears_the_face_it_faces/world.address_lie",
                 sampler
             ),
-            (
-                "suite/test_sand_and_short_rough/test_the_caddies_splash_clears_the_face_it_faces/world.address_lie",
-                sampler
-            ),
         ]
     );
     assert_eq!(report.checked + report.refused.len(), case_count);

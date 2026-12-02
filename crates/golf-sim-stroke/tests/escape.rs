@@ -894,7 +894,7 @@ const SCENARIOS: &[Scenario] = &[
         planned_to: [0.0, 0.0, -25.0],
         escape: Escape::None,
         tries: &[
-            (ClubId::Putter, ShotKind::Putt, 1.0, 0.0, 8.8220386505127, Real::NAN, false),
+            (ClubId::Putter, ShotKind::Putt, 1.0, 0.0, 24.4626007080078, 0.236703336238861, false),
             (ClubId::SandWedge, ShotKind::Chip, 0.25, 0.0, 32.3981323242188, 15.2165880203247, false),
             (ClubId::SandWedge, ShotKind::Chip, 0.19, 0.0, 27.4590435028076, 11.8420257568359, false),
             (ClubId::SandWedge, ShotKind::Chip, 0.16, 0.0, 24.8254280090332, 10.3034582138062, false),
