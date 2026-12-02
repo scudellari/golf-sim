@@ -337,6 +337,7 @@ fn divot(value: &Variant) -> Read<Divot> {
                 code,
             )
         })?,
+        grown_in: number("grown_in")?,
         own: read::boolean_at(divot, "own")?,
     })
 }
@@ -381,6 +382,7 @@ fn divot_snapshot(divot: &Divot) -> Variant {
         width_m: divot.width_m,
         depth_m: divot.depth_m,
         state: divot.state as i64,
+        grown_in: divot.grown_in,
         own: Variant::Bool(divot.own),
     }
 }

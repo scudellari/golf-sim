@@ -158,7 +158,7 @@ fn address_defaults_and_bag_metadata() {
             strike_mode: StrikeMode::Reticle
         }
     );
-    assert_eq!(tuning::VERSION, "0.1.8");
+    assert_eq!(tuning::VERSION, "0.1.9");
     assert_eq!(bag::ids().len(), 14);
     assert_eq!(bag::step(ClubId::Putter, i32::MAX), ClubId::Putter);
     assert_eq!(bag::step(ClubId::Driver, -1), ClubId::Driver);

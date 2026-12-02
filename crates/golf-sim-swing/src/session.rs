@@ -23,6 +23,9 @@ pub struct SwingView {
     pub phase: Phase,
     pub target_power: Real,
     pub power_cap: Real,
+    /// How fast the meter fills, in meter units a second. The putter's reaches its mark in one
+    /// tempo.
+    pub meter_rate_per_s: Real,
     pub meter: Real,
     pub ring_s: Real,
     pub ring_min_s: Real,
@@ -122,6 +125,7 @@ impl SwingSession {
             phase: Phase::Backswing,
             target_power: spec.target_power,
             power_cap: spec.power_cap,
+            meter_rate_per_s: spec.meter_rate_per_s,
             meter: self.meter_at(time_usec),
             ring_s: spec.ring_for_backswing(between(self.start_usec, time_usec)),
             ring_min_s: spec.ring_min_s,

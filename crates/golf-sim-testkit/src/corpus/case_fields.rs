@@ -990,7 +990,7 @@ fn world_inputs(call: &str, input: &Fields<'_>) -> Result {
         wear.rows("divots", |divot| {
             divot.integer("hole")?;
             divot.vector("position", true)?;
-            divot.numbers(&["bearing_rad", "length_m", "width_m", "depth_m"])?;
+            divot.numbers(&["bearing_rad", "length_m", "width_m", "depth_m", "grown_in"])?;
             divot.code("state", 3)?;
             divot.boolean("own")
         })?;

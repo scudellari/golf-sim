@@ -821,7 +821,7 @@ fn malformed_record_cases_fail_with_their_field_names() {
     *record.get_mut("versions").unwrap() = object([
         ("record", "4".into()),
         ("sim", "0.8.0".into()),
-        ("stroke", "0.1.8".into()),
+        ("stroke", "0.1.9".into()),
         ("rules", "0.3.1".into()),
     ]);
     let body = variant::encode(&Variant::Dict(record)).unwrap();
@@ -927,7 +927,7 @@ fn malformed_hole_cases_fail_with_their_field_names() {
     *record.get_mut("versions").unwrap() = object([
         ("record", "4".into()),
         ("sim", "0.8.0".into()),
-        ("stroke", "0.1.8".into()),
+        ("stroke", "0.1.9".into()),
         ("rules", "0.3.1".into()),
     ]);
     let body = variant::encode(&Variant::Dict(record)).unwrap();

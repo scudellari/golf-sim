@@ -27,7 +27,7 @@ use golf_sim_rules::{
 };
 use golf_sim_stroke::{
     address::Setting,
-    results::{End, StrokeOutcome},
+    results::{End, StrokeOutcome, pitch_marked},
 };
 
 use crate::{
@@ -1054,6 +1054,7 @@ fn check_playback_outcome(
 
     let mut embedded = false;
     let mut marks = Vec::new();
+    let mut touch_marks = Vec::new();
     if let Some(lie) = start_lie
         && let Some(start) = optional_point(&launch, "turf_contact_start")?
         && finite_number(&launch, "turf_contact_depth_m")? > 0.0
@@ -1087,16 +1088,21 @@ fn check_playback_outcome(
         embedded |= outcome.end == End::AtRest
             && depth_m >= outcome.ball_radius_m * 0.25
             && Vec3::new(offset.x, 0.0, offset.z).length() < outcome.ball_radius_m;
-        if depth_m > 0.0 {
-            marks.push(WearMark {
-                kind: WearMarkKind::PitchMark,
-                start: contact_point,
-                end: contact_point,
-                depth_m,
-                surface: choice(&touch, "surface", Surface::ALL)?,
-            });
-        }
+        touch_marks.push(WearMark {
+            kind: WearMarkKind::PitchMark,
+            start: contact_point,
+            end: contact_point,
+            depth_m,
+            surface: choice(&touch, "surface", Surface::ALL)?,
+        });
     }
+    let marked = pitch_marked(touch_marks.iter().map(|mark| mark.depth_m));
+    marks.extend(
+        touch_marks
+            .into_iter()
+            .zip(marked)
+            .filter_map(|(mark, marked)| marked.then_some(mark)),
+    );
     if outcome.embedded != embedded {
         return Err(format!(
             "{}embedded: differs from recorded touchdown evidence",
@@ -3171,7 +3177,7 @@ mod tests {
         *record.get_mut("versions").unwrap() = object([
             ("record", "4".into()),
             ("sim", "0.9.1".into()),
-            ("stroke", "0.1.8".into()),
+            ("stroke", "0.1.9".into()),
             ("rules", "0.3.1".into()),
         ]);
         let body = variant::encode(&Variant::Dict(record.clone())).unwrap();
@@ -3328,7 +3334,7 @@ mod tests {
         *record.get_mut("versions").unwrap() = object([
             ("record", "4".into()),
             ("sim", "0.9.1".into()),
-            ("stroke", "0.1.8".into()),
+            ("stroke", "0.1.9".into()),
             ("rules", "0.3.1".into()),
         ]);
         let case = |record: &Dict, shots: Vec<Variant>, hole: &Hole| {

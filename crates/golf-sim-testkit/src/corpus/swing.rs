@@ -159,6 +159,7 @@ fn view_snapshot(view: SwingView) -> Variant {
         phase: phase_code(view.phase),
         target_power: view.target_power,
         power_cap: view.power_cap,
+        meter_rate_per_s: view.meter_rate_per_s,
         meter: view.meter,
         ring_s: view.ring_s,
         ring_min_s: view.ring_min_s,

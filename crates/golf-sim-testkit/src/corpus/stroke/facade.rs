@@ -19,7 +19,7 @@ use golf_sim_physics::{
 use golf_sim_stroke::{
     address::Assists,
     delivery,
-    results::{DropResult, Preview, StrokeResult},
+    results::{DropResult, Preview, StrokeResult, pitch_marked},
     stroke::{self, StrokeInput},
 };
 use golf_sim_swing::{
@@ -529,16 +529,21 @@ impl DerivedChecks<'_> {
         let Some(Variant::Array(actual_marks)) = actual.get_mut("marks") else {
             return Err("computed marks: expected Array".into());
         };
+        // The touchdowns that left a pitch mark, in order, by the stroke's own rule.
         let touches = |shot: &Dict| -> Read<Vec<Vec3>> {
             let contacts = read::list_at(shot, "touchdowns", |touch| {
                 let touch = read::dict(touch)?;
-                if read::real_at(touch, "depth_m")? > 0.0 {
-                    read::vec3_at(touch, "contact_point").map(Some)
-                } else {
-                    Ok(None)
-                }
+                Ok((
+                    read::real_at(touch, "depth_m")?,
+                    read::vec3_at(touch, "contact_point")?,
+                ))
             })?;
-            Ok(contacts.into_iter().flatten().collect())
+            let marked = pitch_marked(contacts.iter().map(|(depth_m, _)| *depth_m));
+            Ok(contacts
+                .into_iter()
+                .zip(marked)
+                .filter_map(|((_, contact), marks)| marks.then_some(contact))
+                .collect())
         };
         let mut checked_marks = false;
         let mut expected_touches = touches(expected_shot)?.into_iter();

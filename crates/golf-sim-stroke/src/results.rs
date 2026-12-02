@@ -2,7 +2,7 @@
 
 use golf_sim_base::{Real, Surface, Vec2, Vec3};
 use golf_sim_conditions::wear::{WearMark, WearMarkKind};
-use golf_sim_physics::values::{EndReason, ShotRequest, ShotResult, Zone};
+use golf_sim_physics::values::{EndReason, ShotRequest, ShotResult, Touchdown, Zone};
 
 pub use crate::wrappers::StrikeQuality;
 
@@ -59,18 +59,7 @@ impl StrokeOutcome {
                 surface: request.lie.surface,
             });
         }
-        marks.extend(
-            shot.touchdowns
-                .iter()
-                .filter(|touch| touch.depth_m > 0.0)
-                .map(|touch| WearMark {
-                    kind: WearMarkKind::PitchMark,
-                    start: touch.contact_point,
-                    end: touch.contact_point,
-                    depth_m: touch.depth_m,
-                    surface: touch.surface,
-                }),
-        );
+        marks.extend(pitch_marks(&shot.touchdowns));
         Self {
             end,
             start: request.position,
@@ -86,6 +75,39 @@ impl StrokeOutcome {
             marks,
         }
     }
+}
+
+/// Which of a shot's touchdowns, given by their dent depths in order, leave a pitch mark. A shot
+/// marks where it first dents the turf, and again only where a later touchdown lands at least as
+/// hard, so dents as deep. The softer hops after a pitch leave none.
+pub fn pitch_marked(depths_m: impl IntoIterator<Item = Real>) -> Vec<bool> {
+    let mut first = 0.0;
+    depths_m
+        .into_iter()
+        .map(|depth_m| {
+            let marks = depth_m > 0.0 && depth_m >= first;
+            if marks && first == 0.0 {
+                first = depth_m;
+            }
+            marks
+        })
+        .collect()
+}
+
+fn pitch_marks(touchdowns: &[Touchdown]) -> Vec<WearMark> {
+    let marked = pitch_marked(touchdowns.iter().map(|touch| touch.depth_m));
+    touchdowns
+        .iter()
+        .zip(marked)
+        .filter(|(_, marks)| *marks)
+        .map(|(touch, _)| WearMark {
+            kind: WearMarkKind::PitchMark,
+            start: touch.contact_point,
+            end: touch.contact_point,
+            depth_m: touch.depth_m,
+            surface: touch.surface,
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,5 +167,53 @@ impl Default for Preview {
             hint_apex_m: 0.0,
             hint_offline_m: 0.0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn touch(x: Real, depth_m: Real) -> Touchdown {
+        Touchdown {
+            time_s: x,
+            position: Vec3::new(x, 0.02, 0.0),
+            contact_point: Vec3::new(x, 0.0, 0.0),
+            velocity: Vec3::new(5.0, -5.0, 0.0),
+            depth_m,
+            surface: Surface::Green,
+        }
+    }
+
+    #[test]
+    fn a_shot_marks_where_it_first_dents_and_again_only_as_deep() {
+        let marks = pitch_marks(&[
+            touch(0.0, 0.0),
+            touch(1.0, 0.006),
+            touch(2.0, 0.002),
+            touch(3.0, 0.006),
+            touch(4.0, 0.0059),
+            touch(5.0, 0.008),
+        ]);
+        let at: Vec<Real> = marks.iter().map(|mark| mark.start.x).collect();
+        assert_eq!(at, [1.0, 3.0, 5.0]);
+        assert!(
+            marks
+                .iter()
+                .all(|mark| mark.kind == WearMarkKind::PitchMark)
+        );
+        assert_eq!(marks[0].depth_m, 0.006);
+    }
+
+    #[test]
+    fn a_later_mark_needs_only_the_first_dent_s_depth() {
+        let marks = pitch_marks(&[touch(1.0, 0.004), touch(2.0, 0.008), touch(3.0, 0.005)]);
+        let at: Vec<Real> = marks.iter().map(|mark| mark.start.x).collect();
+        assert_eq!(at, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn a_shot_that_never_dents_leaves_no_pitch_mark() {
+        assert!(pitch_marks(&[touch(0.0, 0.0), touch(1.0, 0.0)]).is_empty());
     }
 }

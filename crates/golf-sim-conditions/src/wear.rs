@@ -42,6 +42,9 @@ pub struct Divot {
     pub width_m: Real,
     pub depth_m: Real,
     pub state: DivotState,
+    /// How far a sand-filled divot's fill has grown in: 0 on the day of the fill, and 1 when the
+    /// fill no longer shows. Only the look reads it.
+    pub grown_in: Real,
     pub own: bool,
 }
 
@@ -109,6 +112,7 @@ impl Wear {
                         width_m: OWN_DIVOT_WIDTH_M,
                         depth_m: mark.depth_m,
                         state: DivotState::Fresh,
+                        grown_in: 0.0,
                         own: true,
                     };
                     next.cells

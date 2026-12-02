@@ -7,7 +7,7 @@ use golf_sim_physics::values::units::{INCH, MPH};
 
 use crate::{address::Setting, bag::Group};
 
-pub const VERSION: &str = "0.1.8";
+pub const VERSION: &str = "0.1.9";
 pub const BALL_WIDTH_M: Real = 0.04267;
 
 pub const PUTTER_FULL_SPEED_MPS: Real = 3.2;
