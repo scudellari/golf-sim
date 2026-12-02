@@ -12,7 +12,7 @@ use golf_sim::{
     base::{PromptKind, Vec2, corpus, digest::sha256_hex, variant::Variant},
     course::course::Course,
     hole::Hole,
-    records::hole::Entry,
+    records::hole::{Entry, StrokeEntry},
 };
 use serde_json::Value;
 
@@ -186,6 +186,71 @@ fn batch_saves_replayable_records_and_continues_past_refused_plays() {
             }
         }
     }
+}
+
+/// The first stroke of each play, from records of hole 1 at seeds 1 to 40 with one profile.
+fn tee_shots(profile: &str) -> Vec<StrokeEntry> {
+    let records = Scratch::new();
+    let mut args: Vec<&OsStr> = [
+        "--holes",
+        "1",
+        "--seeds",
+        "1-40",
+        "--jobs",
+        "4",
+        "--profile",
+    ]
+    .map(OsStr::new)
+    .into();
+    args.extend([
+        OsStr::new(profile),
+        OsStr::new("--records"),
+        records.0.as_os_str(),
+    ]);
+    batch(args);
+    let course = Course::open(&data().join("courses/test-course")).unwrap();
+    (1..=40)
+        .map(|seed| {
+            let record = fs::read(records.0.join(format!("hole-1-seed-{seed}.rec"))).unwrap();
+            let hole = Hole::resume(course.clone(), &record).unwrap();
+            hole.record()
+                .entries
+                .iter()
+                .find_map(|entry| match entry {
+                    Entry::Stroke(stroke) => Some((**stroke).clone()),
+                    _ => None,
+                })
+                .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn a_player_aims_off_the_calibration_hands_line_by_about_two_degrees() {
+    let hands = tee_shots("scratch");
+    let player = tee_shots("player_scratch");
+    let turns: Vec<f64> = hands
+        .iter()
+        .zip(&player)
+        .map(|(hands, player)| {
+            let (a, b) = (hands.facts.aim, player.facts.aim);
+            (a.x * b.z - a.z * b.x)
+                .atan2(a.x * b.x + a.z * b.z)
+                .to_degrees()
+        })
+        .collect();
+    let sd = (turns.iter().map(|turn| turn * turn).sum::<f64>() / turns.len() as f64).sqrt();
+    println!("player_scratch tee shots turn {sd:.2} deg rms off scratch's line over 40 seeds");
+    assert!(turns.iter().all(|turn| *turn != 0.0), "{turns:?}");
+    assert!((1.4..2.6).contains(&sd), "{sd}");
+    let name = |entry: &StrokeEntry| {
+        let Some(Variant::Dict(profile)) = entry.swing.get("profile") else {
+            panic!("expected a skill profile");
+        };
+        profile.get("name").unwrap().as_str().unwrap().to_string()
+    };
+    assert!(hands.iter().all(|entry| name(entry) == "scratch"));
+    assert!(player.iter().all(|entry| name(entry) == "player_scratch"));
 }
 
 struct Scratch(PathBuf);

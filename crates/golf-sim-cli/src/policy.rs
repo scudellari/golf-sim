@@ -1,6 +1,8 @@
 use golf_sim::{
     action::{Action, ReliefOption, StrokeChoice, Swing},
-    base::{ClubId, PromptKind, Real, Seed, Surface, Vec2, Vec3, fm, num::snappedf},
+    base::{
+        ClubId, PromptKind, Real, Seed, Surface, Vec2, Vec3, fm, num::snappedf, seed::SeedStream,
+    },
     conditions::lies::{AddressLie, BallLie, Sit},
     hole::Hole,
     observe::{LieReading, Observation, Score},
@@ -32,6 +34,21 @@ const RELIEF_ORDER: [ReliefOption; 3] = [
 pub enum Hands {
     Exact,
     Profile(ProfileName),
+}
+
+impl Hands {
+    /// A seeded draw of how far a stroke's aim strays from the line the golfer chose.
+    fn aim_error_rad(self, hole: &Hole, strokes: usize) -> Real {
+        let Self::Profile(profile) = self else {
+            return 0.0;
+        };
+        let sd = profile.aim_sd_deg();
+        if sd == 0.0 {
+            return 0.0;
+        }
+        let seed = hole.record().setup.seed.derive(&format!("aim/{strokes}"));
+        (sd * SeedStream::new(seed).next_gaussian()).to_radians()
+    }
 }
 
 pub struct Played {
@@ -157,6 +174,9 @@ impl Golfer {
             }
             None => address.club,
         };
+        if club != ClubId::Putter {
+            aim = turn_aim(aim, hands.aim_error_rad(hole, view.score.strokes));
+        }
         let mut choice =
             StrokeChoice::stock(club, point(address.aim_point)).with_aim_direction(aim);
         choice.flagstick_in = Some(ball.surface != Surface::Green);

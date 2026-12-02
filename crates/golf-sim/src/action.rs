@@ -2,10 +2,9 @@
 
 use golf_sim_base::{ClubId, Vec2, Vec3};
 use golf_sim_stroke::address::Address;
-use golf_sim_swing::hands::Profile;
 
 pub use golf_sim_rules::rulings::ReliefOption;
-pub use golf_sim_swing::hands::Swing;
+pub use golf_sim_swing::hands::{Profile, Swing};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {

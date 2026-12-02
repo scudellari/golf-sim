@@ -118,6 +118,25 @@ fn sweep_bytes_are_independent_of_worker_count() {
 }
 
 #[test]
+fn sweep_plays_the_players_by_default() {
+    let dir = Scratch::new();
+    let bytes = success(
+        sweep(&dir)
+            .args(["--holes", "1", "--seeds", "1-1", "--json"])
+            .output()
+            .unwrap(),
+    );
+    let report: Value = serde_json::from_slice(&bytes).unwrap();
+    let profiles: Vec<_> = report["holes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["profile"].as_str().unwrap())
+        .collect();
+    assert_eq!(profiles, ["player_hcp15", "player_scratch"]);
+}
+
+#[test]
 fn sweep_reports_score_distribution_and_totals() {
     let dir = Scratch::new();
     let bytes = success(

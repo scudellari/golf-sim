@@ -34,12 +34,12 @@ pub struct SweepArgs {
     /// A constant day or an inclusive range of day seeds.
     #[arg(long, default_value = "constant", allow_hyphen_values = true)]
     days: String,
-    /// Comma-separated skill profiles.
+    /// Comma-separated skill profiles. Defaults to the players, who model real golfers.
     #[arg(
         long,
         value_enum,
         value_delimiter = ',',
-        default_value = "scratch,hcp15"
+        default_value = "player_scratch,player_hcp15"
     )]
     profiles: Vec<ProfileName>,
     /// Inclusive range of play seeds.

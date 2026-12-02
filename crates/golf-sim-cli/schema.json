@@ -9,7 +9,7 @@
       "$ref": "#/$defs/Reply"
     }
   ],
-  "protocol": 2,
+  "protocol": 3,
   "$defs": {
     "Acted": {
       "type": "object",
@@ -1008,10 +1008,13 @@
       ]
     },
     "ProfileName": {
+      "description": "The batch golfer's skill profiles. `scratch` and `hcp15` are the calibration hands: each swing\nstyle's solid and pure targets are defined on them, so they stay as they are. The `player_`\nprofiles model real players of that handicap, fitted to published amateur round statistics, and\nbalance sweeps play them.",
       "type": "string",
       "enum": [
         "scratch",
-        "hcp15"
+        "hcp15",
+        "player_scratch",
+        "player_hcp15"
       ]
     },
     "Prompt": {

@@ -9,7 +9,7 @@ use std::{
 
 use clap::ValueEnum;
 use golf_sim::{
-    action::{Action, ReliefOption, StrokeChoice, Swing},
+    action::{Action, Profile, ReliefOption, StrokeChoice, Swing},
     base::{ClubId, PromptKind, Real, Refusal, Surface, Vec2, Vec3},
     course::course::Course,
     hole::{Hole, prompt::ActionRefusal},
@@ -23,7 +23,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 type Point = [Real; 3];
 
@@ -85,28 +85,46 @@ wire_enum!(WireMode, "Mode", Caddie, Tour, Easy);
 wire_enum!(WireEnd, "End", AtRest, Holed, InWater, TimedOut);
 wire_enum!(WireAloft, "Aloft", Same, More, Less);
 
+/// The batch golfer's skill profiles. `scratch` and `hcp15` are the calibration hands: each swing
+/// style's solid and pure targets are defined on them, so they stay as they are. The `player_`
+/// profiles model real players of that handicap, fitted to published amateur round statistics, and
+/// balance sweeps play them.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, ValueEnum)]
 #[serde(rename_all = "snake_case")]
+#[value(rename_all = "snake_case")]
 pub enum ProfileName {
     Scratch,
     Hcp15,
+    PlayerScratch,
+    PlayerHcp15,
 }
 
 impl ProfileName {
     pub fn swing(self) -> Swing {
-        let Swing::Skill(mut profile) = StrokeChoice::stock(ClubId::Driver, Vec3::ZERO).swing
-        else {
-            unreachable!("stock choice uses a skill profile");
-        };
-        if matches!(self, Self::Hcp15) {
-            profile.name = "hcp15";
-            profile.sigma_p_ms = 30.0;
-            profile.bias_t_ms = 0.0;
-            profile.sigma_t_ms = 15.0;
-            profile.sigma_s_mm = 5.0;
-            profile.tau_ms = 80.0;
+        Swing::Skill(match self {
+            Self::Scratch => Profile::SCRATCH,
+            Self::Hcp15 => Profile::HCP15,
+            Self::PlayerScratch => Profile {
+                name: "player_scratch",
+                ..Profile::SCRATCH
+            },
+            Self::PlayerHcp15 => Profile {
+                name: "player_hcp15",
+                sigma_t_ms: 10.0,
+                sigma_s_mm: 10.0,
+                ..Profile::HCP15
+            },
+        })
+    }
+
+    /// The standard deviation of the batch golfer's aim off the line he chose, in degrees. The
+    /// calibration hands aim true, and so does `player_hcp15`, whose strike and timing already
+    /// spread his drives as widely as measured players of his scores.
+    pub fn aim_sd_deg(self) -> Real {
+        match self {
+            Self::PlayerScratch => 2.0,
+            Self::Scratch | Self::Hcp15 | Self::PlayerHcp15 => 0.0,
         }
-        Swing::Skill(profile)
     }
 }
 

@@ -62,7 +62,7 @@ A skill profile presses a real swing meter with seeded errors in a person's unit
 ```text
 $ golf play --course testdata/courses/test-course --hole 1 --day constant --seed 7 --mode caddie
 > {"id":1,"op":"observe"}
-< {"id":1,"ok":{"protocol":2,"prompt":{"play":{}},"hole":{"number":1,"par":4},"ball":{"spot":[12.5,301.2,-8.1],"lie":"tee"},
+< {"id":1,"ok":{"protocol":3,"prompt":{"play":{}},"hole":{"number":1,"par":4},"ball":{"spot":[12.5,301.2,-8.1],"lie":"tee"},
    "to_cup_m":351.7,"strokes":0,"wind":{"felt_mps":3.1,"from_deg":245.0},"advice":{"club":"driver"}}}
 > {"id":2,"op":"preview","stroke":{"club":"driver","aim_at":[402.0,-88.5]}}
 < {"id":2,"ok":{"carry_m":228.4,"plays_like_m":236.0,"wind_aloft":"more","roll_m":19.2}}
@@ -78,7 +78,7 @@ A stroke's swing is `{"exact":{...}}` or `{"profile":"hcp15"}`. `--profile <name
 Other commands:
 
 - `golf batch --course <dir> --seeds 1-1000 --profile hcp15 --jobs 8` plays holes or rounds in parallel and writes one JSON line per play, in seed order.
-- `golf sweep --course <dir> --holes 5 --days 1-20 --profiles scratch,hcp15 --seeds 1-500 --jobs 8` plays a hole or a round over days, profiles and seeds, and reports the score distribution, fairways, greens, putts, penalties, and where each stroke finished.
+- `golf sweep --course <dir> --holes 5 --days 1-20 --profiles player_scratch,player_hcp15 --seeds 1-500 --jobs 8` plays a hole or a round over days, profiles and seeds, and reports the score distribution, fairways, greens, putts, penalties, and where each stroke finished.
 - `golf scenario run <file>` plays a scripted hole with exact swings and checks each expected result. `golf scenario bless <file>` writes the expectations from a run, and `golf scenario from-repro <bundle>` turns a failure into a scenario.
 - `golf replay <record or bundle> [--stroke N]` applies a record and names the first entry that diverges.
 - `golf explain <record or bundle> --stroke N` tells the story of one stroke, phase by phase.
@@ -124,7 +124,7 @@ replay:  Entry with stored results ------------------------------^   compares, n
 A person's swing goes through a meter: a press to start, a press at the power, a press when the ring closes, and the steering of the strike point. The `swing` crate judges those stamped presses into an `Execution`. A test or an agent gets an `Execution` one of two ways:
 
 - **Exact.** `Swing::Exact { power, timing_fault, strike_m }` states the meter's result, and the core fills in the rest from the swing spec: the ring's close, the backswing, the timing error and the impact stamp. Regression tests use it.
-- **A skill profile.** `Swing::Skill(profile)` presses a real swing session with seeded errors, drawn from a `SeedStream` seeded with `Seed::derive(attempt_seed, "hands")`. Balance sweeps use it. The presets are `scratch` and `hcp15`, and their values are provisional until they are calibrated against measured shot dispersion.
+- **A skill profile.** `Swing::Skill(profile)` presses a real swing session with seeded errors, drawn from a `SeedStream` seeded with `Seed::derive(attempt_seed, "hands")`. The presets come in two sets ([ADR 0014](../adr/0014-batch-players-are-separate-from-the-calibration-hands.md)). `scratch` and `hcp15` are the calibration hands, on which each swing style's solid and pure targets are defined. `player_scratch` and `player_hcp15` model real players, fitted to published round statistics, and add the batch golfer's aim error. Balance sweeps play the players.
 
 Each record entry says which way its execution was made, with an exact swing's values or the profile's, so a record reproduces itself whatever made it. An agent's swing starts 0.25 s after the address starts, and the entry stores that time, so the gust a stroke meets follows from the swing alone. No caller waits at address.
 

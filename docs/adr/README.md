@@ -19,6 +19,7 @@ An ADR records one decision that shapes the core. It says what was decided, why,
 | [0011](0011-a-stroke-s-first-event-is-replayed-at-the-reference-s-precision.md) | A stroke's first event is replayed at the reference's precision | Accepted | 2026-11-30 |
 | [0012](0012-a-plan-s-stroke-is-proven-at-its-rest.md) | A plan's stroke is proven at its rest | Accepted | 2026-11-30 |
 | [0013](0013-the-hole-takes-up-the-caddie-s-plan-on-arrival.md) | The hole takes up the caddie's plan on arrival | Accepted | 2026-12-01 |
+| [0014](0014-batch-players-are-separate-from-the-calibration-hands.md) | Batch players are separate from the calibration hands | Accepted | 2026-12-02 |
 
 ## When to write one
 
