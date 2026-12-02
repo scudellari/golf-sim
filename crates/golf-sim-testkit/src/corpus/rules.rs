@@ -561,7 +561,7 @@ pub struct LegalCourse<'s> {
 
 impl LegalCourse<'_> {
     pub fn legal(&self) -> LegalMap<'_> {
-        LegalMap::new(&self.areas, self.sand)
+        LegalMap::with_sand(&self.areas, self.sand)
     }
 }
 

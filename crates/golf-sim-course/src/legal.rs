@@ -55,15 +55,20 @@ pub struct LegalMap<'a> {
 
 impl Course {
     pub fn legal(&self) -> LegalMap<'_> {
-        LegalMap::new(self, Some(self))
+        LegalMap::new(self)
     }
 }
 
 impl<'a> LegalMap<'a> {
-    /// The legal areas of `course`. `sand` is the course whose surface says where a bunker's sand
-    /// lies. Without one a bunker is sand to its edge, as the reference's map is without a surface
-    /// to read.
-    pub fn new(course: &'a Course, sand: Option<&'a Course>) -> Self {
+    /// The legal areas of `course`, with each bunker's sand read from its surface.
+    pub fn new(course: &'a Course) -> Self {
+        Self::with_sand(course, Some(course))
+    }
+
+    /// The legal areas of `course`, with the sand read from `sand`'s surface. Without one a bunker
+    /// is sand to its edge, as the reference's map is when it has no surface to read. For
+    /// replaying a recorded map whose areas were stored without their surface.
+    pub fn with_sand(course: &'a Course, sand: Option<&'a Course>) -> Self {
         let data = course.data();
         let mut map = Self {
             sand,

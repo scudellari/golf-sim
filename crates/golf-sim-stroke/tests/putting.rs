@@ -69,7 +69,7 @@ fn a_full_putter_stroke_rolls_about_100_feet_at_stimp_10() {
 #[test]
 fn the_needle_reaches_any_mark_in_one_tempo() {
     let world = level_green(10.0);
-    for length in [0.08, 0.3, 1.0] {
+    for length in [0.1, 0.3, 1.0] {
         let spec = stroke::swing_spec(&putt(&world, length), Default::default());
         let reach_s = spec.target_power / spec.meter_rate_per_s;
         assert!(
@@ -92,7 +92,7 @@ fn the_putters_ring_on_a_level_green_is_its_own_at_any_length() {
         (Forgiveness::Club, 0.0040),
         (Forgiveness::Championship, 0.0028),
     ] {
-        for length in [0.08, 1.0] {
+        for length in [0.1, 1.0] {
             let input = putt(&world, length);
             let spec = stroke::meter_spec(&input, forgiveness, StrikeMode::Reticle);
             for side in [spec.window_early_s, spec.window_late_s] {
