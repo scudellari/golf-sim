@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 (2026-12-03)
+
+The earlier implementation took golf-sim's flagstick response and capture on a slope, so the two run one physics.
+
+- **Reference fixtures.** Recorded again at the earlier implementation's physics 0.12.0. The departures for the flagstick response and capture on a slope are gone, and a model response departs only from a fixture recorded before the earlier implementation took it.
+- **Drops in recorded traces.** `Hole::drop_seeded` and `Console::seed_drops` continue a hole from a recorded drop's rest, and `traces/hole` checks each drop from it and compares the simulated rest (ADR 0017).
+
 ## 0.3.0 (2026-12-02)
 
 The console plays a hole and the range for a person, headless. Recorded sessions of the earlier implementation replay through it call by call, on the test courses and on a consumer's real courses.
