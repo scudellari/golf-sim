@@ -61,14 +61,13 @@ fn matches_facade_fixture() {
     assert_eq!(golden, 1);
     assert_eq!(golf_sim_physics::tunables::VERSION, "0.15.0");
     assert_eq!(report.checked + report.skipped.len(), case_count);
-    assert_eq!(report.skipped.len(), 21);
-    assert_eq!(
+    assert_eq!(report.skipped.len(), 6);
+    // The reference has every physics change golf-sim made, so none departs.
+    assert!(
         report
             .skipped
             .iter()
-            .filter(|entry| entry.change == "physics 0.9.0: flagstick rim response")
-            .count(),
-        15
+            .all(|entry| !entry.change.starts_with("physics 0."))
     );
     let generated: Vec<_> = report
         .skipped

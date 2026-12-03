@@ -4,13 +4,8 @@
 
 [[field_departure]]
 call = "tunables.constants"
-fields = ["FLAGSTICK_RESTITUTION", "FLAGSTICK_STIFF_RESTITUTION", "FLAGSTICK_TANGENTIAL_FRICTION"]
-change = "physics 0.9.0: flagstick rim response"
-
-[[field_departure]]
-call = "tunables.constants"
-fields = ["CUP_CAPTURE_MAX_SLOPE_RAD"]
-change = "physics 0.10.0: cup capture on slopes"
+fields = ["FLAGSTICK_STIFF_RESTITUTION"]
+change = "the stiff flagstick's restitution only replays the published stiff-stick putts; the reference plays the standard stick"
 
 [[field_departure]]
 call = "tunables.constants"
@@ -85,7 +80,9 @@ ids_sha256 = [
     "d25ac1611d9a16839590c016628e409dac8340330177bc615ce60618c2824ae1",
     "d4a40fafe7166156ce32b778892d03b9b57623538a765db194cec3ff795f2208",
     "d8c0810c85d5491ea9c750dd196d72ca8102ee40746e1fdfb02b8f9a23db8686",
+    "dd58e04bcd083b33d41191253450c1da7b16be3fd153308f1f5cdd42ba741e24",
     "de66c34910db37dac3cd3a351e44245d6be41a06915d18522d8a5b7a8261a10b",
+    "e501f399a726f3609021db1563d3360321bdab92e2c722cfa2e134035d7e5b6a",
     "eaf925072083255bb60849db3e35e89173c7d2fa5fe767a8cbfae616d24e75fd",
     "eb2706b2ea974ca105412d6033c935533082cc855abf1dfae43255ea79e514b7",
     "f1df0173afd3db0f99f56c9c4946cbfbf856650bfc7fbc26c93feb0cfd4912da",
@@ -261,6 +258,7 @@ ids_sha256 = [
     "16ce5a4bbbadd8f6556bf245ee6a39380007c247738d77f3038213c7408794a8",
     "2735c2f609b19ea7c098598e0332dd5749052cf4d3a736b81aa45d51aed54f96",
     "282a1ac4837482355d7c3701529c975dcd7c564daae46305e3d86edf627ff3c0",
+    "2ceb12264d847d3e85b83bb5d6208854a79f27c39d49997a4d6e83af165b873f",
     "32762138a3ea6470e798ed39e74da7fc3c1a56b6ebe9e8ed6c7953559504326a",
     "3d2f0da0e7bbeeace28ea8e318d3c4ac64ea11db0981b3fc3503eea5388fe0d9",
     "3f3ebe25fff180978d1dd841a92410f654e12bfab6fdf8c687e00165c44b8c6a",
@@ -275,6 +273,7 @@ ids_sha256 = [
     "6f4c6f171a024ce9858bd1f29cf9471bb2db4da0e4237321e41705f9cbca40d9",
     "7329bef7bded4a0421ac0be034ddb14e541a73dba30989632b0170618180f06c",
     "79ef06d3c6ba50b84523c2162f2bbe796402e3036f690f791ebd2c03a7a74310",
+    "7fda68e1e5831eb2a16d1db375e9b56a3b27f4b94fc15617fd97276f3505866b",
     "815cad5586916281a079f36f3c70afd4943522fed5b196ef4d55869aef696f46",
     "8de76a11c243cbe73b4c9950c7a2aa540eb93aa1361fffc4373120c9bacc649f",
     "8fc30b6fd7061cca725808319a53fdfa8641dadd433a16b6a5d076c9c707e48f",
@@ -347,36 +346,6 @@ ids_sha256 = [
 # Traces compared up to a listed call. The calls before it must match and the listed call must
 # differ. The call is the index in the check's failure path, which counts compared calls only. A model change lists the first call its response reaches. A precision listing names
 # the reference's single-precision value that moves the call past its bound.
-
-[[trace_departure]]
-fixture = "traces/hole"
-id_sha256 = "3cbf86a699c175558d73a3ecd2061ef54854c532e702cd1298a91fe60dbd4c59"
-call = 185
-change = "physics 0.9.0: flagstick rim response"
-
-[[trace_departure]]
-fixture = "traces/hole"
-id_sha256 = "e9d71199d202cbfbe1ee9a83118239dc4e5e57c878b0fc02eec9e43e9038a315"
-call = 79
-change = "physics 0.9.0: flagstick rim response"
-
-[[trace_departure]]
-fixture = "traces/hole"
-id_sha256 = "0b6a08abe51ef6e0fea3ea9ac438ba3dc3e76b10c60e13b15d12a8195b672b38"
-call = 74
-change = "physics 0.9.0: flagstick rim response"
-
-[[trace_departure]]
-fixture = "traces/hole"
-id_sha256 = "0514d57ba144c628f4e017f5ec8719fe6b65a9ba0e550eb612cb49f03fd8ea6f"
-call = 150
-change = "physics 0.9.0: flagstick rim response"
-
-[[trace_departure]]
-fixture = "traces/hole"
-id_sha256 = "056f23ccdfbb68005c0290463dc351c2d265e95aee4c27468721c49767970748"
-call = 30
-change = "physics 0.10.0: cup capture on slopes"
 
 [[trace_departure]]
 fixture = "traces/hole"
