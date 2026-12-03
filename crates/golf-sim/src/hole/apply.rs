@@ -137,19 +137,17 @@ impl Hole {
         })))
     }
 
-    /// The stroke input of a setup at address, with the meter it swings on: what the console
-    /// judges a person's presses against.
+    /// The stroke input of a setup at address: what the console judges a person's presses
+    /// against.
     pub(crate) fn address_input(
         &self,
         club: ClubId,
         address: &Address,
         aim: Vec3,
         flagstick_in: bool,
-    ) -> (StrokeInput, SwingSpec) {
+    ) -> StrokeInput {
         let world = self.world_at(self.clock_s);
-        let input = self.stroke_input(club, address, aim, flagstick_in, &world);
-        let spec = self.record.setup.settings.meter_spec(&input);
-        (input, spec)
+        self.stroke_input(club, address, aim, flagstick_in, &world)
     }
 
     /// Plays a stroke a person pressed at the console. Its entry keeps the presses and the

@@ -12,8 +12,9 @@ use golf_sim_rules::{
 };
 
 use super::{
-    Console, Event, EventKind, Stage,
+    Console, Event, EventKind,
     command::{Command, Input},
+    stroke_loop::Pause,
     view::{HolePrompt, HoleView, Phase, ReliefView},
 };
 use crate::{
@@ -36,10 +37,10 @@ impl Console {
         let tee = setup.tee(course).expect("checked tee");
         let rules = self.shown.as_ref().unwrap_or(hole.rules());
         let strokes = rules.strokes();
-        let spot = self.address.situation.ball.spot;
+        let spot = self.strokes.address.situation.ball.spot;
         let decide = phase == Phase::Decide;
         let done = phase == Phase::HoleDone;
-        let on_green = self.address.situation.ball.surface == Surface::Green
+        let on_green = self.strokes.address.situation.ball.surface == Surface::Green
             && !decide
             && (!done || self.holed());
         let on_tee = !decide && !done && self.in_teeing_area(spot);
@@ -54,7 +55,7 @@ impl Console {
             provisional: rules
                 .last()
                 .is_some_and(|ruling| ruling.provisional.is_some()),
-            pin: self.address.situation.target,
+            pin: self.strokes.address.situation.target,
             on_green,
             on_tee,
             tee_offset: if on_tee {
@@ -279,12 +280,9 @@ impl Console {
         let Some(legal) = world.legal() else {
             return Vec::new();
         };
-        let aim = self.address.aim();
-        let stance = self
-            .address
-            .setup
-            .address
-            .footprint(self.address.setup.club);
+        let state = &self.strokes.address;
+        let aim = state.aim();
+        let stance = state.setup.address.footprint(state.setup.club);
         let footprint: Vec<Vec2> = [stance.lead_foot_m, stance.trail_foot_m, stance.club_entry_m]
             .into_iter()
             .map(|offset| {
@@ -330,14 +328,14 @@ impl Console {
         };
         self.decide.menu = Some(ReliefMenu { choices, footprint });
         self.decide.selected = 0;
-        self.stage = Stage::Other(Phase::Decide);
+        self.strokes.idle(Pause::Decide);
         vec![Event::phase(Phase::Decide, now_usec)]
     }
 
     /// Closes the relief menu, back to the address as the player left it.
     fn close_relief(&mut self, now_usec: i64) -> Vec<Event> {
         self.decide.menu = None;
-        self.stage = Stage::Address;
+        self.strokes.resume_address();
         vec![Event::phase(Phase::Address, now_usec)]
     }
 
@@ -403,7 +401,7 @@ impl Console {
         Some(ReliefView {
             reference: area.reference,
             original: self.drop_original()?,
-            hole: self.address.situation.target,
+            hole: self.strokes.address.situation.target,
             on_line,
             reach_m,
             outline: area.outline(RELIEF_OUTLINE_POINTS),

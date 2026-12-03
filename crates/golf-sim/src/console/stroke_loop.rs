@@ -1,0 +1,505 @@
+//! The stroke loop that the hole and the range share: Address, Swing, Watch. A mode owns one loop
+//! and gives it the situation of each address. When a swing ends, the loop hands the mode its
+//! stroke to play, or holds it for `take_stroke` when strokes are deferred, and waits; the mode
+//! plays it and starts the watch. When the watch ends, the mode says what follows: another
+//! address, or a phase of its own, while the loop idles.
+
+use golf_sim_base::{Real, Surface, Vec3};
+use golf_sim_stroke::{
+    results::{Preview, StrokeResult},
+    stroke::{self, StrokeInput},
+};
+use golf_sim_swing::{session::SwingView, spec::SwingSpec};
+
+use super::{
+    Event, EventKind, NOT_STARTED,
+    address::{AddressState, Change, Setup, Situation},
+    command::{Command, Input},
+    same_point,
+    swing::LiveSwing,
+    view::{AddressView, Phase},
+    watch::{PlaybackView, REST_HOLD_S, Watch},
+};
+use crate::{hole::PressedStroke, observe::ShotReport};
+
+/// The world a mode plays its addresses in, as the loop reads it.
+pub(crate) trait AddressWorld {
+    /// The stroke input of the address's setup, with the lie at address sampled again.
+    fn input(&self, address: &AddressState) -> StrokeInput;
+
+    /// The meter a swing of `input` is judged on.
+    fn meter(&self, input: &StrokeInput) -> SwingSpec;
+
+    /// The caddie's preview of the address's setup to `target`, as it reads when its job falls
+    /// due. None where the mode shows none.
+    fn preview(&self, address: &AddressState, target: Vec3) -> Option<Preview>;
+}
+
+/// A mode of the stroke loop: the hole or the range. The mode carries each step of its loop
+/// through, and adds its own previews to the loop's.
+pub(crate) trait LoopMode {
+    /// A preview job the mode hands out, its own and its loop's.
+    type Job: Copy;
+    type Error;
+
+    fn strokes(&self) -> &StrokeLoop;
+
+    /// The loop's next step at `now_usec`, in the mode's world.
+    fn step(&mut self, now_usec: i64) -> Step;
+
+    /// Carries a step through: plays the stroke handed out, or moves on from the watch. After a
+    /// `Step::Watched` the mode must begin an address or idle the loop.
+    fn after(&mut self, step: Step) -> Result<Vec<Event>, Self::Error>;
+
+    fn jobs(&self) -> Vec<Self::Job>;
+
+    fn take_back(&mut self, job: Self::Job);
+
+    /// Every step that falls due by `now_usec`, each carried through before the next.
+    fn steps(&mut self, now_usec: i64) -> Result<Vec<Event>, Self::Error> {
+        let mut events = Vec::new();
+        loop {
+            match self.step(now_usec) {
+                Step::Still => return Ok(events),
+                step => events.extend(self.after(step)?),
+            }
+        }
+    }
+
+    /// Moves the mode to `now_usec`. Unless previews are deferred, each preview that falls due is
+    /// taken back in the same call.
+    fn advance_to(&mut self, now_usec: i64) -> Result<Vec<Event>, Self::Error> {
+        let mut events = self.steps(now_usec)?;
+        if !self.strokes().defers_previews {
+            // A plan that comes back changes the club and the setup, and the preview they need
+            // may already be due, so it runs in the same call.
+            for round in 0..2 {
+                for job in self.jobs() {
+                    self.take_back(job);
+                }
+                if round == 0 {
+                    events.extend(self.steps(now_usec)?);
+                }
+            }
+        }
+        Ok(events)
+    }
+}
+
+/// A preview of the loop's own that has fallen due and waits for its physics: the preview of
+/// the setup in hand, or the rangefinder's read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LoopJob {
+    Preview,
+    Range,
+}
+
+/// A stroke whose swing has ended and that its mode has not played yet. It cannot be copied, so
+/// the one handed back is the one that waits.
+#[derive(Debug)]
+pub struct StrokeJob {
+    pub(crate) stroke: PressedStroke,
+}
+
+impl StrokeJob {
+    pub fn impact_usec(&self) -> i64 {
+        self.stroke.execution.impact_usec
+    }
+}
+
+/// A phase a mode shows over the idle loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pause {
+    Decide,
+    HoleDone,
+}
+
+#[derive(Debug)]
+enum Stage {
+    Address,
+    Swing(LiveSwing),
+    /// The swing has ended and its stroke waits to be played.
+    Commit(LiveSwing),
+    /// The playback of the last stroke played.
+    Watch,
+    Idle(Pause),
+}
+
+/// What the loop leaves its mode to carry through.
+#[derive(Debug)]
+#[must_use]
+pub(crate) enum Step {
+    Still,
+    /// A swing has ended and its stroke is to be played now.
+    Play(Box<StrokeJob>),
+    /// The watch ended at this stamp: the mode begins the next address or a phase of its own.
+    Watched(i64),
+}
+
+/// The last stroke played: its playback and its report.
+#[derive(Debug)]
+struct Played {
+    watch: Watch,
+    report: ShotReport,
+}
+
+#[derive(Debug)]
+pub(crate) struct StrokeLoop {
+    stage: Stage,
+    pub address: AddressState,
+    defers_previews: bool,
+    defers_strokes: bool,
+    /// The caddie's preview of the setup in hand: the last one handed back, and one that has
+    /// fallen due and waits to be.
+    pub preview: Option<Preview>,
+    preview_due: Option<Preview>,
+    preview_ready: bool,
+    /// The preview to the rangefinder's point, handed back and waiting.
+    pub range_preview: Option<Preview>,
+    range_due: Option<Preview>,
+    range_ready: bool,
+    stroke: Option<StrokeJob>,
+    played: Option<Played>,
+    /// How long a ball that is not holed rests on screen before the next address.
+    hold_s: Real,
+}
+
+impl StrokeLoop {
+    /// A loop at a placeholder address. The mode's first `begin` puts the first ball down.
+    pub fn new(situation: Situation, setup: Setup) -> Self {
+        Self {
+            stage: Stage::Address,
+            address: AddressState::new(situation, setup, true),
+            defers_previews: false,
+            defers_strokes: false,
+            preview: None,
+            preview_due: None,
+            preview_ready: false,
+            range_preview: None,
+            range_due: None,
+            range_ready: false,
+            stroke: None,
+            played: None,
+            hold_s: REST_HOLD_S,
+        }
+    }
+
+    pub fn defer_previews(&mut self, on: bool) {
+        self.defers_previews = on;
+    }
+
+    pub fn defer_strokes(&mut self, on: bool) {
+        self.defers_strokes = on;
+    }
+
+    /// Never less than the standard hold. A mode that never sets it keeps the standard hold.
+    pub fn hold_rest(&mut self, seconds: Real) {
+        self.hold_s = seconds.max(REST_HOLD_S);
+    }
+
+    pub fn phase(&self) -> Phase {
+        match self.stage {
+            Stage::Address => Phase::Address,
+            Stage::Swing(_) | Stage::Commit(_) => Phase::Swing,
+            Stage::Watch => Phase::Watch,
+            Stage::Idle(Pause::Decide) => Phase::Decide,
+            Stage::Idle(Pause::HoleDone) => Phase::HoleDone,
+        }
+    }
+
+    pub fn at_address(&self) -> bool {
+        matches!(self.stage, Stage::Address)
+    }
+
+    fn start_address(&mut self, now_usec: i64) {
+        if self.address.start_usec == NOT_STARTED {
+            self.address.start_usec = now_usec;
+        }
+    }
+
+    /// Starts an address in `situation` at `now_usec`, and says whether the ball or the target
+    /// moved. The club and setup carry over; the aim and the rangefinder only while neither moved.
+    pub fn begin(&mut self, situation: Situation, now_usec: i64, first: bool) -> bool {
+        let state = &mut self.address;
+        let moved = first
+            || !same_point(situation.ball.spot, state.situation.ball.spot)
+            || situation.target != state.situation.target;
+        if moved {
+            state.aim_offset_rad = 0.0;
+            state.aim_point = None;
+            state.before_plan = None;
+            state.range = None;
+            self.clear_range();
+        }
+        // Every stroke moves the clock, so the world the last preview read is gone.
+        self.preview = None;
+        let state = &mut self.address;
+        state.flagstick_in = situation.ball.surface != Surface::Green;
+        state.situation = situation;
+        state.start_usec = now_usec;
+        self.stage = Stage::Address;
+        self.stroke = None;
+        self.refresh(now_usec);
+        moved
+    }
+
+    /// Leaves the loop idle while its mode shows `pause`.
+    pub fn idle(&mut self, pause: Pause) {
+        self.stage = Stage::Idle(pause);
+    }
+
+    /// Back to the address as the player left it, from a phase its mode opened over it.
+    pub fn resume_address(&mut self) {
+        self.stage = Stage::Address;
+    }
+
+    /// Asks for a new preview once the change has rested, in place of any on its way.
+    pub fn refresh(&mut self, now_usec: i64) {
+        self.address.refresh(now_usec);
+        self.preview_ready = false;
+        self.preview_due = None;
+    }
+
+    fn clear_range(&mut self) {
+        self.range_ready = false;
+        self.range_due = None;
+        self.range_preview = None;
+    }
+
+    /// Applies one command at address, the rangefinder read as at Easy when `easy`. The swing key
+    /// starts the swing. The mode adds its own answer to the change.
+    pub fn hear_address(
+        &mut self,
+        command: Command,
+        easy: bool,
+        world: &impl AddressWorld,
+    ) -> (Change, Vec<Event>) {
+        let now = command.time_usec;
+        let change = self.address.handle(command.input, now, easy);
+        let mut events = Vec::new();
+        match change {
+            Change::None => {}
+            Change::Range => self.clear_range(),
+            Change::Setup | Change::AimedAt(_) => self.refresh(now),
+            Change::Swing => {
+                let input = world.input(&self.address);
+                let spec = world.meter(&input);
+                let seed = stroke::reticle_seed(input.delivery.attempt_seed);
+                self.stage = Stage::Swing(LiveSwing::start(spec, input.delivery, now, seed));
+                events.push(Event::phase(Phase::Swing, now));
+            }
+        }
+        (change, events)
+    }
+
+    /// The swing in hand hears a command, or the player skips the rest of the flight.
+    pub fn hear(&mut self, command: &Command) -> Step {
+        match &mut self.stage {
+            Stage::Swing(live) => {
+                live.hear(command);
+                self.finish_swing()
+            }
+            Stage::Watch if matches!(command.input, Input::Skip | Input::SwingPress) => {
+                Step::Watched(command.time_usec)
+            }
+            _ => Step::Still,
+        }
+    }
+
+    /// The next thing due by `now_usec` without a command: a preview that falls due, the meter's
+    /// cap and timeout, or the end of the watch's hold.
+    pub fn step(&mut self, now_usec: i64, world: &impl AddressWorld) -> Step {
+        self.start_address(now_usec);
+        match &mut self.stage {
+            Stage::Address => {
+                if let Some(range) = &mut self.address.range
+                    && range.due_usec.is_some_and(|due| now_usec >= due)
+                {
+                    range.due_usec = None;
+                    let point = range.point;
+                    self.range_ready = true;
+                    self.range_due = world.preview(&self.address, Vec3::new(point.x, 0.0, point.y));
+                }
+                if self
+                    .address
+                    .preview_due_usec
+                    .is_some_and(|due| now_usec >= due)
+                {
+                    self.address.preview_due_usec = None;
+                    self.preview_ready = true;
+                    self.preview_due = world.preview(&self.address, self.preview_target());
+                }
+                Step::Still
+            }
+            Stage::Swing(live) => {
+                live.advance(now_usec);
+                self.finish_swing()
+            }
+            Stage::Watch => {
+                let hold_end = self
+                    .played
+                    .as_ref()
+                    .expect("a watch plays the last stroke")
+                    .watch
+                    .hold_end_usec(self.hold_s);
+                if now_usec >= hold_end {
+                    Step::Watched(hold_end)
+                } else {
+                    Step::Still
+                }
+            }
+            Stage::Commit(_) | Stage::Idle(_) => Step::Still,
+        }
+    }
+
+    /// Commits the swing in hand once the meter has judged it. Its stroke waits for
+    /// `take_stroke` when strokes are deferred, and is handed out to play now otherwise.
+    fn finish_swing(&mut self) -> Step {
+        let Stage::Swing(live) = &self.stage else {
+            return Step::Still;
+        };
+        let Some(execution) = live.played() else {
+            return Step::Still;
+        };
+        let presses = live.presses().to_vec();
+        let state = &self.address;
+        let setup = &state.setup;
+        let job = StrokeJob {
+            stroke: PressedStroke {
+                club: setup.club,
+                address: setup.address.clone(),
+                slot: setup.slot,
+                shape: i64::from(setup.shape),
+                height: i64::from(setup.height),
+                aim: state.aim(),
+                flagstick_in: state.flagstick_in,
+                execution,
+                presses,
+                address_usec: state.start_usec,
+            },
+        };
+        if let Stage::Swing(live) = std::mem::replace(&mut self.stage, Stage::Address) {
+            self.stage = Stage::Commit(live);
+        }
+        if self.defers_strokes {
+            self.stroke = Some(job);
+            return Step::Still;
+        }
+        Step::Play(Box::new(job))
+    }
+
+    /// Whether a stroke's swing has ended and its stroke waits to be played.
+    pub fn committed(&self) -> bool {
+        matches!(self.stage, Stage::Commit(_))
+    }
+
+    pub fn pending_stroke(&self) -> Option<&StrokeJob> {
+        self.stroke.as_ref()
+    }
+
+    pub fn take_stroke(&mut self) -> Option<StrokeJob> {
+        self.stroke.take()
+    }
+
+    /// Starts the playback of the stroke its mode has just played, with its report. After the
+    /// apex the flight plays `pace` times faster.
+    pub fn watch(
+        &mut self,
+        result: StrokeResult,
+        impact: i64,
+        pace: Real,
+        report: ShotReport,
+    ) -> Vec<Event> {
+        self.stroke = None;
+        self.played = Some(Played {
+            watch: Watch::new(result, impact, pace),
+            report: report.clone(),
+        });
+        self.stage = Stage::Watch;
+        vec![
+            Event {
+                report: Some(report),
+                ..Event::new(EventKind::Impact, impact)
+            },
+            Event::phase(Phase::Watch, impact),
+        ]
+    }
+
+    /// The last stroke played.
+    pub fn last_result(&self) -> Option<&StrokeResult> {
+        self.played.as_ref().map(|played| played.watch.result())
+    }
+
+    pub fn pending_previews(&self) -> impl Iterator<Item = LoopJob> {
+        [
+            (self.preview_ready, LoopJob::Preview),
+            (self.range_ready, LoopJob::Range),
+        ]
+        .into_iter()
+        .filter_map(|(ready, job)| ready.then_some(job))
+    }
+
+    pub fn finish_preview(&mut self, job: LoopJob) {
+        match job {
+            LoopJob::Preview => {
+                if std::mem::take(&mut self.preview_ready) {
+                    self.preview = self.preview_due.take();
+                }
+            }
+            LoopJob::Range => {
+                if std::mem::take(&mut self.range_ready) {
+                    self.range_preview = self.range_due.take();
+                }
+            }
+        }
+    }
+
+    /// What the caddie reads the air to: the point the player clicked, or the stroke's target.
+    pub fn preview_target(&self) -> Vec3 {
+        self.address
+            .aim_point
+            .map_or(self.address.situation.target, |point| {
+                Vec3::new(point.x, 0.0, point.y)
+            })
+    }
+
+    /// The meter, from the swing key until the stroke is played.
+    pub fn meter(&self, now_usec: i64) -> Option<SwingView> {
+        match &self.stage {
+            Stage::Swing(live) | Stage::Commit(live) => Some(live.view_at(now_usec)),
+            _ => None,
+        }
+    }
+
+    /// The stroke being watched, or with `held` the last stroke's last frame.
+    pub fn playback(&self, now_usec: i64, held: bool) -> Option<PlaybackView> {
+        self.played
+            .as_ref()
+            .filter(|_| matches!(self.stage, Stage::Watch) || held)
+            .map(|played| played.watch.view_at(now_usec))
+    }
+
+    /// The last stroke's report, which the shot card shows until the next stroke.
+    pub fn report(&self) -> Option<&ShotReport> {
+        self.played.as_ref().map(|played| &played.report)
+    }
+
+    /// The address panel, with the stance's slopes in `world`.
+    pub fn address_view(&self, world: &impl AddressWorld) -> AddressView {
+        let address = &self.address;
+        let setup = &address.setup;
+        let lie = world.input(address).delivery.lie;
+        AddressView {
+            club: setup.club,
+            address: setup.address.clone(),
+            slot: setup.slot,
+            shape: setup.shape,
+            height: setup.height,
+            aim_offset_rad: address.aim_offset_rad,
+            teed: lie.ball.is_teed(),
+            flagstick_in: address.flagstick_in,
+            slope_along_rad: lie.slope_along_rad,
+            slope_across_rad: lie.slope_across_rad,
+        }
+    }
+}

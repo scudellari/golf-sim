@@ -11,8 +11,8 @@ use golf_sim_stroke::{
 };
 use golf_sim_swing::session::SwingView;
 
+use super::Console;
 pub use super::watch::PlaybackView;
-use super::{Console, Stage};
 use crate::{
     observe::{CardStroke, ShotReport},
     setup::Mode,
@@ -175,7 +175,7 @@ impl Console {
     /// The HUD for the address in hand, read in the world and from the ball of that address.
     pub(super) fn hud(&self, now_usec: i64) -> HudView {
         let mode = self.mode();
-        let state = &self.address;
+        let state = &self.strokes.address;
         let situation = &state.situation;
         let club = state.setup.club;
         let ball = situation.ball;
@@ -197,10 +197,10 @@ impl Console {
                 .map(|read| read.plays_like_m)
         };
         let easy = mode == Mode::Easy;
-        let preview = self.preview.as_ref().filter(|_| mode.has_caddie());
+        let preview = self.strokes.preview.as_ref().filter(|_| mode.has_caddie());
         let range = state
             .range
-            .filter(|_| matches!(self.stage, Stage::Address))
+            .filter(|_| self.strokes.at_address())
             .map(|range| {
                 let ground = world
                     .ground()
@@ -210,7 +210,10 @@ impl Console {
                 let rise = point.y - spot.y;
                 let along = Vec3::new(point.x - spot.x, 0.0, point.z - spot.z);
                 let plays_like = if easy {
-                    self.range_preview.as_ref().and_then(exact_plays_like)
+                    self.strokes
+                        .range_preview
+                        .as_ref()
+                        .and_then(exact_plays_like)
                 } else {
                     read(
                         point,
@@ -244,7 +247,7 @@ impl Console {
             plays_like_m: if easy {
                 preview.and_then(exact_plays_like)
             } else {
-                read(self.preview_target(), aim)
+                read(self.strokes.preview_target(), aim)
             },
             nominal_carry_m: preview
                 .filter(|_| easy)

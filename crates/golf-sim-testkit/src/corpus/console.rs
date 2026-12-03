@@ -196,7 +196,7 @@ fn finish(
     let Some(seed) = seed else {
         return Ok((console.finish_stroke(job)?, None));
     };
-    let events = console.finish_stroke(job.seeded(seed))?;
+    let events = console.finish_stroke_from(job, seed)?;
     let simulated = console
         .last_result()
         .ok_or("a played stroke has a result")?
