@@ -171,11 +171,21 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
                 let result = result.as_dict().ok_or(format!("{path}: expected a view"))?;
                 let reference_phase = phase_of(result.get("phase"), &path)?;
                 let view = console.view(stamp);
-                if !matches!(reference_phase, Phase::Address | Phase::Swing) {
-                    (reference_common(result, &path)?, common_value(&view))
-                } else {
-                    (reference_view(result, &path)?, view_value(&view))
-                }
+                let (mut reference, mut ours) =
+                    if !matches!(reference_phase, Phase::Address | Phase::Swing) {
+                        (
+                            reference_common_fields(result, &path)?,
+                            common_fields(&view),
+                        )
+                    } else {
+                        (reference_view(result, &path)?, view_value(&view))
+                    };
+                reference.push(("meter", reference_meter(result, &path)?));
+                ours.push(("meter", meter_value(view.meter.as_ref())));
+                (
+                    Variant::Dict(object_dict(reference)),
+                    Variant::Dict(object_dict(ours)),
+                )
             }
             other => return Err(format!("{path}: unknown call {other:?}").into()),
         };
@@ -415,15 +425,15 @@ const METER_REALS: [&str; 14] = [
     "window_late_s",
 ];
 
-fn reference_view(view: &Dict, path: &str) -> Result<Variant> {
+fn reference_view(view: &Dict, path: &str) -> Result<Vec<(&'static str, Variant)>> {
     let mut fields = reference_common_fields(view, path)?;
     fields.push(("hud", reference_hud(dict(view, "hud")?, path)?));
     fields.extend(reference_address(view, path)?);
-    Ok(Variant::Dict(object_dict(fields)))
+    Ok(fields)
 }
 
 /// What the console owns at address and in the swing: the setup and its slot, the aim, the
-/// stance, the caddie's plan on its way and the meter.
+/// stance and the caddie's plan on its way.
 pub(super) fn reference_address(view: &Dict, path: &str) -> Result<Vec<(&'static str, Variant)>> {
     let address = dict(view, "address")?;
     let hud = dict(view, "hud")?;
@@ -462,7 +472,12 @@ pub(super) fn reference_address(view: &Dict, path: &str) -> Result<Vec<(&'static
         "slot",
         selected.map_or(Variant::Nil, |slot| (slot as i64).into()),
     ));
-    let meter = match view.get("meter") {
+    Ok(fields)
+}
+
+/// The meter, which the reference shows from the swing key until the watch of its stroke ends.
+pub(super) fn reference_meter(view: &Dict, path: &str) -> Result<Variant> {
+    Ok(match view.get("meter") {
         Some(Variant::Dict(meter)) => {
             let mut values = vec![
                 ("phase", Variant::Int(integer(meter, "phase")?.into())),
@@ -482,12 +497,10 @@ pub(super) fn reference_address(view: &Dict, path: &str) -> Result<Vec<(&'static
             Variant::Dict(object_dict(values))
         }
         _ => Variant::Nil,
-    };
-    fields.push(("meter", meter));
-    Ok(fields)
+    })
 }
 
-fn view_value(view: &ConsoleView) -> Variant {
+fn view_value(view: &ConsoleView) -> Vec<(&'static str, Variant)> {
     let mut fields = common_fields(view);
     fields.push(("hud", hud_value(&view.hud)));
     fields.extend(address_value(&AddressParts {
@@ -496,9 +509,8 @@ fn view_value(view: &ConsoleView) -> Variant {
         aim_point: view.aim_point,
         footprint: &view.footprint,
         planning: view.planning,
-        meter: view.meter.as_ref(),
     }));
-    Variant::Dict(object_dict(fields))
+    fields
 }
 
 /// What the console owns at address and in the swing, as a session's view holds it.
@@ -508,7 +520,6 @@ pub(super) struct AddressParts<'a> {
     pub aim_point: Option<Vec2>,
     pub footprint: &'a StanceFootprint,
     pub planning: bool,
-    pub meter: Option<&'a SwingView>,
 }
 
 /// The fields of `reference_address`, in its order.
@@ -557,11 +568,13 @@ pub(super) fn address_value(parts: &AddressParts<'_>) -> Vec<(&'static str, Vari
     fields.push(("shape", i64::from(address.shape).into()));
     fields.push(("height", i64::from(address.height).into()));
     fields.push(("slot", address.slot.into()));
-    fields.push(("meter", parts.meter.map_or(Variant::Nil, meter_value)));
     fields
 }
 
-fn meter_value(meter: &SwingView) -> Variant {
+pub(super) fn meter_value(meter: Option<&SwingView>) -> Variant {
+    let Some(meter) = meter else {
+        return Variant::Nil;
+    };
     let values: [(&str, Real); 14] = [
         ("club_speed_mps", meter.club_speed_mps),
         ("meter", meter.meter),
@@ -586,18 +599,6 @@ fn meter_value(meter: &SwingView) -> Variant {
     ];
     fields.extend(values.into_iter().map(|(key, value)| (key, value.into())));
     Variant::Dict(object_dict(fields))
-}
-
-/// What every view draws, in any phase: the ball, the hole's numbers, the playback and the
-/// last stroke's report.
-fn reference_common(view: &Dict, path: &str) -> Result<Variant> {
-    Ok(Variant::Dict(object_dict(reference_common_fields(
-        view, path,
-    )?)))
-}
-
-fn common_value(view: &ConsoleView) -> Variant {
-    Variant::Dict(object_dict(common_fields(view)))
 }
 
 /// The report's numbers in groups that take their own bounds: the ball and the club at impact,
@@ -671,6 +672,8 @@ const HOLE_COUNTS: [&str; 11] = [
     "provisional",
 ];
 
+/// What every view draws, in any phase: the ball, the hole's numbers, the playback and the
+/// last stroke's report.
 fn reference_common_fields(view: &Dict, path: &str) -> Result<Vec<(&'static str, Variant)>> {
     let hole = dict(view, "hole_view")?;
     let mut counts = Vec::new();

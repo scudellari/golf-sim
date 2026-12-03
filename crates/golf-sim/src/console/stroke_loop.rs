@@ -120,8 +120,8 @@ enum Stage {
     Swing(LiveSwing),
     /// The swing has ended and its stroke waits to be played.
     Commit(LiveSwing),
-    /// The playback of the last stroke played.
-    Watch,
+    /// The playback of the last stroke played, with the meter of the swing that played it.
+    Watch(LiveSwing),
     Idle(Pause),
 }
 
@@ -201,7 +201,7 @@ impl StrokeLoop {
         match self.stage {
             Stage::Address => Phase::Address,
             Stage::Swing(_) | Stage::Commit(_) => Phase::Swing,
-            Stage::Watch => Phase::Watch,
+            Stage::Watch(_) => Phase::Watch,
             Stage::Idle(Pause::Decide) => Phase::Decide,
             Stage::Idle(Pause::HoleDone) => Phase::HoleDone,
         }
@@ -299,7 +299,7 @@ impl StrokeLoop {
                 live.hear(command);
                 self.finish_swing()
             }
-            Stage::Watch if matches!(command.input, Input::Skip | Input::SwingPress) => {
+            Stage::Watch(_) if matches!(command.input, Input::Skip | Input::SwingPress) => {
                 Step::Watched(command.time_usec)
             }
             _ => Step::Still,
@@ -335,7 +335,7 @@ impl StrokeLoop {
                 live.advance(now_usec);
                 self.finish_swing()
             }
-            Stage::Watch => {
+            Stage::Watch(_) => {
                 let hold_end = self
                     .played
                     .as_ref()
@@ -402,7 +402,7 @@ impl StrokeLoop {
     }
 
     /// Starts the playback of the stroke its mode has just played, with its report. After the
-    /// apex the flight plays `pace` times faster.
+    /// apex the flight plays `pace` times faster. The swing must have been committed.
     pub fn watch(
         &mut self,
         result: StrokeResult,
@@ -415,7 +415,10 @@ impl StrokeLoop {
             watch: Watch::new(result, impact, pace),
             report: report.clone(),
         });
-        self.stage = Stage::Watch;
+        let Stage::Commit(swing) = std::mem::replace(&mut self.stage, Stage::Address) else {
+            panic!("a mode watches only a committed stroke");
+        };
+        self.stage = Stage::Watch(swing);
         vec![
             Event {
                 report: Some(report),
@@ -463,10 +466,12 @@ impl StrokeLoop {
             })
     }
 
-    /// The meter, from the swing key until the stroke is played.
+    /// The meter, from the swing key until the watch of its stroke ends.
     pub fn meter(&self, now_usec: i64) -> Option<SwingView> {
         match &self.stage {
-            Stage::Swing(live) | Stage::Commit(live) => Some(live.view_at(now_usec)),
+            Stage::Swing(live) | Stage::Commit(live) | Stage::Watch(live) => {
+                Some(live.view_at(now_usec))
+            }
             _ => None,
         }
     }
@@ -475,7 +480,7 @@ impl StrokeLoop {
     pub fn playback(&self, now_usec: i64, held: bool) -> Option<PlaybackView> {
         self.played
             .as_ref()
-            .filter(|_| matches!(self.stage, Stage::Watch) || held)
+            .filter(|_| matches!(self.stage, Stage::Watch(_)) || held)
             .map(|played| played.watch.view_at(now_usec))
     }
 

@@ -27,9 +27,9 @@ use golf_sim_base::{
 use super::{
     Result,
     console::{
-        AddressParts, address_value, dict, events_value, integer, object, object_dict, phase_of,
-        playback_value, reference_address, reference_events, reference_playback, reference_report,
-        report_value, step, vec2, vec3, wide,
+        AddressParts, address_value, dict, events_value, integer, meter_value, object, object_dict,
+        phase_of, playback_value, reference_address, reference_events, reference_meter,
+        reference_playback, reference_report, report_value, step, vec2, vec3, wide,
     },
     projection::{Pair, Projected, compared, rows},
 };
@@ -166,9 +166,10 @@ fn run_case(case: &Dict) -> Result<Pair> {
                         aim_point: view.aim_point,
                         footprint: &view.footprint,
                         planning: false,
-                        meter: view.meter.as_ref(),
                     }));
                 }
+                reference.push(("meter", reference_meter(result, &path)?));
+                ours.push(("meter", meter_value(view.meter.as_ref())));
                 reference.push(("range", reference_range(dict(result, "range_view")?)?));
                 ours.push(("range", range_value(&view.range)));
                 (

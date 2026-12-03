@@ -256,3 +256,20 @@ fn the_aim_holds_until_the_ball_or_the_target_moves() {
     ));
     assert_eq!(range.view(1_200_000).address.aim_offset_rad, 0.0);
 }
+
+#[test]
+fn the_meter_stays_in_view_through_the_watch() {
+    let mut range = range();
+    let impact = swing(&mut range, 1_000_000);
+    let watching = range.view(impact + 500_000);
+    assert_eq!(watching.phase, Phase::Watch);
+    let meter = watching
+        .meter
+        .expect("the meter shows while the ball flies");
+    assert_eq!(meter.since_impact_s, 0.5);
+    let skip = impact + 600_000;
+    range.handle(Command::new(skip, Input::Skip));
+    let next = range.view(skip);
+    assert_eq!(next.phase, Phase::Address);
+    assert!(next.meter.is_none());
+}

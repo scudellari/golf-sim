@@ -28,7 +28,7 @@ pub struct RangeSessionView {
     pub target: Vec3,
     pub ball_position: Vec3,
     pub footprint: StanceFootprint,
-    /// The meter, from the swing key on the swing in hand.
+    /// The meter, from the swing key until the watch of its stroke ends.
     pub meter: Option<SwingView>,
     /// The shot being played back.
     pub playback: Option<PlaybackView>,

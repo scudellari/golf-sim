@@ -58,7 +58,7 @@ pub struct ConsoleView {
     pub footprint: StanceFootprint,
     /// Whether the caddie's plan is on its way.
     pub planning: bool,
-    /// The meter, at address none, and from the swing key on the swing in hand.
+    /// The meter, at address none, and from the swing key until the watch of its stroke ends.
     pub meter: Option<SwingView>,
     pub hud: HudView,
     pub hole: HoleView,
