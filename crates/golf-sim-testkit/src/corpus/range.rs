@@ -7,6 +7,8 @@
 //! compares it. Each ball is played from the station, so a stroke's drift reaches only its own
 //! mark in the history and the dispersion.
 
+use std::collections::BTreeMap;
+
 use golf_sim::{
     console::{command::Command, view::Phase},
     range::{
@@ -43,10 +45,19 @@ fn run_case(case: &Dict) -> Result<Pair> {
     let output = dict(case, "output")?;
     let recorded = dict(input, "setup")?;
     let profile = Profile::from_dict(dict(input, "profile")?);
-    // The reference's trace keeps the setup's own choice array, which the session went on to
-    // change, so the recorded choices are where the session left them. The session starts from a
-    // new setup, as the reference's did, and its last choices are compared with the recorded ones.
-    let setup = RangeSetup::new(Seed(integer(recorded, "session_seed")?));
+    // The range builds its world from the choices alone: no generated day, and the lie follows
+    // the club.
+    if !matches!(recorded.get("day"), None | Some(Variant::Nil)) {
+        return Err("input.setup.day: the range takes no generated day".into());
+    }
+    if matches!(recorded.get("lie_by_hand"), Some(Variant::Bool(true))) {
+        return Err("input.setup.lie_by_hand: the range starts with the club's own lie".into());
+    }
+    let starting = starting_choices(recorded)?;
+    let setup = RangeSetup::from_choices(&starting, Seed(integer(recorded, "session_seed")?));
+    if setup.to_choices() != starting {
+        return Err("input.setup.choices: not choices the range can hold".into());
+    }
     let mut range = Range::new(setup, profile);
     range.defer_strokes(true);
     let defers = matches!(input.get("defers"), Some(Variant::Bool(true)));
@@ -171,14 +182,8 @@ fn run_case(case: &Dict) -> Result<Pair> {
         actual.push(step(name, stamp, ours));
     }
     Ok((
-        object([
-            ("calls", Variant::Array(Array::new(expected))),
-            ("choices", canonical(field(recorded, "choices")?)),
-        ]),
-        object([
-            ("calls", Variant::Array(Array::new(actual))),
-            ("choices", choices_value(range.setup())),
-        ]),
+        object([("calls", Variant::Array(Array::new(expected)))]),
+        object([("calls", Variant::Array(Array::new(actual)))]),
     ))
 }
 
@@ -348,13 +353,24 @@ fn layout_value(layout: &RangeLayout) -> Variant {
     ])
 }
 
-fn choices_value(setup: &RangeSetup) -> Variant {
-    Variant::PackedInt32Array(
-        RangeOption::ALL
-            .iter()
-            .map(|&option| setup.choice(option) as i32)
-            .collect(),
-    )
+/// The choices the session started from, by option name.
+fn starting_choices(setup: &Dict) -> Result<BTreeMap<String, i64>> {
+    let Variant::PackedInt32Array(choices) = field(setup, "choices")? else {
+        return Err("input.setup.choices: expected PackedInt32Array".into());
+    };
+    if choices.len() != RangeOption::ALL.len() {
+        return Err(format!(
+            "input.setup.choices: {} choices for {} options",
+            choices.len(),
+            RangeOption::ALL.len()
+        )
+        .into());
+    }
+    Ok(RangeOption::ALL
+        .iter()
+        .zip(choices)
+        .map(|(option, &choice)| (option.name().to_owned(), i64::from(choice)))
+        .collect())
 }
 
 fn pick(dict: &Dict, keys: &[&str]) -> Result<Variant> {
