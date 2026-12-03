@@ -31,9 +31,11 @@ impl Versions {
         }
     }
 
-    fn applies(self, model: Version) -> bool {
-        // These three responses are exclusive to golf-sim.
-        self.recorded.is_some() && self.current.is_some_and(|current| model <= current)
+    /// A response departs from a fixture the reference recorded before it took the response.
+    fn applies(self, model: Version, response: Response) -> bool {
+        self.recorded
+            .is_some_and(|recorded| recorded < response.reference())
+            && self.current.is_some_and(|current| model <= current)
     }
 
     pub(in crate::corpus) fn run(
@@ -65,7 +67,7 @@ impl Versions {
             (probe.green, (0, 11, 0), Response::GreenBounce),
         ]
         .into_iter()
-        .filter(|(_, version, _)| self.applies(*version))
+        .filter(|(_, version, response)| self.applies(*version, *response))
         .filter_map(|(time, _, response)| time.map(|time| AffectedEvent { time, response }))
         .min_by(|a, b| a.time.total_cmp(&b.time))
     }
@@ -84,6 +86,14 @@ impl Response {
             Self::Flagstick => "physics 0.9.0: flagstick rim response",
             Self::SlopeCapture => "physics 0.10.0: cup capture on slopes",
             Self::GreenBounce => "physics 0.11.0: green bounce across the iron range",
+        }
+    }
+
+    /// The reference's physics version that took the response.
+    fn reference(self) -> Version {
+        match self {
+            Self::Flagstick | Self::SlopeCapture => (0, 12, 0),
+            Self::GreenBounce => (0, 11, 0),
         }
     }
 
@@ -740,6 +750,11 @@ mod tests {
             run((0, 8, 0), false),
             CaseOutcome::Compared { .. }
         ));
+        // The reference took the flagstick response at its 0.12.0.
+        assert!(matches!(
+            run((0, 12, 0), true),
+            CaseOutcome::Compared { .. }
+        ));
     }
 
     #[test]
@@ -819,7 +834,7 @@ mod tests {
             run(Some((0, 8, 0)), 1.0),
             CaseOutcome::ModelDeparture { change, .. } if change.contains("green bounce")
         ));
-        for (recorded, load) in [(None, 1.0), (Some((0, 8, 0)), 0.0)] {
+        for (recorded, load) in [(None, 1.0), (Some((0, 8, 0)), 0.0), (Some((0, 11, 0)), 1.0)] {
             assert!(matches!(run(recorded, load), CaseOutcome::Compared { .. }));
         }
     }
