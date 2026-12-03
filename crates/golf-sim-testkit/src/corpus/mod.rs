@@ -725,14 +725,29 @@ impl FixtureRun {
             .stroke_limits
             .as_ref()
             .ok_or("missing stroke tolerances")?;
-        let proof = physics::playback::verify_response(
+        let proof = match physics::playback::verify_response(
             expected,
             &actual,
             limits,
             step_scale,
             |checkpoint| physics::replay_checkpoint(case, course, None, checkpoint),
-        )
-        .map_err(|failure| format!("replay from recorded launch: {failure}"))?;
+        ) {
+            Ok(proof) => proof,
+            Err(failure) => {
+                physics::playback::verify_stop(
+                    expected,
+                    &actual,
+                    &raw,
+                    limits,
+                    |start, precision| physics::replay_roll(case, course, start, precision),
+                )
+                .map_err(|stop| format!("replay from recorded launch: {failure}; stop: {stop}"))?;
+                Some(physics::playback::VerifiedResponse {
+                    threshold: "rolling stop",
+                    first_over_bound: failure,
+                })
+            }
+        };
         let Some(proof) = proof else {
             return Ok(None);
         };
@@ -782,14 +797,32 @@ impl FixtureRun {
         };
         let replayed =
             replay(None).map_err(|error| format!("replay from recorded launch: {error}"))?;
-        physics::playback::verify_response(expected, &replayed, limits, 1.0, |checkpoint| {
-            replay(Some(checkpoint))
-        })
-        .map_err(|failure| format!("replay from recorded launch: {failure}"))?;
+        let threshold = match physics::playback::verify_response(
+            expected,
+            &replayed,
+            limits,
+            1.0,
+            |checkpoint| replay(Some(checkpoint)),
+        ) {
+            Ok(_) => "recorded launch",
+            Err(failure) if self.runner == Runner::PhysicsFacade => {
+                let raw = physics::facade_with_launch(case, course, true, Some(&launch))?;
+                physics::playback::verify_stop(
+                    expected,
+                    &replayed,
+                    &raw,
+                    limits,
+                    |start, precision| physics::replay_roll(case, course, start, precision),
+                )
+                .map_err(|stop| format!("replay from recorded launch: {failure}; stop: {stop}"))?;
+                "recorded launch, rolling stop"
+            }
+            Err(failure) => return Err(format!("replay from recorded launch: {failure}").into()),
+        };
         strike
             .map_err(|failure| format!("strike: {failure}; replay from recorded launch passed"))?;
         Ok(Proof {
-            threshold: "recorded launch",
+            threshold,
             actual: if drift { actual } else { replayed },
             change: "launch rounding at the strike, flight verified from the recorded launch"
                 .into(),

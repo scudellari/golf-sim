@@ -23,6 +23,7 @@ An ADR records one decision that shapes the core. It says what was decided, why,
 | [0015](0015-the-console-and-the-range-share-one-stroke-loop.md) | The console and the range share one stroke loop | Accepted | 2026-12-02 |
 | [0016](0016-a-trace-is-compared-up-to-its-listed-difference.md) | A trace is compared up to its listed difference | Accepted, amended by 0017 | 2026-12-02 |
 | [0017](0017-a-recorded-drop-is-checked-from-its-recorded-rest.md) | A recorded drop is checked from its recorded rest | Accepted | 2026-12-02 |
+| [0018](0018-a-rolling-stop-is-replayed-at-the-reference-s-precision.md) | A rolling stop is replayed at the reference's precision | Accepted | 2026-12-03 |
 
 ## When to write one
 

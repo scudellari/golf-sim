@@ -1,12 +1,12 @@
-//! A stroke's flight from launch to its first event, replayed with the core's operations in the
-//! reference's precision. The reference keeps vectors in single precision and scalars in double
-//! precision, and rounds each vector operation's result. It keeps the ball's position in double
+//! A stroke's flight from launch to its first event, and a pure roll to its rest, replayed with the
+//! core's operations in the reference's precision. The reference keeps vectors in single
+//! precision and scalars in double precision, and rounds each vector operation's result. It keeps the ball's position in double
 //! scalars and rounds it only where a query or an event takes a vector. The replay does the same,
 //! operation for operation, so it reproduces the reference's first event to the bit, and in double
 //! precision it reproduces the core's. The first event is the apex or a trunk contact; any other contact before
 //! the apex is refused.
 
-use golf_sim_base::{Real, Vec3, fm, num::smoothstep};
+use golf_sim_base::{Real, Surface, Vec3, fm, num::smoothstep};
 use golf_sim_course::course::Course;
 use golf_sim_physics::{
     air, cup,
@@ -372,4 +372,202 @@ fn trunk_response(
         inertia * ball.radius_m * ball.radius_m,
     );
     (velocity, p.add(spin, turn))
+}
+
+/// The state at a pure roll event, from which the roll to rest is replayed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RollStart {
+    pub time_s: Real,
+    pub position: Vec3,
+    pub velocity: Vec3,
+    pub spin: Vec3,
+}
+
+pub(crate) struct Roll<'a> {
+    pub ball: &'a BallSpec,
+    pub ground: &'a dyn GroundSampler,
+    pub cup: Option<Cup>,
+    pub density: Real,
+    pub viscosity: Real,
+    pub step_scale: Real,
+    pub start: RollStart,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Rest {
+    pub time_s: Real,
+    pub position: Vec3,
+}
+
+/// How a replayed roll ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RestBy {
+    /// The rolling step stopped the ball.
+    Step,
+    /// A rise the ball could not climb.
+    Rise,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ReplayedRest {
+    pub rest: Rest,
+    pub by: RestBy,
+}
+
+impl Precision {
+    fn slide(self, a: Vec3, normal: Vec3) -> Vec3 {
+        self.sub(a, self.scale(normal, self.dot(a, normal)))
+    }
+
+    fn normalized(self, a: Vec3) -> Vec3 {
+        let squared = self.dot(a, a);
+        if squared == 0.0 {
+            a
+        } else {
+            self.divide(a, fm::sqrt(squared))
+        }
+    }
+}
+
+fn roll_air_drag(p: Precision, roll: &Roll<'_>, velocity: Vec3, spin: Vec3) -> Real {
+    let ball = roll.ball;
+    let speed_squared = p.dot(velocity, velocity);
+    let excess = speed_squared - t::STIMP_EXIT_SPEED * t::STIMP_EXIT_SPEED;
+    if excess <= 0.0 {
+        return 0.0;
+    }
+    let reynolds = roll.density * fm::sqrt(speed_squared) * 2.0 * ball.radius_m / roll.viscosity;
+    let spin_ratio = ball.radius_m * p.length(p.cross(spin, velocity)) / speed_squared;
+    let ratio = spin_ratio.clamp(0.0, t::CD_SPIN_PEAK);
+    let crisis = ((t::CD_CRISIS_RE - reynolds) / t::CD_CRISIS_WIDTH).clamp(0.0, 1.0);
+    let drag =
+        t::CD_BASE + t::CD_SPIN * ratio + t::CD_SPIN2 * ratio * ratio + t::CD_CRISIS_RISE * crisis;
+    0.5 * ball.area() / ball.mass_kg * roll.density * drag * excess
+}
+
+/// Replays a pure roll to its rest with the core's ground step, operation for operation. Leaving
+/// the ground, an obstacle, the flagstick, the cup or another surface on the way is refused.
+pub(crate) fn roll_to_rest(roll: &Roll<'_>, p: Precision) -> Result<ReplayedRest, String> {
+    let ball = roll.ball;
+    let k = ball.inertia_factor;
+    let radius = ball.radius_m;
+    let planar = roll.ground.is_planar();
+    let state = roll.start;
+    let start = roll
+        .ground
+        .sample_ground(state.position.x, state.position.z);
+    let dt = roll.step_scale
+        * if matches!(start.surface, Surface::Green | Surface::Fringe) {
+            t::PUTTING_GROUND_DT
+        } else {
+            t::GROUND_DT
+        };
+    let (mut x, mut y, mut z) = (state.position.x, state.position.y, state.position.z);
+    let mut velocity = p.v(state.velocity);
+    let mut spin = p.v(state.spin);
+    let mut ground = start;
+    let mut time = state.time_s;
+    let rest = |time, x, y, z, by| {
+        Ok(ReplayedRest {
+            rest: Rest {
+                time_s: time,
+                position: p.v(Vec3::new(x, y, z)),
+            },
+            by,
+        })
+    };
+    loop {
+        if time >= t::MAX_SHOT_TIME_S {
+            return Err("no rest".into());
+        }
+        let normal = ground.normal;
+        let v = p.slide(velocity, normal);
+        let downhill = p.slide(p.v(Vec3::new(0.0, -t::GRAVITY, 0.0)), normal);
+        let speed = p.length(v);
+        let drag = roll_air_drag(p, roll, v, spin);
+        let drive = p.divide(downhill, 1.0 + k);
+        let rolling = golf_sim_physics::roll::resistance(&ground, speed);
+        let decel = rolling + drag / (1.0 + k);
+        let can_stop = p.length(drive) <= decel;
+        let mut stopped = speed < t::ROLL_STOP_SPEED && can_stop;
+        let mut next_velocity = Vec3::ZERO;
+        if !stopped {
+            let mut moved = p.add(v, p.scale(drive, dt));
+            let speed_with_drive = p.length(moved);
+            if speed_with_drive > 0.0 {
+                let slowed = (speed_with_drive - decel * dt).max(0.0);
+                if slowed == 0.0 && can_stop {
+                    stopped = true;
+                } else {
+                    moved = p.scale(moved, slowed / speed_with_drive);
+                }
+            }
+            next_velocity = moved;
+        }
+        let travel = p.scale(next_velocity, dt);
+        let (tx, tz) = (x + travel.x, z + travel.z);
+        // The reference queries its ground at a vector.
+        let next = roll.ground.sample_ground(p.s(tx), p.s(tz));
+        let ty = next.height_m + radius / next.normal.y;
+        let extra_height = if planar {
+            0.0
+        } else {
+            let tangent_rise = -(normal.x * travel.x + normal.z * travel.z) / normal.y;
+            ty - (ground.height_m + radius / normal.y) - tangent_rise
+        };
+        if -extra_height > t::CONTACT_SLOP_M * 0.1
+            && p.dot(next_velocity, next.normal) > t::GRAVITY * next.normal.y * dt
+        {
+            return Err("the roll leaves the ground".into());
+        }
+        if roll
+            .ground
+            .obstacle_hit(p.v(Vec3::new(x, y, z)), p.v(Vec3::new(tx, ty, tz)), radius)
+            .is_some()
+        {
+            return Err("an obstacle on the roll".into());
+        }
+        if let Some(cup) = roll.cup
+            && cup::flagstick_hit(Vec3::new(x, y, z), Vec3::new(tx, ty, tz), cup, radius).is_some()
+        {
+            return Err("the flagstick on the roll".into());
+        }
+        if let Some(cup) = roll.cup
+            && (y - cup.position.y - radius).abs() <= radius
+            && cup::rim_crossing(Vec3::new(x, y, z), Vec3::new(tx, ty, tz), cup.position) <= 1.0
+        {
+            return Err("the cup on the roll".into());
+        }
+        let inertia = if stopped { 1.0 } else { 1.0 + k };
+        if extra_height > 0.0
+            && 2.0 * t::GRAVITY * extra_height > p.dot(next_velocity, next_velocity) * inertia
+        {
+            return rest(time, x, y, z, RestBy::Rise);
+        }
+        time += dt;
+        (x, y, z) = (tx, ty, tz);
+        velocity = next_velocity;
+        if !stopped {
+            spin = p.divide(p.cross(normal, velocity), radius);
+            if !planar {
+                let speed_squared = p.dot(velocity, velocity);
+                if speed_squared > 0.0 {
+                    let corrected =
+                        (speed_squared - 2.0 * t::GRAVITY * extra_height / (1.0 + k)).max(0.0);
+                    velocity = p.scale(
+                        p.normalized(p.slide(velocity, next.normal)),
+                        fm::sqrt(corrected),
+                    );
+                    spin = p.divide(p.cross(next.normal, velocity), radius);
+                }
+            }
+        }
+        if next.surface != start.surface {
+            return Err("the roll changes surface".into());
+        }
+        ground = next;
+        if stopped {
+            return rest(time, x, y, z, RestBy::Step);
+        }
+    }
 }

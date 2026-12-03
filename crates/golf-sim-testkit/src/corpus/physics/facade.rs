@@ -12,7 +12,7 @@ use golf_sim_course::{
 use golf_sim_physics::{
     facade as sim,
     plane::{ConstantAir, PlaneGround},
-    samplers::{AirSample, GroundSample, GroundSampler, ZoneCrossing, is_long_grass},
+    samplers::{AirSample, AirSampler, GroundSample, GroundSampler, ZoneCrossing, is_long_grass},
     values::{
         BallSpec, ClubSpec, Contact, Cup, Launch, LaunchReadout, ObstacleHit, ObstacleKind,
         ShotRequest, ShotResult, Zone,
@@ -22,7 +22,7 @@ use golf_sim_physics::{
 use super::{
     flight::air_sample,
     impact::{ball, club, delivery, ground_sample, lie},
-    reference_precision::{self, FirstEvent, Flight, Precision},
+    reference_precision::{self, FirstEvent, Flight, Precision, ReplayedRest, Roll, RollStart},
 };
 use crate::corpus::{
     read::{self, FieldError, Read},
@@ -805,7 +805,8 @@ pub(in crate::corpus) fn verify_delivery(
 }
 
 struct Integration<'a> {
-    launch: Launch,
+    /// A delivered shot's launch is known only from its recording.
+    launch: Option<Launch>,
     ball: BallSpec,
     air: ConstantAir,
     ground: Box<dyn GroundSampler + 'a>,
@@ -832,16 +833,14 @@ fn integration<'a>(
         "golf_sim.simulate_shot" => {
             let request = read::input_at(input, "request", request)?;
             options.time_s = request.time_s;
-            (
-                *recorded.ok_or("missing recorded launch")?,
-                request.ball,
-                request.cup,
-            )
+            (recorded.copied(), request.ball, request.cup)
         }
         "golf_sim.simulate_launch" => {
             options.time_s = real("time_s")?;
             (
-                read::input_at(input, "launch", |value| launch(read::dict(value)?))?,
+                Some(read::input_at(input, "launch", |value| {
+                    launch(read::dict(value)?)
+                })?),
                 read::input_at(input, "ball", ball)?,
                 read::input_at(input, "cup", cup)?,
             )
@@ -851,7 +850,9 @@ fn integration<'a>(
             options.release = read::input_at(input, "drop", read::boolean)?;
             options.step_scale = real("step_scale")?;
             (
-                read::input_at(input, "launch", |value| launch(read::dict(value)?))?,
+                Some(read::input_at(input, "launch", |value| {
+                    launch(read::dict(value)?)
+                })?),
                 read::input_at(input, "ball", ball)?,
                 read::input_at(input, "cup", cup)?,
             )
@@ -882,6 +883,7 @@ pub(in crate::corpus) fn replay_checkpoint(
         cup,
         options,
     } = integration(case, course, recorded)?;
+    let launch = launch.ok_or("missing recorded launch")?;
     let shot = golf_sim_physics::integrator::run_with_checkpoint(
         &launch, &ball, &air, &*ground, cup, options, checkpoint,
     )
@@ -907,9 +909,10 @@ pub(in crate::corpus) fn replay_first_event(
     if stroke.options.release {
         return Err("a release starts on the ground".into());
     }
+    let launch = stroke.launch.ok_or("missing recorded launch")?;
     let trunks = reference_precision::trunks(course);
     let flight = Flight {
-        launch: &stroke.launch,
+        launch: &launch,
         ball: &stroke.ball,
         air: &stroke.air,
         ground: &*stroke.ground,
@@ -919,6 +922,29 @@ pub(in crate::corpus) fn replay_first_event(
         step_scale: stroke.options.step_scale,
     };
     reference_precision::first_event(&flight, precision)
+}
+
+/// Replays a stroke's pure roll to its rest, with the core's operations at `precision`.
+pub(in crate::corpus) fn replay_roll(
+    case: &Dict,
+    course: Option<&Course>,
+    start: RollStart,
+    precision: Precision,
+) -> Result<ReplayedRest, String> {
+    let stroke = integration(case, course, None)?;
+    let air = stroke
+        .air
+        .sample_air(stroke.options.time_s + start.time_s, start.position);
+    let roll = Roll {
+        ball: &stroke.ball,
+        ground: &*stroke.ground,
+        cup: stroke.cup,
+        density: golf_sim_physics::air::density(&air),
+        viscosity: golf_sim_physics::air::viscosity(&air),
+        step_scale: stroke.options.step_scale,
+        start,
+    };
+    reference_precision::roll_to_rest(&roll, precision)
 }
 
 pub(in crate::corpus) fn replay(

@@ -8,7 +8,7 @@ use golf_sim_physics::{
     integrator::Checkpoint as IntegrationCheckpoint, tunables as t, values::EventKind,
 };
 
-use super::reference_precision::{FirstEvent, Precision};
+use super::reference_precision::{FirstEvent, Precision, ReplayedRest, Rest, RollStart};
 use crate::tolerance::Layer;
 
 const STEP: Real = f32::EPSILON as Real;
@@ -620,6 +620,143 @@ pub(crate) fn verify_response(
     }))
 }
 
+/// Proves a stop that differs only in when the roll ends. Both shots end in a pure roll and its
+/// rest, and agree within their rows when cut at the earlier rest. `roll` replays the pure roll to
+/// rest with the core's operations: from the reference's pure roll at the reference's precision it
+/// must give the recorded rest time, and from the core's unadjusted (`raw`) pure roll in double
+/// precision the core's rest exactly.
+pub(crate) fn verify_stop(
+    expected: &Variant,
+    computed: &Variant,
+    raw: &Variant,
+    limits: &Layer,
+    roll: impl Fn(RollStart, Precision) -> Result<ReplayedRest, String>,
+) -> Result<(), String> {
+    let prefix = if expected
+        .as_dict()
+        .is_some_and(|fields| fields.get("playback").is_some())
+    {
+        "playback."
+    } else {
+        ""
+    };
+    let (reference_start, reference_rest) = roll_to_rest_of(shot_fields(expected)?)?;
+    let (core_start, core_rest) = roll_to_rest_of(shot_fields(raw)?)?;
+    let reference = roll(reference_start, Precision::Reference)
+        .map_err(|why| format!("no replay of the roll at the reference's precision: {why}"))?;
+    let replayed = reference.rest;
+    if (replayed.time_s - reference_rest.time_s).abs() > CLOCK_EPSILON {
+        return Err(format!(
+            "the roll replayed at the reference's precision rests at {:.9} s, the reference at {:.9} s",
+            replayed.time_s, reference_rest.time_s
+        ));
+    }
+    let scale = [reference_rest.position, replayed.position]
+        .iter()
+        .flat_map(|point| [point.x, point.y, point.z])
+        .fold(1.0, |largest: Real, value| largest.max(value.abs()));
+    let off = replayed.position - reference_rest.position;
+    if [off.x, off.y, off.z]
+        .iter()
+        .any(|delta| delta.abs() > 4.0 * STEP * scale)
+    {
+        return Err("the roll replayed at the reference's precision rests elsewhere".into());
+    }
+    let own = roll(core_start, Precision::Double)
+        .map_err(|why| format!("no replay of the core's roll: {why}"))?;
+    if own.rest != core_rest {
+        return Err("the roll replayed in double precision differs from the core's".into());
+    }
+    if reference.by != own.by {
+        return Err(format!(
+            "the replays end differently: {:?} at the reference's precision, {:?} in double",
+            reference.by, own.by
+        ));
+    }
+    // A playback sample as far before the earlier rest as the two rests lie apart can be the
+    // other shot's rest sample.
+    let (earlier, later) = (
+        reference_rest.time_s.min(core_rest.time_s),
+        reference_rest.time_s.max(core_rest.time_s),
+    );
+    let until = earlier - (later - earlier) - CLOCK_EPSILON;
+    let (a, b) = (before_rest(expected, until)?, before_rest(computed, until)?);
+    if let Some(failure) = first_failure(&a, &b, prefix, limits) {
+        return Err(format!("before the rest: {}", failure.message));
+    }
+    Ok(())
+}
+
+/// The pure roll and the rest that end a shot.
+fn roll_to_rest_of(shot: &Dict) -> Result<(RollStart, Rest), String> {
+    let events = array(shot, "events").unwrap_or_default();
+    let tail = || "the shot does not end in a pure roll and its rest".to_owned();
+    let [.., roll, rest] = events else {
+        return Err(tail());
+    };
+    let (Some(roll), Some(rest)) = (roll.as_dict(), rest.as_dict()) else {
+        return Err(tail());
+    };
+    if code(roll, "kind") != Some(EventKind::PureRoll as i64)
+        || code(rest, "kind") != Some(EventKind::Rest as i64)
+    {
+        return Err(tail());
+    }
+    let vector = |fields: &Dict, key| match fields.get(key) {
+        Some(Variant::Vector3(point)) => {
+            let [x, y, z] = point.values;
+            Ok(Vec3::new(x, y, z))
+        }
+        _ => Err(format!("missing {key}")),
+    };
+    Ok((
+        RollStart {
+            time_s: time(roll).ok_or_else(tail)?,
+            position: vector(roll, "position")?,
+            velocity: vector(roll, "velocity")?,
+            spin: vector(roll, "spin")?,
+        },
+        Rest {
+            time_s: time(rest).ok_or_else(tail)?,
+            position: vector(rest, "position")?,
+        },
+    ))
+}
+
+/// The output without its rest event and without the playback samples from `until` on.
+fn before_rest(output: &Variant, until: Real) -> Result<Variant, String> {
+    let mut output = output.clone();
+    let fields = match &mut output {
+        Variant::Dict(fields) if fields.get("playback").is_some() => fields.get_mut("playback"),
+        shot => Some(shot),
+    };
+    let Some(Variant::Dict(shot)) = fields else {
+        return Err("missing shot checkpoints".into());
+    };
+    if let Some(Variant::Array(events)) = shot.get_mut("events")
+        && events
+            .items
+            .last()
+            .and_then(Variant::as_dict)
+            .is_some_and(|rest| code(rest, "kind") == Some(EventKind::Rest as i64))
+    {
+        events.items.pop();
+    } else {
+        return Err("the shot does not end in a rest".into());
+    }
+    let kept = match shot.get("times") {
+        Some(Variant::PackedFloat64Array(times)) => times.partition_point(|&stamp| stamp < until),
+        _ => return Err("missing playback times".into()),
+    };
+    if let Some(Variant::PackedFloat64Array(times)) = shot.get_mut("times") {
+        times.truncate(kept);
+    }
+    if let Some(Variant::PackedVector3Array(positions)) = shot.get_mut("positions") {
+        positions.values.truncate(kept);
+    }
+    Ok(output)
+}
+
 pub(crate) fn first_response_difference(
     expected: &Variant,
     computed: &Variant,
@@ -1219,5 +1356,174 @@ mod tests {
         })
         .unwrap_err();
         assert!(failure.contains("differs from the core"), "{failure}");
+    }
+
+    #[test]
+    fn a_stop_a_step_off_is_proved_by_the_roll_at_the_reference_precision() {
+        use golf_sim_base::{Surface, trace::NoProbe};
+        use golf_sim_physics::{
+            facade::standard_air,
+            integrator::{self, Options},
+            plane::{ConstantAir, PlaneGround},
+            samplers::GroundSample,
+            values::Launch,
+        };
+
+        use super::super::reference_precision::{Roll, roll_to_rest};
+
+        let green = GroundSample {
+            surface: Surface::Green,
+            green_speed_m: 3.048,
+            ..GroundSample::default()
+        };
+        let ground = PlaneGround::new(green, Vec3::ZERO);
+        let air = ConstantAir::new(standard_air());
+        let limits = Layer::for_fixture(std::path::Path::new(""), "physics/strokes").unwrap();
+        let radius = t::BALL.radius_m;
+        let roll = |start, precision| {
+            roll_to_rest(
+                &Roll {
+                    ball: &t::BALL,
+                    ground: &ground,
+                    cup: None,
+                    density: golf_sim_physics::air::density(&standard_air()),
+                    viscosity: golf_sim_physics::air::viscosity(&standard_air()),
+                    step_scale: 1.0,
+                    start,
+                },
+                precision,
+            )
+        };
+        let tail = |shot: &Variant| roll_to_rest_of(shot_fields(shot).unwrap()).unwrap();
+        // On a sloped green, with drive along the slope, the double-precision replay is the core's.
+        let slope = 0.03_f64;
+        let sloped = PlaneGround::new(
+            GroundSample {
+                normal: Vec3::new(0.0, fm::cos(slope), fm::sin(slope)),
+                ..green
+            },
+            Vec3::ZERO,
+        );
+        for speed in [-2.5, -1.0, 1.0, 2.5] {
+            let launch = Launch {
+                position: Vec3::new(0.0, radius / fm::cos(slope), 0.0),
+                velocity: Vec3::new(0.0, 0.0, speed),
+                spin: Vec3::new(speed / radius, 0.0, 0.0),
+                ..Launch::default()
+            };
+            let shot = integrator::run(
+                &launch,
+                &t::BALL,
+                &air,
+                &sloped,
+                None,
+                Options::default(),
+                &mut NoProbe,
+            );
+            let (start, rest) = tail(&super::super::shot_snapshot(&shot));
+            let replayed = roll_to_rest(
+                &Roll {
+                    ball: &t::BALL,
+                    ground: &sloped,
+                    cup: None,
+                    density: golf_sim_physics::air::density(&standard_air()),
+                    viscosity: golf_sim_physics::air::viscosity(&standard_air()),
+                    step_scale: 1.0,
+                    start,
+                },
+                Precision::Double,
+            )
+            .unwrap();
+            assert_eq!(replayed.rest, rest, "speed {speed}");
+        }
+        // A putt whose roll, replayed at the reference's precision, stops a step from the core's.
+        let (computed, reference_rest) = (0..400)
+            .find_map(|i| {
+                let speed = 2.0 + 0.005 * Real::from(i);
+                let launch = Launch {
+                    position: Vec3::new(0.0, radius, 0.0),
+                    velocity: Vec3::new(0.0, 0.0, -speed),
+                    spin: Vec3::new(-speed / radius, 0.0, 0.0),
+                    ..Launch::default()
+                };
+                let shot = integrator::run(
+                    &launch,
+                    &t::BALL,
+                    &air,
+                    &ground,
+                    None,
+                    Options::default(),
+                    &mut NoProbe,
+                );
+                let computed = super::super::shot_snapshot(&shot);
+                let (start, rest) = tail(&computed);
+                assert_eq!(roll(start, Precision::Double).unwrap().rest, rest);
+                let replayed = roll(start, Precision::Reference).unwrap().rest;
+                (replayed.time_s != rest.time_s).then_some((computed, replayed))
+            })
+            .expect("a putt whose stop the reference's rounding moves");
+        let recorded = |time_s: Real| {
+            let mut shot = computed.clone();
+            let Variant::Dict(fields) = &mut shot else {
+                unreachable!()
+            };
+            let Some(Variant::Array(events)) = fields.get_mut("events") else {
+                unreachable!()
+            };
+            let Some(Variant::Dict(rest)) = events.items.last_mut() else {
+                unreachable!()
+            };
+            let point = reference_rest.position;
+            *rest.get_mut("time_s").unwrap() = time_s.into();
+            *rest.get_mut("position").unwrap() =
+                vector_variant([point.x, point.y, point.z].map(|x| Real::from(x as f32)));
+            if let Some(Variant::PackedFloat64Array(times)) = fields.get_mut("times") {
+                *times.last_mut().unwrap() = time_s;
+            }
+            shot
+        };
+        let expected = recorded(reference_rest.time_s);
+        let failure = verify_response(&expected, &computed, &limits, 1.0, |_| {
+            Err("no restart".into())
+        })
+        .unwrap_err();
+        assert!(failure.contains("stop"), "{failure}");
+        verify_stop(&expected, &computed, &computed, &limits, roll).unwrap();
+
+        let dt = t::PUTTING_GROUND_DT;
+        let late = recorded(reference_rest.time_s + dt);
+        let failure = verify_stop(&late, &computed, &computed, &limits, roll).unwrap_err();
+        assert!(failure.contains("the reference at"), "{failure}");
+
+        let faster = |start: RollStart, precision| {
+            roll(
+                RollStart {
+                    velocity: start.velocity * (1.0 + 1e-4),
+                    ..start
+                },
+                precision,
+            )
+        };
+        let failure = verify_stop(
+            &expected,
+            &computed,
+            &computed,
+            &limits,
+            |start, precision| match precision {
+                Precision::Double => faster(start, precision),
+                Precision::Reference => roll(start, precision),
+            },
+        )
+        .unwrap_err();
+        assert!(failure.contains("double precision"), "{failure}");
+
+        let mut moved = expected.clone();
+        if let Variant::Dict(fields) = &mut moved
+            && let Some(Variant::PackedVector3Array(points)) = fields.get_mut("positions")
+        {
+            points.values[2][2] += 0.1;
+        }
+        let failure = verify_stop(&moved, &computed, &computed, &limits, roll).unwrap_err();
+        assert!(failure.contains("before the rest"), "{failure}");
     }
 }
