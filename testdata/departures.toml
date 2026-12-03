@@ -380,24 +380,6 @@ change = "physics 0.10.0: cup capture on slopes"
 
 [[trace_departure]]
 fixture = "traces/hole"
-id_sha256 = "21ed79930857b9abeaf5d824eba6c85c4d414eea3618e9b95c8a18da18524e14"
-call = 199
-change = "precision: the reference drops the ball from a spot it keeps in single precision, so the dropped ball and every distance from it differ by less than a single-precision step of the ball's coordinates"
-
-[[trace_departure]]
-fixture = "traces/hole"
-id_sha256 = "5671e017268a3b267ef960f40eb13ec2efae766e8660ff99e478c62eb8b2b433"
-call = 166
-change = "precision: the reference drops the ball from a spot it keeps in single precision, so the dropped ball and every distance from it differ by less than a single-precision step of the ball's coordinates"
-
-[[trace_departure]]
-fixture = "traces/hole"
-id_sha256 = "ab0e0d764d570a7fa248c69964e3910b1cd40d86d8f1b8e5cbb0c860d506693f"
-call = 168
-change = "precision: the reference drops the ball from a spot it keeps in single precision, so the dropped ball and every distance from it differ by less than a single-precision step of the ball's coordinates"
-
-[[trace_departure]]
-fixture = "traces/hole"
 id_sha256 = "29d62f274b8f01053f0270d4683a12497eadb966524172fe4f829a310e514a5a"
 call = 25
 change = "precision: the reference reads the aim point in single precision, and over the aim's length that step turns the aim by more than eight steps of its own size"

@@ -207,16 +207,13 @@ impl Hole {
 
     pub(super) fn apply(&mut self, mut entry: Entry, commit: Commit) -> Result<Step, Refusal> {
         let _span = log::hole(self.record.setup.hole as u32).entered();
-        let stroke = match &mut entry {
-            Entry::Stroke(stroke) => Some(self.apply_stroke(stroke, commit)?),
-            Entry::Decision(decision) => {
-                self.apply_decision(decision, commit == Commit::Replay)?;
-                None
-            }
+        let (stroke, dropped) = match &mut entry {
+            Entry::Stroke(stroke) => (Some(self.apply_stroke(stroke, commit)?), None),
+            Entry::Decision(decision) => (None, self.apply_decision(decision, commit)?),
         };
         self.record.entries.push(entry);
         self.arrive();
-        Ok(Step { stroke })
+        Ok(Step { stroke, dropped })
     }
 
     fn apply_stroke(
@@ -379,7 +376,13 @@ impl Hole {
         }
     }
 
-    fn apply_decision(&mut self, entry: &mut DecisionEntry, replay: bool) -> Result<(), Refusal> {
+    /// Applies a decision and returns where a dropped ball came to rest as simulated.
+    fn apply_decision(
+        &mut self,
+        entry: &mut DecisionEntry,
+        commit: Commit,
+    ) -> Result<Option<Vec3>, Refusal> {
+        let replay = commit == Commit::Replay;
         let world = self.world_at(self.clock_s);
         let legal = world.legal().expect("course world");
         let option = relief_option(entry.option)
@@ -398,6 +401,7 @@ impl Hole {
             first: None,
             rest: None,
         };
+        let mut simulated = None;
         let step = match entry.kind {
             DecisionKind::GoForward => {
                 let area = self.relief_area(ReliefOption::StrokeAndDistance, &world);
@@ -419,6 +423,12 @@ impl Hole {
                     ));
                 }
                 drop = stroke::drop(entry.point, KNEE_HEIGHT_M, &world, &mut NoProbe);
+                simulated = drop.rest;
+                if let Commit::Seeded { rest } = commit
+                    && drop.rest.is_some()
+                {
+                    drop.rest = Some(rest);
+                }
                 relief::after_drop(&self.rules, &drop, legal, &mut NoProbe)
             }
             DecisionKind::Place => relief::place(&self.rules, entry.point, &mut NoProbe),
@@ -491,7 +501,7 @@ impl Hole {
             self.rest_lie = lie;
         }
         self.follow(step);
-        Ok(())
+        Ok(simulated)
     }
 
     pub(crate) fn relief_area(&self, option: ReliefOption, world: &World<'_>) -> ReliefArea {

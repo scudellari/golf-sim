@@ -39,6 +39,8 @@ use crate::{
 #[derive(Debug)]
 pub struct Step {
     pub stroke: Option<StrokeResult>,
+    /// Where a ball dropped in this step came to rest as simulated, before any seed.
+    pub dropped: Option<Vec3>,
 }
 
 #[derive(Clone, Debug)]
@@ -311,6 +313,16 @@ impl Hole {
         rest: Vec3,
     ) -> Result<Step, prompt::ActionRefusal> {
         let action = Action::Stroke(choice);
+        self.check_action_prompt(&action)?;
+        let entry = self.resolve(action)?;
+        Ok(self.apply(entry, Commit::Seeded { rest })?)
+    }
+
+    /// Drop at `spot` as [`Hole::act`] does, but continue the hole from `rest` when the dropped
+    /// ball comes to rest, as [`Hole::act_seeded`] continues a stroke. The step's `dropped` keeps
+    /// the simulated rest. The record keeps the seeded rest, so [`Hole::resume`] refuses it.
+    pub fn drop_seeded(&mut self, spot: Vec3, rest: Vec3) -> Result<Step, prompt::ActionRefusal> {
+        let action = Action::Drop(spot);
         self.check_action_prompt(&action)?;
         let entry = self.resolve(action)?;
         Ok(self.apply(entry, Commit::Seeded { rest })?)

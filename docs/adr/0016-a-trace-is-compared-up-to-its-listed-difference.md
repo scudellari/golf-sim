@@ -1,6 +1,6 @@
 # 0016. A trace is compared up to its listed difference
 
-- Status: Accepted
+- Status: Accepted, amended by 0017
 - Date: 2026-12-02
 
 ## Context

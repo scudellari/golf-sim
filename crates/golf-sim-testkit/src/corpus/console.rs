@@ -6,14 +6,14 @@
 //! hole's numbers and card, the playback, the last stroke's report, and at a ruling the cursor,
 //! the relief menu and the drop being placed. At address and in the
 //! swing it is also the setup, the aim, the stance, the caddie's plan on its way and the meter.
-//! Each stroke continues from the rest the reference's next address shows (ADR 0009), so a
-//! stroke's small drift does not move the next address.
+//! Each stroke and each drop continues from the rest the reference's next address shows (ADR
+//! 0009), so a stroke's or a drop's small drift does not move the next address.
 
 use std::sync::Arc;
 
 use golf_sim::{
     console::{
-        Console, Event, PreviewJob,
+        Console, Event, EventKind, PreviewJob,
         command::Command,
         view::{AddressView, ConsoleView, HudView, Phase, ReliefView},
         watch::PlaybackView,
@@ -93,6 +93,7 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
         _ => return Err("output.calls: expected array".into()),
     };
     let seeds = rests_after_strokes(calls)?;
+    console.seed_drops(rests_after_drops(calls)?);
     let mut expected = Vec::new();
     let mut actual = Vec::new();
     let mut strokes = 0;
@@ -133,7 +134,7 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
                 } else {
                     console.take_stroke()
                 };
-                let mut rests = None;
+                let mut rests = console.take_seeded_drop();
                 if let Some(job) = job {
                     let (more, rest) = finish(&mut console, job, &seeds, &mut strokes)?;
                     events.extend(more);
@@ -142,7 +143,8 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
                 let reference = reference_events(result, &path)?;
                 let ours = events_value(&events);
                 match rests {
-                    // The rest's plan position, as physics/strokes compares a whole stroke.
+                    // The rest's plan position, as physics/strokes compares a whole stroke. A
+                    // seeded drop compares its simulated rest the same way.
                     Some((seed, simulated)) => (
                         object([("events", reference), ("rest", vec2(seed.x, seed.z))]),
                         object([("events", ours), ("rest", vec2(simulated.x, simulated.z))]),
@@ -218,6 +220,53 @@ fn finish(
         .playback
         .rest_position;
     Ok((events, Some((seed, simulated))))
+}
+
+/// For each drop in order, the ball's centre where it came to rest: from the address that follows
+/// it, or none when a ruling follows, as after a drop that must be dropped again. A drop is a
+/// command that changes the record while the reference shows the drop's spots.
+fn rests_after_drops(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
+    let mut rests = Vec::new();
+    let mut spots_shown = false;
+    let mut dropped = false;
+    for call in calls {
+        let Some(call) = call.as_dict() else { continue };
+        let name = call
+            .get("call")
+            .and_then(Variant::as_str)
+            .unwrap_or_default();
+        let result = call.get("result").unwrap_or(&Variant::Nil);
+        if name == "handle" && spots_shown {
+            let record_changed = Variant::from(EventKind::RecordChanged as i64);
+            if matches!(result, Variant::Array(events) if events.items.iter().any(|event| {
+                event.as_dict().and_then(|event| event.get("kind")) == Some(&record_changed)
+            })) {
+                // A second drop with no view between leaves the first one unseeded.
+                if dropped {
+                    rests.push(None);
+                }
+                dropped = true;
+            }
+        } else if name == "view"
+            && let Some(view) = result.as_dict()
+        {
+            let phase = view.get("phase");
+            if dropped {
+                rests.push(if phase == Some(&Variant::from(0_i64)) {
+                    let radius = real(view, "ball_radius_m", "view")?;
+                    Some(vector3(view.get("ball_position"))? + Vec3::new(0.0, radius, 0.0))
+                } else {
+                    None
+                });
+                dropped = false;
+            }
+            spots_shown = phase == Some(&Variant::from(3_i64))
+                && matches!(dict(view, "hole_view")?.get("relief"), Some(Variant::Dict(relief))
+                    if matches!(relief.get("spots"),
+                        Some(Variant::PackedVector3Array(spots)) if !spots.values.is_empty()));
+        }
+    }
+    Ok(rests)
 }
 
 /// For each stroke in order, the ball's centre where it came to rest: from the next address, or
@@ -1105,4 +1154,83 @@ pub(super) fn object_dict<'a>(fields: impl IntoIterator<Item = (&'a str, Variant
             .map(|(key, value)| (key.into(), value))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(phase: i64, spots: usize, ball_x: Real) -> Variant {
+        let spots = Variant::PackedVector3Array(Components {
+            values: vec![[0.0; 3]; spots],
+            width: FloatWidth::Single,
+        });
+        object([
+            ("call", "view".into()),
+            (
+                "result",
+                object([
+                    ("phase", phase.into()),
+                    ("ball_radius_m", 0.02.into()),
+                    (
+                        "ball_position",
+                        Variant::Vector3(Components {
+                            values: [ball_x, 0.0, 0.0],
+                            width: FloatWidth::Single,
+                        }),
+                    ),
+                    (
+                        "hole_view",
+                        object([("relief", object([("spots", spots)]))]),
+                    ),
+                ]),
+            ),
+        ])
+    }
+
+    fn handle(record_changed: bool) -> Variant {
+        let kind = if record_changed {
+            EventKind::RecordChanged
+        } else {
+            EventKind::Message
+        };
+        object([
+            ("call", "handle".into()),
+            (
+                "result",
+                Variant::Array(Array::new(vec![object([("kind", (kind as i64).into())])])),
+            ),
+        ])
+    }
+
+    #[test]
+    fn each_drop_takes_the_rest_its_next_address_shows() {
+        let calls = [
+            // A drop refused, then a drop that must be dropped again, then one that stays.
+            view(3, 7, 0.0),
+            handle(false),
+            view(3, 7, 0.0),
+            handle(true),
+            view(3, 7, 0.0),
+            handle(true),
+            view(0, 0, 4.0),
+            // Two drops with no view between them, and a relief choice with no spots shown.
+            view(3, 0, 0.0),
+            handle(true),
+            view(3, 5, 0.0),
+            handle(true),
+            handle(true),
+            view(0, 0, 9.0),
+        ];
+        let rests = rests_after_drops(&calls).unwrap();
+        assert_eq!(
+            rests,
+            [
+                None,
+                Some(Vec3::new(4.0, 0.02, 0.0)),
+                None,
+                Some(Vec3::new(9.0, 0.02, 0.0)),
+            ]
+        );
+    }
 }

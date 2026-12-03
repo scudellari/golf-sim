@@ -347,3 +347,39 @@ fn an_unplayable_ball_is_dropped_through_the_relief_menu() {
         "the ball is played from where it was dropped"
     );
 }
+
+#[test]
+fn a_seeded_drop_continues_from_the_given_rest() {
+    let mut console = console(Mode::Tour);
+    press(&mut console, 1_000_000);
+    press(&mut console, 1_900_000);
+    let ring = console.view(1_900_000).meter.unwrap().ring_s;
+    let impact = 1_900_000 + (ring * 1e6).round() as i64;
+    press(&mut console, impact);
+    let mut now = impact + 20_000;
+    console.handle(Command::new(now, Input::Skip)).unwrap();
+    console.handle(Command::new(now, Input::Relief)).unwrap();
+    let last_option = Input::AimStep {
+        steps: -1,
+        big: false,
+    };
+    console.handle(Command::new(now, last_option)).unwrap();
+    now += 20_000;
+    console.handle(Command::new(now, Input::Skip)).unwrap();
+    let relief = console
+        .view(now)
+        .hole
+        .relief
+        .expect("a drop offers its spots");
+    let rest = relief.spots[relief.selected] + Vec3::new(0.4, 0.0, -0.3);
+    console.seed_drops([Some(rest)]);
+    now += 20_000;
+    console.handle(Command::new(now, Input::Skip)).unwrap();
+    let after = console.view(now);
+    assert_eq!(after.phase, Phase::Address);
+    assert_eq!(
+        [after.ball_position.x, after.ball_position.z],
+        [rest.x, rest.z],
+        "the ball is played from the seeded rest"
+    );
+}

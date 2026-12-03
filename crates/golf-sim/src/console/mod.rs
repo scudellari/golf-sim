@@ -13,6 +13,8 @@ pub mod swing;
 pub mod view;
 pub mod watch;
 
+use std::collections::VecDeque;
+
 use golf_sim_base::{ClubId, PromptKind, Real, Surface, Vec2, Vec3, num::wrapf};
 use golf_sim_conditions::lies::{BallLie, Sit};
 use golf_sim_stroke::{
@@ -121,6 +123,10 @@ pub struct Console {
     /// The club and setup the stock carry was last read for, and the carry.
     stock: Option<StockCarry>,
     decide: hole::Decide,
+    /// Where each next drop's ball comes to rest, in order, when a check seeds it (ADR 0017).
+    drop_rests: VecDeque<Option<Vec3>>,
+    /// The last seeded drop's seed and its simulated rest, until a check takes them.
+    seeded_drop: Option<(Vec3, Vec3)>,
 }
 
 /// The stock carry of a club and setup. It reads nothing of the world, so it changes only with
@@ -174,6 +180,8 @@ impl Console {
             shown: None,
             stock: None,
             decide: hole::Decide::default(),
+            drop_rests: VecDeque::new(),
+            seeded_drop: None,
         };
         console.begin(NOT_STARTED, true);
         console
@@ -194,6 +202,18 @@ impl Console {
     /// console stays in the swing.
     pub fn defer_strokes(&mut self, on: bool) {
         self.strokes.defer_strokes(on);
+    }
+
+    /// Continues the hole after each next drop from the given rest, in order, as
+    /// `finish_stroke_from` does after a stroke. A `None` leaves that drop where it comes to rest.
+    pub fn seed_drops(&mut self, rests: impl IntoIterator<Item = Option<Vec3>>) {
+        self.drop_rests = rests.into_iter().collect();
+    }
+
+    /// The seed and the simulated rest of a seeded drop since the last call, which a check
+    /// compares as `finish_stroke_from`'s caller compares a stroke's.
+    pub fn take_seeded_drop(&mut self) -> Option<(Vec3, Vec3)> {
+        self.seeded_drop.take()
     }
 
     /// How long a ball that is not holed rests on screen before the next address. Never less than

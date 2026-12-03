@@ -251,10 +251,25 @@ impl Console {
         }
         // A decision the rules refuse, such as relief with no ground to drop on, is said to the
         // player and changes nothing.
-        match self.hole.act(action) {
+        let dropping = matches!(action, Action::Drop(_));
+        let seed = self
+            .drop_rests
+            .front()
+            .copied()
+            .flatten()
+            .filter(|_| dropping);
+        let step = match (&action, seed) {
+            (&Action::Drop(spot), Some(rest)) => self.hole.drop_seeded(spot, rest),
+            _ => self.hole.act(action),
+        };
+        let step = match step {
             Err(ActionRefusal::Rules(_)) => return Ok(vec![Event::new(EventKind::Message, now)]),
             step => step?,
         };
+        if dropping {
+            self.drop_rests.pop_front();
+            self.seeded_drop = seed.zip(step.dropped);
+        }
         self.decide.menu = None;
         self.shown = None;
         let mut events = self.begin(now, false);

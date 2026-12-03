@@ -1,6 +1,6 @@
 # 0009. Each recorded stroke is checked from its recorded rest
 
-- Status: Accepted
+- Status: Accepted, amended by 0017
 - Date: 2026-11-30
 
 ## Context
