@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (2026-12-02)
+
+The console plays a hole and the range for a person, headless. Recorded sessions of the earlier implementation replay through it call by call, on the test courses and on a consumer's real courses.
+
+- **The console.** `Console` builds the address and the swing, plays and watches the stroke, and shows the HUD's numbers, the hole's numbers and card, and the last stroke's report. It answers the hole's rulings with the relief menu, the cursor and the drop. The range plays on the same stroke loop (ADR 0015).
+- **The caddie's shot plan.** The caddie reads the lie, gives a line of advice and keeps a yardage chart. He plans each stroke through the physics at every level: lay-ups, the aim off for a crosswind, the flyer from the rough, and splash shots and hack-outs from sand and heavy grass. The hole takes up his plan when the player arrives (ADR 0013).
+- **Play.** A full swing goes along the ground at the ball and splashes out of sand. Putts use a tempo meter, the full-swing meter is sized as the earlier implementation's, and the hole follows its pitch marks and divot fills.
+- **Batch players.** Sweeps play with batch players, kept separate from the calibration hands (ADR 0014).
+- **`golf corpus`.** `traces/hole` and `traces/range` replay recorded sessions. A `[[trace_departure]]` rule compares a listed trace up to its first difference (ADR 0016). A stroke's first event is proven by replay at the earlier implementation's precision (ADR 0011), a plan's stroke is proven at its rest (ADR 0012), and a measured miss is pinned at golf-sim's own value (ADR 0010).
+- **Reference fixtures.** Recorded again for sand play, the zone fix, one pitch mark a shot, the flyer plan and green landing.
+
 ## 0.2.3 (2026-11-30)
 
 - **Physics 0.15.0: spin decays at a constant rate in flight.** Spin falls by 0.0278 per second, plus a canopy's loss, in place of a rate that grew with airspeed. The lift and drag law is unchanged. The physics reports each green landing's rollout and landing spin.
