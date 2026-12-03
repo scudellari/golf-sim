@@ -23,6 +23,7 @@ use super::{
 
 mod advice;
 mod observe;
+mod playback;
 mod records;
 
 pub use observe::check_last_stroke;

@@ -2,7 +2,6 @@ pub(super) mod contact;
 mod facade;
 pub(super) mod flight;
 pub mod impact;
-pub(crate) mod models;
 pub(crate) mod playback;
 pub(crate) mod reference_precision;
 mod trajectory;

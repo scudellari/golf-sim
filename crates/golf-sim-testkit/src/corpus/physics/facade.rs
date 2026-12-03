@@ -2,7 +2,7 @@ use golf_sim_base::{
     ClubId, Real, Surface, Vec2, Vec3,
     digest::object,
     fm,
-    trace::{NoProbe, Probe},
+    trace::NoProbe,
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
 use golf_sim_course::{
@@ -924,16 +924,14 @@ pub(in crate::corpus) fn replay_first_event(
 pub(in crate::corpus) fn replay(
     case: &Dict,
     course: Option<&Course>,
-    probe: &mut impl Probe,
     drift: bool,
 ) -> Result<Variant, String> {
-    replay_with_launch(case, course, probe, drift, None)
+    replay_with_launch(case, course, drift, None)
 }
 
 pub(in crate::corpus) fn replay_with_launch(
     case: &Dict,
     course: Option<&Course>,
-    probe: &mut impl Probe,
     drift: bool,
     recorded: Option<&Launch>,
 ) -> Result<Variant, String> {
@@ -982,7 +980,7 @@ pub(in crate::corpus) fn replay_with_launch(
                 "strike" => {
                     let request = read::input_at(input, "request", request)?;
                     let mut actual =
-                        launch_snapshot(sim::strike(&request, &conditions, &*ground, probe));
+                        launch_snapshot(sim::strike(&request, &conditions, &*ground, &mut NoProbe));
                     if let Variant::Dict(output) = &mut actual {
                         super::impact::compare_launch_rounding(
                             case,
@@ -1007,11 +1005,15 @@ pub(in crate::corpus) fn replay_with_launch(
                             &*ground,
                             request.cup,
                             playback,
-                            probe,
+                            &mut NoProbe,
                         ),
-                        None => {
-                            sim::simulate_shot(&request, &conditions, &*ground, playback, probe)
-                        }
+                        None => sim::simulate_shot(
+                            &request,
+                            &conditions,
+                            &*ground,
+                            playback,
+                            &mut NoProbe,
+                        ),
                     };
                     let context = super::trajectory::FlightContext {
                         ball: &request.ball,
@@ -1048,7 +1050,7 @@ pub(in crate::corpus) fn replay_with_launch(
                         &*ground,
                         read::input_at(input, "cup", cup)?,
                         flag("playback")?,
-                        probe,
+                        &mut NoProbe,
                     );
                     let context = super::trajectory::FlightContext {
                         ball: &ball,
@@ -1066,7 +1068,7 @@ pub(in crate::corpus) fn replay_with_launch(
                     &conditions,
                     &*ground,
                     flag("playback")?,
-                    probe,
+                    &mut NoProbe,
                 )),
                 "carry_to_height" => {
                     let launch = recorded_launch("launch")?;
@@ -1101,10 +1103,8 @@ pub(in crate::corpus) fn replay_with_launch(
 pub(in crate::corpus) fn strokes(
     case: &Dict,
     course: Option<&Course>,
-    versions: super::models::Versions,
     drift: bool,
-) -> Result<crate::tolerance::CaseOutcome, String> {
-    use golf_sim_base::variant;
+) -> Result<Variant, String> {
     use golf_sim_physics::integrator::{self, Options};
 
     let input = read::dict_at(case, "input")?;
@@ -1135,8 +1135,7 @@ pub(in crate::corpus) fn strokes(
                     )
                 },
                 drift,
-            )?
-            .into())
+            )?)
         }
         "shot_integrator.run" => {
             let cup = read::input_at(input, "cup", cup)?;
@@ -1155,25 +1154,14 @@ pub(in crate::corpus) fn strokes(
                 options,
                 &mut NoProbe,
             );
-            let output = shot_snapshot(&result);
-            versions.run(|probe| {
-                let traced =
-                    integrator::run(&launch, &ball, &conditions, &*ground, cup, options, probe);
-                if variant::encode(&output).map_err(|error| error.to_string())?
-                    != variant::encode(&shot_snapshot(&traced))
-                        .map_err(|error| error.to_string())?
-                {
-                    return Err("probe changed the integrator output".into());
-                }
-                let context = super::trajectory::FlightContext {
-                    ball: &ball,
-                    air: &conditions,
-                    ground: &*ground,
-                    t0: options.time_s,
-                    dt: golf_sim_physics::tunables::FLIGHT_DT * options.step_scale,
-                };
-                compare_trajectory(case, &result, context, drift)
-            })
+            let context = super::trajectory::FlightContext {
+                ball: &ball,
+                air: &conditions,
+                ground: &*ground,
+                t0: options.time_s,
+                dt: golf_sim_physics::tunables::FLIGHT_DT * options.step_scale,
+            };
+            compare_trajectory(case, &result, context, drift)
         }
         call => Err(format!("unknown integrator call {call:?}")),
     }

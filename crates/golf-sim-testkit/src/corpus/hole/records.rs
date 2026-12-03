@@ -33,10 +33,10 @@ use golf_sim_stroke::{
 use crate::{
     corpus::{
         FixtureRun, Result,
-        physics::{
-            models::{compare_playback, unclassified, validate_recorded_playback, visit_fields},
-            shot_snapshot,
+        hole::playback::{
+            compare_playback, unclassified, validate_recorded_playback, visit_fields,
         },
+        physics::shot_snapshot,
         projection::{Projected, rows},
         rules::{self, PROMPTS},
     },

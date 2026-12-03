@@ -19,7 +19,7 @@ use crate::{
     tolerance::{CaseOutcome, FieldDeparture, FieldDepartureRule},
 };
 
-pub(super) type Version = (u32, u32, u32);
+type Version = (u32, u32, u32);
 
 pub(super) fn version(text: &str) -> Option<Version> {
     let (major, rest) = text.split_once('.')?;
@@ -31,7 +31,7 @@ pub(super) fn version(text: &str) -> Option<Version> {
     ))
 }
 
-pub(super) fn recorded_tunables(header: &Dict) -> Option<&str> {
+fn recorded_tunables(header: &Dict) -> Option<&str> {
     super::super::child(header, "oracle")
         .and_then(|oracle| super::super::child(oracle, "versions"))
         .and_then(|versions| versions.get("tunables.VERSION"))

@@ -148,7 +148,6 @@ pub struct FixtureRun {
     header: Dict,
     query_checks: course::QueryChecks,
     scratch: Option<generated::WithDepartures>,
-    stroke_models: physics::models::Versions,
     impact_base_read_only: bool,
     precision_departures: Vec<PrecisionDepartureRule>,
     stroke_limits: Option<tolerance::Layer>,
@@ -214,7 +213,6 @@ impl FixtureRun {
                 )
             })
             .transpose()?;
-        let stroke_models = physics::models::Versions::for_fixture(&header);
         let impact_base_read_only = physics::impact::base_read_only(&header);
         let stroke_limits = matches!(
             runner,
@@ -244,7 +242,6 @@ impl FixtureRun {
             query_checks: course::QueryChecks::default(),
             scratch,
             tunable_departures,
-            stroke_models,
             impact_base_read_only,
             precision_departures,
             stroke_limits,
@@ -627,7 +624,7 @@ impl FixtureRun {
                 physics::impact::compare(case, course, self.impact_base_read_only, drift)?
             }
             Runner::PhysicsFacade | Runner::PhysicsStrokes | Runner::StrokeFacade => {
-                return self.stroke_outcome(case, course, drift);
+                self.stroke_outcome(case, course, drift)?
             }
             Runner::WorldConstant => world::replay(case, course, shared_ground)?,
             Runner::StrokeDelivery => stroke::delivery::run(case)?,
@@ -659,19 +656,18 @@ impl FixtureRun {
     ) -> Result<CaseOutcome> {
         let outcome = self.stroke_outcome(case, course, false);
         let outside = match &outcome {
-            Ok(CaseOutcome::Compared { actual, .. }) => self
+            Ok(actual) => self
                 .stroke_limits
                 .as_ref()
                 .ok_or("missing stroke tolerances")?
                 .case_differs(case, actual, &self.layer)?,
             Err(_) => true,
-            _ => false,
         };
         if outside && let Ok(Some(proof)) = self.prove_precision(case, course, call, false) {
             scan.insert(call.name, proof.threshold, projection::id(case));
             return Ok(proof.outcome());
         }
-        outcome
+        outcome.map(Into::into)
     }
 
     fn precision_rule(&self, case: &Dict) -> Option<&PrecisionDepartureRule> {
@@ -684,22 +680,14 @@ impl FixtureRun {
             .find(|rule| rule.ids_sha256.contains(&digest))
     }
 
-    fn stroke_outcome(
-        &self,
-        case: &Dict,
-        course: Option<&Course>,
-        drift: bool,
-    ) -> Result<CaseOutcome> {
+    fn stroke_outcome(&self, case: &Dict, course: Option<&Course>, drift: bool) -> Result<Variant> {
         Ok(match self.runner {
-            Runner::PhysicsStrokes => physics::strokes(case, course, self.stroke_models, drift)?,
-            Runner::PhysicsFacade => self
-                .stroke_models
-                .run(|probe| physics::facade(case, course, probe, drift))?,
-            Runner::StrokeFacade => stroke::facade_with_model(
+            Runner::PhysicsStrokes => physics::strokes(case, course, drift)?,
+            Runner::PhysicsFacade => physics::facade(case, course, drift)?,
+            Runner::StrokeFacade => stroke::facade_with_limits(
                 case,
                 course,
                 drift,
-                self.stroke_models,
                 self.stroke_limits
                     .as_ref()
                     .ok_or("missing stroke tolerances")?,
@@ -719,12 +707,7 @@ impl FixtureRun {
             return self.prove_recorded_launch(case, course, drift).map(Some);
         }
         let raw = self.stroke_outcome(case, course, true)?;
-        let compared = self.stroke_outcome(case, course, false);
-        let CaseOutcome::Compared { actual: raw, .. } = raw else {
-            return Err(
-                "precision departure requires a stroke without a changed model response".into(),
-            );
-        };
+        let actual = self.stroke_outcome(case, course, false)?;
         let step_scale = if self.runner == Runner::PhysicsStrokes {
             match child(case, "input").and_then(|input| input.get("step_scale")) {
                 Some(Variant::Float(value)) => value.value(),
@@ -733,11 +716,6 @@ impl FixtureRun {
             }
         } else {
             1.0
-        };
-        let CaseOutcome::Compared { actual, .. } = compared? else {
-            return Err(
-                "precision departure requires a stroke without a changed model response".into(),
-            );
         };
         let expected = case.get("output").ok_or("missing stroke output")?;
         let rounding = physics::playback::check_initial_rounding(expected, &raw, |precision| {
@@ -776,9 +754,7 @@ impl FixtureRun {
         course: Option<&Course>,
         drift: bool,
     ) -> Result<Proof> {
-        let CaseOutcome::Compared { actual, .. } = self.stroke_outcome(case, course, true)? else {
-            return Err("recorded-launch departure requires an unchanged strike model".into());
-        };
+        let actual = self.stroke_outcome(case, course, true)?;
         let limits = self
             .stroke_limits
             .as_ref()
@@ -794,26 +770,14 @@ impl FixtureRun {
             .and_then(|shot| child(shot, "launch"))
             .map(physics::recorded_launch)
             .ok_or("missing recorded launch")??;
-        let compared = |outcome| match outcome {
-            CaseOutcome::Compared { actual, .. } => Ok(actual),
-            _ => Err("recorded-launch replay reached a changed model response".into()),
-        };
         let replay = |checkpoint| match self.runner {
             Runner::PhysicsFacade => match checkpoint {
-                None => compared(self.stroke_models.run(|probe| {
-                    physics::facade_with_launch(case, course, probe, false, Some(&launch))
-                })?),
+                None => physics::facade_with_launch(case, course, false, Some(&launch)),
                 Some(checkpoint) => {
                     physics::replay_checkpoint(case, course, Some(&launch), checkpoint)
                 }
             },
-            Runner::StrokeFacade => compared(stroke::replay_from_launch(
-                case,
-                course,
-                self.stroke_models,
-                &launch,
-                checkpoint,
-            )?),
+            Runner::StrokeFacade => stroke::replay_from_launch(case, course, &launch, checkpoint),
             _ => Err("expected a delivered shot runner".into()),
         };
         let replayed =

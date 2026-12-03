@@ -4,7 +4,7 @@ use golf_sim_base::{
     Real, Seed, Vec2, Vec3,
     digest::object,
     fm,
-    trace::{NoProbe, Probe},
+    trace::NoProbe,
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
 use golf_sim_conditions::{lies::BallLie, world::World};
@@ -277,7 +277,7 @@ fn lie_snapshot(lie: BallLie) -> Variant {
     }
 }
 
-fn replay(case: &Dict, world: &World<'_>, probe: &mut impl Probe) -> Result<Variant, String> {
+fn replay(case: &Dict, world: &World<'_>) -> Result<Variant, String> {
     let args = read::dict_at(case, "input")?;
     let call = read::text_at(case, "call")?;
     Ok(match call {
@@ -321,7 +321,9 @@ fn replay(case: &Dict, world: &World<'_>, probe: &mut impl Probe) -> Result<Vari
                 "stroke.launch" => {
                     launch_snapshot(stroke::launch(&input, execution()?, world, &mut NoProbe))
                 }
-                "stroke.play" => stroke_snapshot(&stroke::play(&input, execution()?, world, probe)),
+                "stroke.play" => {
+                    stroke_snapshot(&stroke::play(&input, execution()?, world, &mut NoProbe))
+                }
                 "stroke.preview" => {
                     let target = read::input_at(args, "target", read::vec3)?;
                     let stock = read::input_at(args, "stock_address", |value| {
@@ -721,7 +723,6 @@ fn check_derived_fields(
     world: &World<'_>,
     actual: &mut Variant,
     drift: bool,
-    model_departure: bool,
 ) -> Result<(), String> {
     let mut checks = DerivedChecks {
         id: read::text_at(case, "id")?,
@@ -747,16 +748,14 @@ fn check_derived_fields(
         }
         "stroke.play" => {
             let expected_shot = read::dict_at(expected, "playback")?;
-            if !model_departure {
-                let mut outcome = std::mem::replace(slot(actual, "outcome")?, Variant::Nil);
-                checks.outcome(
-                    read::dict_at(expected, "outcome")?,
-                    dict_mut(&mut outcome).map_err(|error| in_computed(error.within("outcome")))?,
-                    expected_shot,
-                    read::dict_at(actual, "playback").map_err(in_computed)?,
-                )?;
-                *slot(actual, "outcome")? = outcome;
-            }
+            let mut outcome = std::mem::replace(slot(actual, "outcome")?, Variant::Nil);
+            checks.outcome(
+                read::dict_at(expected, "outcome")?,
+                dict_mut(&mut outcome).map_err(|error| in_computed(error.within("outcome")))?,
+                expected_shot,
+                read::dict_at(actual, "playback").map_err(in_computed)?,
+            )?;
+            *slot(actual, "outcome")? = outcome;
             let input = recorded_input(args)?;
             let request = impact_request(&input, recorded_execution(args)?, true);
             let playback = dict_mut(slot(actual, "playback")?)
@@ -811,108 +810,83 @@ pub(in crate::corpus) fn run(
     drift: bool,
 ) -> Result<Variant, String> {
     let world = recorded_world(read::dict_at(case, "input")?, course)?;
-    let mut actual = replay(case, &world, &mut NoProbe)?;
-    check_derived_fields(case, &world, &mut actual, drift, false)?;
+    let mut actual = replay(case, &world)?;
+    check_derived_fields(case, &world, &mut actual, drift)?;
     Ok(actual)
 }
 
-pub(in crate::corpus) fn run_with_model(
+pub(in crate::corpus) fn run_with_limits(
     case: &Dict,
     course: Option<&Course>,
     drift: bool,
-    versions: crate::corpus::physics::models::Versions,
     limits: &crate::tolerance::Layer,
-) -> Result<crate::tolerance::CaseOutcome, String> {
-    use crate::tolerance::CaseOutcome;
-
-    let call = read::text_at(case, "call")?;
-    let preview = call == "stroke.preview";
-    if call != "stroke.play" && !preview {
-        return run(case, course, drift).map(Into::into);
+) -> Result<Variant, String> {
+    if read::text_at(case, "call")? != "stroke.preview" {
+        return run(case, course, drift);
     }
     let world = recorded_world(read::dict_at(case, "input")?, course)?;
-    if preview {
-        let actual = replay(case, &world, &mut NoProbe)?;
-        return super::preview::compare(case, &world, limits, actual, drift).map(Into::into);
-    }
-    let mut outcome = versions.run(|probe| replay(case, &world, probe))?;
-    let (actual, model_departure) = match &mut outcome {
-        CaseOutcome::Compared { actual, .. } => (actual, false),
-        CaseOutcome::ModelDeparture { actual, .. } => (actual, true),
-        _ => return Err("a model replay produced neither a comparison nor a departure".into()),
-    };
-    check_derived_fields(case, &world, actual, drift, model_departure)?;
-    Ok(outcome)
+    let actual = replay(case, &world)?;
+    super::preview::compare(case, &world, limits, actual, drift)
 }
 
 pub(in crate::corpus) fn replay_from_launch(
     case: &Dict,
     course: Option<&Course>,
-    versions: crate::corpus::physics::models::Versions,
     launch: &Launch,
     checkpoint: Option<Checkpoint>,
-) -> Result<crate::tolerance::CaseOutcome, String> {
-    use crate::tolerance::CaseOutcome;
-
+) -> Result<Variant, String> {
     let args = read::dict_at(case, "input")?;
     let world = recorded_world(args, course)?;
     let input = recorded_input(args)?;
     let execution = recorded_execution(args)?;
-    let mut outcome = versions.run(|probe| {
-        let result = stroke::play_with_simulation(
-            &input,
-            execution,
-            &world,
-            probe,
-            |request, air, ground, probe| match checkpoint {
-                Some(checkpoint) => integrator::run_with_checkpoint(
-                    launch,
-                    &request.ball,
-                    air,
-                    ground,
-                    request.cup,
-                    Options {
-                        time_s: request.time_s,
-                        ..Options::default()
-                    },
-                    checkpoint,
-                ),
-                None => Some(sim::simulate_launch(
-                    launch,
-                    &request.ball,
-                    request.time_s,
-                    air,
-                    ground,
-                    request.cup,
-                    true,
-                    probe,
-                )),
-            },
-        )
-        .ok_or("checkpoint unavailable in the core replay")?;
-        Ok(stroke_snapshot(&result))
-    })?;
-    if let CaseOutcome::Compared { actual, .. } = &mut outcome {
-        let mut checks = DerivedChecks {
-            id: read::text_at(case, "id")?,
-            drift: false,
-            failure: None,
-        };
-        let expected = read::dict_at(case, "output")?;
-        let actual = dict_mut(actual).map_err(in_computed)?;
-        let mut interpreted = std::mem::replace(slot(actual, "outcome")?, Variant::Nil);
-        checks.outcome(
-            read::dict_at(expected, "outcome")?,
-            dict_mut(&mut interpreted).map_err(|error| in_computed(error.within("outcome")))?,
-            read::dict_at(expected, "playback")?,
-            read::dict_at(actual, "playback").map_err(in_computed)?,
-        )?;
-        *slot(actual, "outcome")? = interpreted;
-        if let Some(failure) = checks.failure {
-            return Err(failure);
-        }
-    }
-    Ok(outcome)
+    let result = stroke::play_with_simulation(
+        &input,
+        execution,
+        &world,
+        &mut NoProbe,
+        |request, air, ground, probe| match checkpoint {
+            Some(checkpoint) => integrator::run_with_checkpoint(
+                launch,
+                &request.ball,
+                air,
+                ground,
+                request.cup,
+                Options {
+                    time_s: request.time_s,
+                    ..Options::default()
+                },
+                checkpoint,
+            ),
+            None => Some(sim::simulate_launch(
+                launch,
+                &request.ball,
+                request.time_s,
+                air,
+                ground,
+                request.cup,
+                true,
+                probe,
+            )),
+        },
+    )
+    .ok_or("checkpoint unavailable in the core replay")?;
+    let mut actual = stroke_snapshot(&result);
+    let mut checks = DerivedChecks {
+        id: read::text_at(case, "id")?,
+        drift: false,
+        failure: None,
+    };
+    let expected = read::dict_at(case, "output")?;
+    let fields = dict_mut(&mut actual).map_err(in_computed)?;
+    let mut interpreted = std::mem::replace(slot(fields, "outcome")?, Variant::Nil);
+    checks.outcome(
+        read::dict_at(expected, "outcome")?,
+        dict_mut(&mut interpreted).map_err(|error| in_computed(error.within("outcome")))?,
+        read::dict_at(expected, "playback")?,
+        read::dict_at(fields, "playback").map_err(in_computed)?,
+    )?;
+    *slot(fields, "outcome")? = interpreted;
+    checks.failure.map_or(Ok(actual), Err)
 }
 
 #[cfg(test)]

@@ -34,3 +34,7 @@ The physics layers prove precision at run time (ADR 0011) and find the model cha
 - A rule fails when its trace stops differing at the listed call or starts differing earlier. A trace recorded again whose calls move needs its rule moved.
 - A rule matches no case when its trace is not in the fixture, as on a run without the local data. A rule for a trace that leaves the local data stays until someone removes it.
 - A precision listing rests on the evidence above, not on a proof run by the check. A fault that shows first at the listed call would pass. A fault anywhere before it still fails.
+
+## Amendment (2026-12-03): the model probe is gone
+
+Every fixture is now recorded at the reference's physics 0.12.0, which took the flagstick, slope-capture and green-bounce responses, so the physics layers no longer find model changes with a probe. The probe is deleted, and the alternative above no longer applies.

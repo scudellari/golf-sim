@@ -1100,11 +1100,6 @@ pub(crate) enum CaseOutcome {
         actual: Variant,
         departures: Vec<FieldDeparture>,
     },
-    ModelDeparture {
-        actual: Variant,
-        first: crate::corpus::physics::models::AffectedEvent,
-        change: &'static str,
-    },
     PrecisionDeparture {
         actual: Variant,
         change: String,
@@ -1390,38 +1385,6 @@ impl Fixture {
                     });
                     continue;
                 }
-                CaseOutcome::ModelDeparture {
-                    actual,
-                    first,
-                    change,
-                } => {
-                    let expected = match case.expected() {
-                        Ok(value) => value,
-                        Err(error) => {
-                            report.checked += 1;
-                            report.failures.push(case.run_error(error));
-                            continue;
-                        }
-                    };
-                    if let Some((expected_prefix, actual_prefix)) =
-                        first.unaffected(&expected).zip(first.unaffected(&actual))
-                    {
-                        let (difference, _) =
-                            compare_case(&case, &expected_prefix, &actual_prefix, &limits, false)?;
-                        if let Some(difference) = difference {
-                            report.checked += 1;
-                            report.failures.push(difference.to_string());
-                        } else {
-                            report.skipped.push(Departure {
-                                id: case.id().into(),
-                                layer: layer.into(),
-                                change: change.into(),
-                            });
-                        }
-                        continue;
-                    }
-                    (actual, Vec::new())
-                }
                 CaseOutcome::CallDeparture {
                     actual,
                     call,
@@ -1606,25 +1569,6 @@ impl Fixture {
                         layer: layer.into(),
                         change,
                     });
-                    actual
-                }
-                Ok(CaseOutcome::ModelDeparture {
-                    actual,
-                    first,
-                    change,
-                }) => {
-                    if let Some((reference, prefix)) =
-                        first.unaffected(&expected).zip(first.unaffected(&actual))
-                        && compare_case(&case, &reference, &prefix, &limits, false)?
-                            .0
-                            .is_none()
-                    {
-                        report.skipped.push(Departure {
-                            id: case.id().into(),
-                            layer: layer.into(),
-                            change: change.into(),
-                        });
-                    }
                     actual
                 }
                 Ok(CaseOutcome::CallDeparture {
