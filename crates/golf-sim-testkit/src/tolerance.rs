@@ -930,39 +930,38 @@ fn listed_call(
     call: usize,
     limits: &Layer,
 ) -> CorpusResult<Option<String>> {
-    let calls = |output: &Variant, count: usize| -> CorpusResult<Variant> {
+    let through_call = |output: &Variant| -> CorpusResult<Variant> {
         match output.as_dict().and_then(|output| output.get("calls")) {
-            Some(Variant::Array(calls)) if call < calls.items.len() => Ok(object([(
-                "calls",
-                Variant::Array(variant::Array::new(calls.items[..count].to_vec())),
-            )])),
+            Some(Variant::Array(calls)) => calls
+                .items
+                .get(..=call)
+                .map(|calls| {
+                    object([("calls", Variant::Array(variant::Array::new(calls.to_vec())))])
+                })
+                .ok_or_else(|| format!("listed call {call} is not in the trace").into()),
             _ => Err(format!("listed call {call} is not in the trace").into()),
         }
     };
-    let (before, _) = compare_case(
+    let listed = case.output_path(&format!("calls[{call}]"));
+    let (difference, _) = compare_case(
         case,
-        &calls(expected, call)?,
-        &calls(actual, call)?,
+        &through_call(expected)?,
+        &through_call(actual)?,
         limits,
         false,
     )?;
-    if let Some(difference) = before {
-        return Ok(Some(difference.to_string()));
-    }
-    let (at, _) = compare_case(
-        case,
-        &calls(expected, call + 1)?,
-        &calls(actual, call + 1)?,
-        limits,
-        false,
-    )?;
-    Ok(at.is_none().then(|| {
-        format!(
-            "{} (case {:?}): the listed difference no longer differs",
-            case.output_path(&format!("calls[{call}]")),
+    Ok(match difference {
+        None => Some(format!(
+            "{listed} (case {:?}): the listed difference no longer differs",
             case.id()
-        )
-    }))
+        )),
+        Some(difference)
+            if difference.path == listed || difference.path.starts_with(&format!("{listed}.")) =>
+        {
+            None
+        }
+        Some(difference) => Some(difference.to_string()),
+    })
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -1040,13 +1039,16 @@ impl Departures {
         key: &str,
     ) -> CorpusResult<BTreeMap<&str, &TraceDepartureRule>> {
         let mut rules = BTreeMap::new();
-        for rule in self
-            .trace_departure
-            .iter()
-            .filter(|rule| rule.fixture == key)
-        {
-            if rules.insert(rule.id_sha256.as_str(), rule).is_some() {
-                return Err(format!("{key}: trace {} is listed twice", rule.id_sha256).into());
+        for rule in &self.trace_departure {
+            let hash = rule.id_sha256.as_str();
+            if rule.fixture != "traces/hole" {
+                return Err(format!("trace {hash}: only traces/hole lists traces").into());
+            }
+            if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(format!("trace {hash:?}: expected a lowercase SHA-256").into());
+            }
+            if rule.fixture == key && rules.insert(hash, rule).is_some() {
+                return Err(format!("{key}: trace {hash} is listed twice").into());
             }
         }
         Ok(rules)
@@ -1630,12 +1632,14 @@ impl Fixture {
                     call,
                     change,
                 }) => {
-                    if listed_call(&case, &expected, &actual, call, &limits)?.is_none() {
-                        report.skipped.push(Departure {
+                    match listed_call(&case, &expected, &actual, call, &limits) {
+                        Ok(None) => report.skipped.push(Departure {
                             id: case.id().into(),
                             layer: layer.into(),
                             change: format!("{change}, compared up to calls[{call}]"),
-                        });
+                        }),
+                        Ok(Some(failure)) => report.failures.push(failure),
+                        Err(error) => report.failures.push(case.run_error(error)),
                     }
                     actual
                 }
