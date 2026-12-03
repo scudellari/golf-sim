@@ -24,6 +24,7 @@ use golf_sim::{
 };
 use golf_sim_base::{
     Real, Vec2, Vec3,
+    digest::sha256_hex,
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
 use golf_sim_course::legal::StanceFootprint;
@@ -31,8 +32,9 @@ use golf_sim_swing::session::SwingView;
 
 use super::{
     FixtureRun, Result,
-    projection::{Pair, Projected, compared, rows},
+    projection::{Pair, Projected, id, rows},
 };
+use crate::tolerance::{CaseOutcome, Departures};
 
 pub(super) const VIEW_PHASES: [Phase; 8] = [
     Phase::Address,
@@ -46,10 +48,23 @@ pub(super) const VIEW_PHASES: [Phase; 8] = [
 ];
 
 pub(super) fn traces(fixture: &mut FixtureRun, header: &Dict) -> Result<Vec<Projected>> {
+    let departures = Departures::load(&fixture.testdata)?;
+    let listed = departures.traces_for(&fixture.key)?;
     let cases: Vec<Dict> = rows(header).cloned().collect();
     Ok(cases
         .iter()
-        .map(|case| run_case(fixture, case).map(compared))
+        .map(|case| {
+            let (expected, actual) = run_case(fixture, case)?;
+            let outcome = match listed.get(sha256_hex(id(case).as_bytes()).as_str()) {
+                Some(rule) => CaseOutcome::CallDeparture {
+                    actual,
+                    call: rule.call,
+                    change: rule.change.clone(),
+                },
+                None => actual.into(),
+            };
+            Ok((expected, outcome))
+        })
         .collect())
 }
 

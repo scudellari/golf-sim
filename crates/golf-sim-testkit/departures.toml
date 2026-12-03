@@ -344,3 +344,66 @@ ids_sha256 = [
 ]
 
 
+# Traces compared up to a listed call. The calls before it must match and the listed call must
+# differ. A model change lists the first call its response reaches. A precision listing names
+# the reference's single-precision value that moves the call past its bound.
+
+[[trace_departure]]
+fixture = "traces/hole"
+id_sha256 = "3cbf86a699c175558d73a3ecd2061ef54854c532e702cd1298a91fe60dbd4c59"
+call = 185
+change = "physics 0.9.0: flagstick rim response"
+
+[[trace_departure]]
+fixture = "traces/hole"
+id_sha256 = "e9d71199d202cbfbe1ee9a83118239dc4e5e57c878b0fc02eec9e43e9038a315"
+call = 79
+change = "physics 0.9.0: flagstick rim response"
+
+[[trace_departure]]
+fixture = "traces/hole"
+id_sha256 = "0b6a08abe51ef6e0fea3ea9ac438ba3dc3e76b10c60e13b15d12a8195b672b38"
+call = 74
+change = "physics 0.9.0: flagstick rim response"
+
+[[trace_departure]]
+fixture = "traces/hole"
+id_sha256 = "0514d57ba144c628f4e017f5ec8719fe6b65a9ba0e550eb612cb49f03fd8ea6f"
+call = 150
+change = "physics 0.9.0: flagstick rim response"
+
+[[trace_departure]]
+fixture = "traces/hole"
+id_sha256 = "056f23ccdfbb68005c0290463dc351c2d265e95aee4c27468721c49767970748"
+call = 30
+change = "physics 0.10.0: cup capture on slopes"
+
+[[trace_departure]]
+fixture = "traces/hole"
+id_sha256 = "21ed79930857b9abeaf5d824eba6c85c4d414eea3618e9b95c8a18da18524e14"
+call = 199
+change = "precision: the reference drops the ball from a spot it keeps in single precision, so the dropped ball and every distance from it differ by less than a single-precision step of the ball's coordinates"
+
+[[trace_departure]]
+fixture = "traces/hole"
+id_sha256 = "5671e017268a3b267ef960f40eb13ec2efae766e8660ff99e478c62eb8b2b433"
+call = 166
+change = "precision: the reference drops the ball from a spot it keeps in single precision, so the dropped ball and every distance from it differ by less than a single-precision step of the ball's coordinates"
+
+[[trace_departure]]
+fixture = "traces/hole"
+id_sha256 = "ab0e0d764d570a7fa248c69964e3910b1cd40d86d8f1b8e5cbb0c860d506693f"
+call = 168
+change = "precision: the reference drops the ball from a spot it keeps in single precision, so the dropped ball and every distance from it differ by less than a single-precision step of the ball's coordinates"
+
+[[trace_departure]]
+fixture = "traces/hole"
+id_sha256 = "29d62f274b8f01053f0270d4683a12497eadb966524172fe4f829a310e514a5a"
+call = 25
+change = "precision: the reference reads the aim point in single precision, and over the aim's length that step turns the aim by more than eight steps of its own size"
+
+[[trace_departure]]
+fixture = "traces/hole"
+id_sha256 = "c3aef9aaca292b2bde15622bf3a2a5e31d0e65bdb1b030400905f311160a0e03"
+call = 44
+change = "precision: the putt line ends at its first point 0.9 m from the start, and the reference's single-precision points pass that length one point sooner"

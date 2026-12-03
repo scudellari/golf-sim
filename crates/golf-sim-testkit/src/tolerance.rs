@@ -921,6 +921,50 @@ fn compare_case(
     Ok((Some(difference), false))
 }
 
+/// Checks a trace listed at `call`: the calls before it must match, and the listed call must
+/// differ, so a listing that no longer describes the case fails. Returns the failure, if any.
+fn listed_call(
+    case: &Case<'_>,
+    expected: &Variant,
+    actual: &Variant,
+    call: usize,
+    limits: &Layer,
+) -> CorpusResult<Option<String>> {
+    let calls = |output: &Variant, count: usize| -> CorpusResult<Variant> {
+        match output.as_dict().and_then(|output| output.get("calls")) {
+            Some(Variant::Array(calls)) if call < calls.items.len() => Ok(object([(
+                "calls",
+                Variant::Array(variant::Array::new(calls.items[..count].to_vec())),
+            )])),
+            _ => Err(format!("listed call {call} is not in the trace").into()),
+        }
+    };
+    let (before, _) = compare_case(
+        case,
+        &calls(expected, call)?,
+        &calls(actual, call)?,
+        limits,
+        false,
+    )?;
+    if let Some(difference) = before {
+        return Ok(Some(difference.to_string()));
+    }
+    let (at, _) = compare_case(
+        case,
+        &calls(expected, call + 1)?,
+        &calls(actual, call + 1)?,
+        limits,
+        false,
+    )?;
+    Ok(at.is_none().then(|| {
+        format!(
+            "{} (case {:?}): the listed difference no longer differs",
+            case.output_path(&format!("calls[{call}]")),
+            case.id()
+        )
+    }))
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Departure {
@@ -948,6 +992,8 @@ pub(crate) struct Departures {
     pub field_departure: Vec<FieldDepartureRule>,
     #[serde(default)]
     pub precision_departure: Vec<PrecisionDepartureRule>,
+    #[serde(default)]
+    trace_departure: Vec<TraceDepartureRule>,
 }
 
 #[derive(Deserialize)]
@@ -957,6 +1003,18 @@ pub(crate) struct PrecisionDepartureRule {
     pub call: String,
     pub ids_sha256: BTreeSet<String>,
     pub threshold: String,
+}
+
+/// A trace that is compared up to a listed call. The calls before it must match and the listed
+/// call must differ. The id is the case id's SHA-256, so a case from the local data root can be
+/// listed by a public file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TraceDepartureRule {
+    fixture: String,
+    id_sha256: String,
+    pub call: usize,
+    pub change: String,
 }
 
 #[derive(Deserialize)]
@@ -974,6 +1032,24 @@ impl Departures {
             &testdata.join(DEPARTURES),
             include_str!("../departures.toml"),
         )
+    }
+
+    /// The listed traces of a fixture, by the SHA-256 of their case ids.
+    pub(crate) fn traces_for(
+        &self,
+        key: &str,
+    ) -> CorpusResult<BTreeMap<&str, &TraceDepartureRule>> {
+        let mut rules = BTreeMap::new();
+        for rule in self
+            .trace_departure
+            .iter()
+            .filter(|rule| rule.fixture == key)
+        {
+            if rules.insert(rule.id_sha256.as_str(), rule).is_some() {
+                return Err(format!("{key}: trace {} is listed twice", rule.id_sha256).into());
+            }
+        }
+        Ok(rules)
     }
 
     pub(crate) fn cases_for(&self, key: &str) -> BTreeMap<&str, &Departure> {
@@ -1029,6 +1105,12 @@ pub(crate) enum CaseOutcome {
     },
     PrecisionDeparture {
         actual: Variant,
+        change: String,
+    },
+    /// A trace listed in `trace_departure`, compared up to its listed call.
+    CallDeparture {
+        actual: Variant,
+        call: usize,
         change: String,
     },
     Refused(String),
@@ -1338,6 +1420,32 @@ impl Fixture {
                     }
                     (actual, Vec::new())
                 }
+                CaseOutcome::CallDeparture {
+                    actual,
+                    call,
+                    change,
+                } => {
+                    let listed = case
+                        .expected()
+                        .map_err(|error| error.to_string().into())
+                        .and_then(|expected| listed_call(&case, &expected, &actual, call, &limits));
+                    match listed {
+                        Ok(None) => report.skipped.push(Departure {
+                            id: case.id().into(),
+                            layer: layer.into(),
+                            change: format!("{change}, compared up to calls[{call}]"),
+                        }),
+                        Ok(Some(failure)) => {
+                            report.checked += 1;
+                            report.failures.push(failure);
+                        }
+                        Err(error) => {
+                            report.checked += 1;
+                            report.failures.push(case.run_error(error));
+                        }
+                    }
+                    continue;
+                }
                 CaseOutcome::Refused(reason) => {
                     report.refused.push(CaseRefusal::other(case.id(), reason));
                     continue;
@@ -1513,6 +1621,20 @@ impl Fixture {
                             id: case.id().into(),
                             layer: layer.into(),
                             change: change.into(),
+                        });
+                    }
+                    actual
+                }
+                Ok(CaseOutcome::CallDeparture {
+                    actual,
+                    call,
+                    change,
+                }) => {
+                    if listed_call(&case, &expected, &actual, call, &limits)?.is_none() {
+                        report.skipped.push(Departure {
+                            id: case.id().into(),
+                            layer: layer.into(),
+                            change: format!("{change}, compared up to calls[{call}]"),
                         });
                     }
                     actual

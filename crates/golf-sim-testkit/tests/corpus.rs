@@ -1593,3 +1593,89 @@ impl Drop for TempDir {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
+#[test]
+fn a_listed_trace_matches_up_to_its_listed_call_and_differs_there() {
+    let work = TempDir::new();
+    let testdata = work.0.join("testdata");
+    let path = testdata.join("traces/hole/fixture.bin");
+    let courses = workspace().join("testdata/courses");
+    let Variant::Dict(mut header) =
+        corpus::read_with_local(&workspace().join("testdata/traces/hole/fixture.bin"), None)
+            .unwrap()
+    else {
+        panic!("expected a fixture header");
+    };
+    let Some(Variant::Array(cases)) = header.get_mut("cases") else {
+        panic!("expected fixture cases");
+    };
+    cases.items.truncate(1);
+    let Variant::Dict(case) = &mut cases.items[0] else {
+        panic!("expected a case");
+    };
+    let id = case.get("id").unwrap().as_str().unwrap().to_owned();
+    let Some(Variant::Dict(output)) = case.get_mut("output") else {
+        panic!("expected an output");
+    };
+    let Some(Variant::Array(calls)) = output.get_mut("calls") else {
+        panic!("expected calls");
+    };
+    let view = calls
+        .items
+        .iter_mut()
+        .filter_map(|call| match call {
+            Variant::Dict(call) if call.get("call") == Some(&Variant::from("view")) => {
+                match call.get_mut("result") {
+                    Some(Variant::Dict(view)) => Some(view),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .nth(3)
+        .unwrap();
+    let Some(Variant::Vector3(ball)) = view.get_mut("ball_position") else {
+        panic!("expected the ball's position");
+    };
+    ball.values[0] += 1.0;
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    write_fixture(&path, &Variant::Dict(header));
+
+    let check = |listed: Option<usize>| {
+        let departures = listed.map_or_else(String::new, |call| {
+            format!(
+                "[[trace_departure]]\nfixture = \"traces/hole\"\nid_sha256 = \"{}\"\ncall = {call}\nchange = \"a moved ball\"\n",
+                sha256_hex(id.as_bytes())
+            )
+        });
+        fs::write(testdata.join("departures.toml"), departures).unwrap();
+        golf_sim_testkit::corpus::FixtureRun::read(&path, None, std::slice::from_ref(&courses))
+            .unwrap()
+            .check()
+            .map(|report| report.to_string())
+            .map_err(|error| error.to_string())
+    };
+    let unlisted = check(None).unwrap_err();
+    let at = unlisted
+        .split_once(".output.calls[")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .and_then(|(call, _)| call.parse::<usize>().ok())
+        .unwrap_or_else(|| panic!("{unlisted}"));
+    assert!(unlisted.contains("ball_position.x"), "{unlisted}");
+
+    let listed = check(Some(at)).unwrap();
+    assert!(listed.contains("a moved ball"), "{listed}");
+    let early = check(Some(at - 1)).unwrap_err();
+    assert!(
+        early.contains(&format!(
+            "calls[{}] (case {id:?}): the listed difference no longer differs",
+            at - 1
+        )),
+        "{early}"
+    );
+    let late = check(Some(at + 1)).unwrap_err();
+    assert!(
+        late.contains(&format!("calls[{at}].value.ball_position.x")),
+        "{late}"
+    );
+}
