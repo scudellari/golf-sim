@@ -1,5 +1,6 @@
-//! The world/round runner fails a world it cannot rebuild on the exported day beside it, or one
-//! that differs from its port. The public worlds pass in golf-sim-conditions' round test.
+//! The world/round and records/rounds runners fail a case they cannot rebuild on the exported day
+//! beside it, or one that differs from its port. The public cases pass in golf-sim-conditions'
+//! and golf-sim's round tests.
 
 use std::{
     fs,
@@ -59,9 +60,19 @@ fn write(path: &Path, fixture: &Variant) {
 
 /// The check's report of `worlds` beside `days`, written to a scratch corpus, read on `courses`.
 fn check(worlds: &Variant, days: &Variant, name: &str, courses: &Path) -> Result<String, String> {
+    check_key("world/round", worlds, days, name, courses)
+}
+
+fn check_key(
+    key: &str,
+    fixture: &Variant,
+    days: &Variant,
+    name: &str,
+    courses: &Path,
+) -> Result<String, String> {
     let dir = std::env::temp_dir().join(format!("golf-rounds-{}-{name}", std::process::id()));
-    let path = dir.join("world/round/fixture.bin");
-    write(&path, worlds);
+    let path = dir.join(key).join("fixture.bin");
+    write(&path, fixture);
     write(&dir.join("days/exported/fixture.bin"), days);
     let report = FixtureRun::read(&path, None, &[courses.to_path_buf()])
         .map_err(|error| error.to_string())
@@ -121,4 +132,90 @@ fn a_world_whose_moment_differs_fails() {
     *moment.get_mut("blend").unwrap() = moved.into();
     let report = check(&worlds, &public("days/exported"), "blend", &courses()).unwrap_err();
     assert!(report.contains("moment.blend"), "{report}");
+}
+
+/// The first public round record, decoded, changed by `change`, and encoded again into the case.
+fn with_round(change: impl FnOnce(&mut Dict)) -> Variant {
+    let mut rounds = public("records/rounds");
+    let output = child(first(&mut rounds), "output");
+    let Some(Variant::PackedByteArray(bytes)) = output.get("record") else {
+        panic!("expected the round record");
+    };
+    let size = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let Variant::Dict(mut record) = variant::decode(&bytes[12..12 + size]).unwrap() else {
+        panic!("expected the round record's dictionary");
+    };
+    change(&mut record);
+    let body = variant::encode(&Variant::Dict(record)).unwrap();
+    let mut changed = b"LLROUND1".to_vec();
+    changed.extend(u32::try_from(body.len()).unwrap().to_le_bytes());
+    changed.extend(body);
+    *output.get_mut("record").unwrap() = Variant::PackedByteArray(changed);
+    rounds
+}
+
+fn first_hole(record: &mut Dict) -> &mut Dict {
+    let Some(Variant::Array(holes)) = record.get_mut("holes") else {
+        panic!("expected holes");
+    };
+    match holes.items.first_mut() {
+        Some(Variant::Dict(hole)) => hole,
+        _ => panic!("expected a hole"),
+    }
+}
+
+#[test]
+fn a_round_without_its_course_is_refused() {
+    let empty = std::env::temp_dir().join(format!("golf-rounds-{}-empty-r", std::process::id()));
+    fs::create_dir_all(&empty).unwrap();
+    let report = check_key(
+        "records/rounds",
+        &public("records/rounds"),
+        &public("days/exported"),
+        "no-course-r",
+        &empty,
+    )
+    .unwrap_err();
+    fs::remove_dir_all(&empty).unwrap();
+    assert!(report.contains("refusals exceed 1%"), "{report}");
+}
+
+#[test]
+fn a_round_whose_card_differs_from_its_replay_fails() {
+    let rounds = with_round(|record| {
+        let hole = first_hole(record);
+        let Some(Variant::Int(putts)) = hole.get("putts") else {
+            panic!("expected putts");
+        };
+        let putts = putts.value() + 1;
+        *hole.get_mut("putts").unwrap() = putts.into();
+    });
+    let report = check_key(
+        "records/rounds",
+        &rounds,
+        &public("days/exported"),
+        "putts",
+        &courses(),
+    )
+    .unwrap_err();
+    assert!(report.contains("holes[0].putts"), "{report}");
+}
+
+#[test]
+fn a_round_under_another_rule_than_its_case_fails() {
+    let rounds = with_round(|record| {
+        let Some(Variant::Dict(rule)) = record.get_mut("pick_up_rule") else {
+            panic!("expected the pick-up rule");
+        };
+        *rule.get_mut("over_par").unwrap() = 7.into();
+    });
+    let report = check_key(
+        "records/rounds",
+        &rounds,
+        &public("days/exported"),
+        "rule",
+        &courses(),
+    )
+    .unwrap_err();
+    assert!(report.contains("record.pick_up_rule"), "{report}");
 }

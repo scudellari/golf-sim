@@ -359,6 +359,15 @@ abs = 0.0
 rel = 1e-4
 discrete_share = 0.01
 
+# A hole's start on the round clock is the last hole's end plus the walk to its tee. The reference
+# measures each leg of the walk in single precision, a relative 6e-8, so a walk of a kilometre
+# differs by up to 6e-5 m and its time by 5e-5 s. The largest difference measured is 1.2e-5 s.
+["records/rounds"]
+abs = 0.0
+rel = 0.0
+discrete_share = 0.0
+fields = { "holes[*].tee_time_s" = { abs = 1e-4 } }
+
 # An exported day is held to its own hashes, its analysis to its bytes, and its forecast,
 # summary and greens report exactly, but for three kinds of number. The wind shares are worked
 # out again from single-precision rasters at single-precision positions, within a step. The

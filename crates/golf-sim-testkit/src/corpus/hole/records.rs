@@ -1940,12 +1940,12 @@ fn marks_difference(expected: &[WearMark], actual: &[WearMark]) -> Option<String
         })
 }
 
-fn position_difference(field: &str, expected: Vec3, actual: Vec3) -> Option<String> {
+pub(super) fn position_difference(field: &str, expected: Vec3, actual: Vec3) -> Option<String> {
     let delta = (expected - actual).length();
     (!delta.is_finite() || delta > POSITION_M).then(|| format!("{field} differs by {delta:.6} m"))
 }
 
-fn lie_difference(expected: BallLie, actual: BallLie) -> Option<String> {
+pub(super) fn lie_difference(expected: BallLie, actual: BallLie) -> Option<String> {
     if expected.surface != actual.surface {
         return Some(format!(
             "lie.surface {:?} -> {:?}",

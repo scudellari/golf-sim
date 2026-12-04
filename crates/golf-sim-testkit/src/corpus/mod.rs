@@ -90,6 +90,7 @@ enum Runner {
     TracesRange,
     DaysExported,
     WorldRound,
+    RecordsRounds,
 }
 
 impl Runner {
@@ -109,6 +110,7 @@ impl Runner {
                 | Self::TracesRange
                 | Self::DaysExported
                 | Self::WorldRound
+                | Self::RecordsRounds
         )
     }
 
@@ -141,6 +143,7 @@ impl Runner {
             "traces/range" => Self::TracesRange,
             "days/exported" => Self::DaysExported,
             "world/round" => Self::WorldRound,
+            "records/rounds" => Self::RecordsRounds,
             _ => return Err(format!("no corpus runner for fixture key {key:?}").into()),
         })
     }
@@ -383,6 +386,7 @@ impl FixtureRun {
             Runner::TracesRange => (range::traces(replay)?, None),
             Runner::DaysExported => (days::exported(self, replay)?, None),
             Runner::WorldRound => (round::worlds(self, replay)?, None),
+            Runner::RecordsRounds => (hole::rounds(self, replay)?, None),
             _ => return Err("runner uses unprojected output".into()),
         };
         let departures = if self.runner == Runner::RulesRelief {
@@ -659,7 +663,8 @@ impl FixtureRun {
             | Runner::TracesHole
             | Runner::TracesRange
             | Runner::DaysExported
-            | Runner::WorldRound => {
+            | Runner::WorldRound
+            | Runner::RecordsRounds => {
                 return Err("runner uses projected output".into());
             }
         }

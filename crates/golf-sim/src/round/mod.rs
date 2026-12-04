@@ -341,6 +341,18 @@ impl Round {
 
 /// The hole's strokes with penalties, its putts, and its penalty strokes, as it ended. A
 /// picked-up hole scores the cap, and in `Cap` mode the cap also limits a holed ball's score.
+pub fn hole_score(
+    course: &Course,
+    hole: &Hole,
+    rule: PickUpRule,
+    ending: Ending,
+) -> (i64, i64, i64) {
+    let par = course
+        .hole(hole.record().setup.hole)
+        .map_or(0, |hole| hole.par);
+    score(course, hole, rule, par + rule.over_par, ending)
+}
+
 fn score(
     course: &Course,
     hole: &Hole,
@@ -371,7 +383,7 @@ fn score(
 }
 
 /// The round's tee set on `hole`, or its middle tee when the hole has no such tee.
-fn tee_on(hole: &CourseHole, tees: &str) -> String {
+pub fn tee_on(hole: &CourseHole, tees: &str) -> String {
     if hole.tees.iter().any(|tee| tee.id == tees) {
         tees.into()
     } else {

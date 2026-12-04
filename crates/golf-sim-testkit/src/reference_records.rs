@@ -13,13 +13,17 @@
 )]
 
 use golf_sim::{
-    records::hole::{DecisionEntry, DecisionKind, Refusal, StrokeFacts, decode_envelope},
+    records::{
+        hole::{DecisionEntry, DecisionKind, Refusal, StrokeFacts, decode_envelope},
+        round::{Ending, PickUpRule, RoundHole},
+    },
     setup::{HoleSetup, Mode, PlaySettings},
 };
 use golf_sim_base::{
     Error,
     variant::{Dict, Variant},
 };
+use golf_sim_conditions::request::RoundRequest;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReferenceHoleRecord {
@@ -114,6 +118,102 @@ pub fn decode_hole(bytes: &[u8], course_id: &str) -> Result<ReferenceHoleRecord,
 
 /// The level a reference record or case was played at. A record from before Easy names the
 /// level `info_mode`, whose codes 0 and 1 are Caddie and Tour.
+/// A round record of the reference's format 2: its header, and each hole begun with the hole's
+/// own record bytes, in the reference's hole format, and how it ended.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReferenceRoundRecord {
+    pub versions: Dict,
+    pub course_id: String,
+    pub course_name: String,
+    pub course_revision: String,
+    pub request: RoundRequest,
+    pub generator: String,
+    pub tees: String,
+    pub order: Vec<i64>,
+    pub pick_up: PickUpRule,
+    pub holes: Vec<RoundHole>,
+}
+
+const ROUND_MAGIC: &[u8; 8] = b"LLROUND1";
+
+pub fn decode_round(bytes: &[u8]) -> Result<ReferenceRoundRecord, Refusal> {
+    let rest = bytes.strip_prefix(ROUND_MAGIC).ok_or(Refusal::WrongMagic)?;
+    let (size, body) = rest
+        .split_first_chunk::<4>()
+        .ok_or(Refusal::LengthMismatch)?;
+    if body.len() != u32::from_le_bytes(*size) as usize {
+        return Err(Refusal::LengthMismatch);
+    }
+    let Variant::Dict(dictionary) = golf_sim_base::variant::decode(body)? else {
+        return Err(Refusal::WrongFormat);
+    };
+    if dictionary.get("format").and_then(Variant::as_str) != Some("links-lab-round-record") {
+        return Err(Refusal::WrongFormat);
+    }
+    let versions = dict_field(&dictionary, "versions", "versions")?;
+    let written = string_field(versions, "round", "versions.round")?;
+    if written != "2" {
+        return Err(Refusal::UnsupportedFormat(written.into()));
+    }
+    let text = |key: &str| string_field(&dictionary, key, key).map(str::to_owned);
+    let Variant::PackedInt32Array(order) = field(&dictionary, "order", "order")? else {
+        return Err(wrong_type("order", "PackedInt32Array").into());
+    };
+    let Variant::Array(holes) = field(&dictionary, "holes", "holes")? else {
+        return Err(wrong_type("holes", "Array").into());
+    };
+    let holes = holes
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, hole)| round_hole(hole, &format!("holes[{index}]")))
+        .collect::<Result<_, Error>>()?;
+    Ok(ReferenceRoundRecord {
+        versions: versions.clone(),
+        course_id: text("course_id")?,
+        course_name: text("course_name")?,
+        course_revision: text("course_revision")?,
+        request: RoundRequest::from_variant(field(&dictionary, "request", "request")?, "request")?,
+        generator: text("generator")?,
+        tees: text("tees")?,
+        order: order.iter().map(|&number| i64::from(number)).collect(),
+        pick_up: PickUpRule::from_variant(
+            field(&dictionary, "pick_up_rule", "pick_up_rule")?,
+            "pick_up_rule",
+        )?,
+        holes,
+    })
+}
+
+fn round_hole(value: &Variant, path: &str) -> Result<RoundHole, Error> {
+    let hole = value
+        .as_dict()
+        .ok_or_else(|| wrong_type(path, "Dictionary"))?;
+    let integer = |key: &str| match field(hole, key, &format!("{path}.{key}"))? {
+        Variant::Int(value) => Ok(value.value()),
+        _ => Err(wrong_type(&format!("{path}.{key}"), "int")),
+    };
+    let Variant::PackedByteArray(record) = field(hole, "record", &format!("{path}.record"))? else {
+        return Err(wrong_type(&format!("{path}.record"), "PackedByteArray"));
+    };
+    let ending = usize::try_from(integer("ending")?)
+        .ok()
+        .and_then(|index| Ending::ALL.get(index).copied())
+        .ok_or_else(|| Error::Malformed {
+            path: format!("{path}.ending"),
+            message: "unknown hole ending".into(),
+        })?;
+    Ok(RoundHole {
+        number: integer("number")?,
+        record: record.clone(),
+        ending,
+        strokes: integer("strokes")?,
+        putts: integer("putts")?,
+        penalties: integer("penalties")?,
+        par: integer("par")?,
+    })
+}
+
 pub(crate) fn info_level(fields: &Dict, path: &str) -> Result<Mode, Error> {
     let (name, choices): (_, &[_]) = if fields.get("info_level").is_some() {
         ("info_level", &Mode::LEVELS)

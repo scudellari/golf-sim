@@ -37,10 +37,11 @@ use golf_sim_stroke::{
 
 use apply::Commit;
 pub(crate) use apply::{PressedStroke, RELIEF_BALL_RADIUS_M};
+use golf_sim_swing::hands::Swing;
 
 use crate::{
     action::{Action, StrokeChoice},
-    records::hole::{Entry, HoleRecord, Refusal, StrokeFacts},
+    records::hole::{Entry, HoleRecord, Refusal, StrokeEntry, StrokeFacts},
     setup::{HoleSetup, Mode, Profile},
 };
 
@@ -468,6 +469,23 @@ impl Hole {
         self.check_action_prompt(&action)?;
         let entry = self.resolve(action)?;
         Ok(self.apply(entry, Commit::Seeded { rest })?)
+    }
+
+    /// Play a stroke recorded elsewhere, with its own execution and gust time, and continue the
+    /// hole from `rest` as [`Hole::act_seeded`] does. A check plays another implementation's
+    /// recorded strokes this way, so a gust at its impact time is the one the recording met.
+    pub fn act_recorded(&mut self, facts: StrokeFacts, rest: Vec3) -> Result<Step, Refusal> {
+        let swing = StrokeEntry::swing_dict(Swing::Exact {
+            power: facts.execution.power,
+            timing_fault: facts.execution.timing_fault,
+            strike_m: facts.execution.strike_m,
+        });
+        let entry = Entry::Stroke(Box::new(StrokeEntry {
+            facts,
+            swing,
+            address_usec: None,
+        }));
+        self.apply(entry, Commit::Seeded { rest })
     }
 
     /// Drop at `spot` as [`Hole::act`] does, but continue the hole from `rest` when the dropped

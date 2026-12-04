@@ -105,6 +105,24 @@ fn play_round(
 }
 
 #[test]
+fn reference_rounds() {
+    let fixture = golf_sim_testkit::corpus::FixtureRun::read(
+        &testdata().join("records/rounds/fixture.bin"),
+        Some("records"),
+        &[],
+    )
+    .unwrap();
+    let case_count = fixture.cases().len();
+    let report = fixture.check().unwrap();
+    assert_eq!(report.checked, case_count, "{report}");
+    assert!(
+        report.refused.is_empty() && report.skipped.is_empty(),
+        "{report}"
+    );
+    print!("{report}");
+}
+
+#[test]
 fn a_round_is_played_hole_by_hole_and_resumes_to_the_same_bytes() {
     let course = Course::open(&testdata().join("courses/test-course")).unwrap();
     let (plan, analysis) = first_day();
