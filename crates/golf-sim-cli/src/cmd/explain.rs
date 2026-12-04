@@ -11,7 +11,7 @@ use crate::narrate;
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Explain a stroke from a hole record or repro bundle.
+    /// Explain a stroke from a hole record, a round record or a repro bundle.
     Explain(replay::ExplainArgs),
 }
 
@@ -37,9 +37,18 @@ pub fn run(command: Command) -> Outcome {
             ReproBundle::Earlier(bundle) => return Err(replay::earlier(bundle)),
         }
     } else {
-        let record = HoleRecord::from_bytes(&fs::read(&args.path)?)?;
-        let course = replay::record_course(&record, explicit)?;
-        replay::explain_hole(record, course, args.stroke.ok_or("supply --stroke N")?)?
+        let bytes = fs::read(&args.path)?;
+        let stroke = args.stroke.ok_or("supply --stroke N")?;
+        let day = args.day.as_deref();
+        let (record, course, round) = if bytes.starts_with(replay::ROUND_MAGIC) {
+            replay::round_hole(&bytes, args.hole, explicit, day)?
+        } else {
+            let record = HoleRecord::from_bytes(&bytes)?;
+            let course = replay::record_course(&record, explicit)?;
+            let round = replay::hole_round(&record, &course, day)?;
+            (record, course, round)
+        };
+        replay::explain_hole_in(record, course, round, stroke)?
     };
     let json = serde_json::to_vec_pretty(&trace)?;
     let mut out = io::stdout().lock();

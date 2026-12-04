@@ -80,8 +80,8 @@ Other commands:
 - `golf batch --course <dir> --seeds 1-1000 --profile hcp15 --jobs 8` plays holes or rounds in parallel and writes one JSON line per play, in seed order.
 - `golf sweep --course <dir> --holes 5 --days 1-20 --profiles player_scratch,player_hcp15 --seeds 1-500 --jobs 8` plays a hole or a round over days, profiles and seeds, and reports the score distribution, fairways, greens, putts, penalties, and where each stroke finished.
 - `golf scenario run <file>` plays a scripted hole with exact swings and checks each expected result. `golf scenario bless <file>` writes the expectations from a run, and `golf scenario from-repro <bundle>` turns a failure into a scenario.
-- `golf replay <record or bundle> [--stroke N]` applies a record and names the first entry that diverges.
-- `golf explain <record or bundle> --stroke N` tells the story of one stroke, phase by phase.
+- `golf replay <record or bundle> [--stroke N]` applies a record and names the first entry that diverges. A round record, or a hole record of a round, also takes `--day <fixture>`, a `days/exported` fixture that holds its day, until the core generates days itself.
+- `golf explain <record or bundle> --stroke N` tells the story of one stroke, phase by phase. A round record takes `--hole N` and `--day <fixture>` too.
 - `golf validate` runs the measured-data targets and prints the residuals.
 - `golf stroke`, `golf day`, `golf digests`, `golf probe` and `golf course check` run single pieces for tools and tests.
 

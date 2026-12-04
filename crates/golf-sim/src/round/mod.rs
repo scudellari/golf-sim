@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use golf_sim_base::{
-    Real, Seed, Surface, Vec2,
+    Real, Seed, Surface, Vec2, log,
     variant::{Dict, Variant},
 };
 use golf_sim_conditions::{analysis::value::CourseAnalysis, plan::RoundPlan};
@@ -128,6 +128,7 @@ impl Round {
         analysis: Arc<CourseAnalysis>,
     ) -> Result<Self, Refusal> {
         let record = RoundRecord::from_bytes(bytes)?;
+        let _span = log::round(Seed(record.request.seed)).entered();
         // A build's release and commit do not change a replay; every format and model version
         // does.
         for (key, version) in RoundRecord::build_versions().entries() {
@@ -253,6 +254,7 @@ impl Round {
                 "the round has no hole in play".into(),
             )));
         }
+        let _span = log::round(Seed(self.record.request.seed)).entered();
         let step = self.hole.act(action)?;
         self.close_if_ended();
         Ok(step)
