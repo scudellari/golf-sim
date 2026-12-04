@@ -229,6 +229,48 @@ fn the_caddie_plans_the_first_address_from_the_players_stock() {
     }
 }
 
+/// The plan for a point the player picked after turning the face, retuning the Stock to it while
+/// the plan is on its way when `retune`.
+fn picked_plan(mode: Mode, retune: bool) -> plan::ShotPlan {
+    let mut console = console(mode);
+    console.advance(1).unwrap();
+    console.defer_previews(true);
+    let cup = console.hole().plan().unwrap().target;
+    let face = Input::Adjust {
+        setting: Setting::Face,
+        steps: 2,
+        big: false,
+    };
+    console.handle(Command::new(10, face)).unwrap();
+    console
+        .handle(Command::new(
+            20,
+            Input::AimAt(golf_sim_base::Vec2::new(cup.x, cup.z)),
+        ))
+        .unwrap();
+    if retune {
+        console
+            .handle(Command::new(30, Input::PresetUpdate))
+            .unwrap();
+        assert!(console.view(30).planning, "a retune does not drop the plan");
+    }
+    for job in console.pending_previews() {
+        console.finish_preview(job);
+    }
+    console.hole().plan().cloned().unwrap()
+}
+
+#[test]
+fn the_caddie_plans_from_the_profile_as_it_was_when_asked() {
+    for mode in [Mode::Easy, Mode::Caddie] {
+        assert_eq!(
+            picked_plan(mode, true),
+            picked_plan(mode, false),
+            "{mode:?}"
+        );
+    }
+}
+
 /// A console at Easy on the test course's first hole, with the caddie's plan taken up, on the
 /// first seed whose plan turns the aim off its line for the crosswind.
 fn turned_by_its_plan() -> Console {
@@ -272,6 +314,45 @@ fn a_new_level_puts_back_the_aim_the_last_plan_turned() {
         turned,
         "Tour asks no caddie, and the aim stays where the plan left it"
     );
+}
+
+/// Plays a Tour console's first stroke on the meter's mark and returns the impact's stamp.
+fn swing_on_the_mark(console: &mut Console) -> i64 {
+    press(console, 1_400_000);
+    press(console, 2_300_000);
+    let ring = console.view(2_300_000).stroke.meter.unwrap().ring_s;
+    let impact = 2_300_000 + (ring * 1e6).round() as i64;
+    press(console, impact);
+    impact
+}
+
+#[test]
+fn a_level_changed_in_the_watch_plans_the_next_address() {
+    let mut console = console(Mode::Tour);
+    let impact = swing_on_the_mark(&mut console);
+    assert_eq!(console.view(impact).stroke.phase, Phase::Watch);
+    let caddie = Input::PlaySetting { key: 1, value: 1.0 };
+    console.handle(Command::new(impact + 1, caddie)).unwrap();
+    console.advance(impact + 60_000_000).unwrap();
+    assert_eq!(
+        console.view(impact + 60_000_000).stroke.phase,
+        Phase::Address
+    );
+    assert!(
+        console.hole().plan().is_some(),
+        "the caddie of the new level plans the next address"
+    );
+
+    let mut console = self::console(Mode::Caddie);
+    let impact = swing_on_the_mark(&mut console);
+    let tour = Input::PlaySetting { key: 1, value: 2.0 };
+    console.handle(Command::new(impact + 1, tour)).unwrap();
+    console.advance(impact + 60_000_000).unwrap();
+    assert_eq!(
+        console.view(impact + 60_000_000).stroke.phase,
+        Phase::Address
+    );
+    assert!(console.hole().plan().is_none(), "Tour plans nothing");
 }
 
 #[test]

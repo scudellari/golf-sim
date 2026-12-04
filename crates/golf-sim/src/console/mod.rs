@@ -433,8 +433,10 @@ impl Console {
         self.plan_to(cup, now_usec, true);
     }
 
-    /// Asks for the caddie's plan to `target`. The hole takes it up only when it comes back.
+    /// Asks for the caddie's plan to `target`, from the profile as it is now. The hole takes it up
+    /// only when it comes back.
     fn plan_to(&mut self, target: Vec3, now_usec: i64, arriving: bool) {
+        self.hole.plan_from(&self.strokes.profile);
         if self.mode() == Mode::Tour {
             return;
         }
@@ -522,7 +524,6 @@ impl Console {
             }
         }
         let (change, events) = self.strokes.hear_address(&command, &self.hole);
-        self.hole.plan_from(&self.strokes.profile);
         if let Change::AimedAt(point) = change {
             self.plan_to(Vec3::new(point.x, 0.0, point.y), now, false);
         }

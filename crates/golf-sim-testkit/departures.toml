@@ -503,7 +503,7 @@ change = "precision: the putt line ends at its first point 0.9 m from the start,
 fixture = "traces/hole"
 id_sha256 = "73fa0d2e41158b5890107dc32fcd7df3835a566c64a6bc43b0d307fe0f9961ea"
 call = 64
-change = "precision: the reference keeps the rest of the stroke before in single precision, and a start one step of it away carries this stroke's total 0.15 m farther, as far as the difference"
+change = "precision: the reference keeps the rest of the stroke before in single precision, and a start one step of it away moves this stroke's total by 0.15 m, as far as the difference"
 
 [[trace_departure]]
 fixture = "traces/hole"
