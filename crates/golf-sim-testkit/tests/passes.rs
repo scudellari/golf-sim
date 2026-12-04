@@ -1,6 +1,6 @@
-//! The passes runner plays each recorded run of the calendar, weather pattern, history and
-//! timeline passes again on the layers it read, and fails one whose writes are not the
-//! reference's.
+//! The passes runner plays each recorded run of a pass again on the layers it read, and fails
+//! one whose writes are not the reference's: passes-a (the calendar, weather pattern, history and
+//! timeline) and passes-b (the maintenance, rough, wear, moisture, firmness and green speed).
 
 use std::{
     fs,
@@ -21,6 +21,10 @@ fn public() -> Variant {
     corpus::read(&workspace().join("testdata/generator/passes-a/fixture.bin")).unwrap()
 }
 
+fn public_b() -> Variant {
+    corpus::read(&workspace().join("testdata/generator/passes-b/fixture.bin")).unwrap()
+}
+
 fn cases(fixture: &mut Variant) -> &mut Vec<Variant> {
     let Variant::Dict(header) = fixture else {
         panic!("expected a fixture header");
@@ -31,9 +35,22 @@ fn cases(fixture: &mut Variant) -> &mut Vec<Variant> {
     &mut cases.items
 }
 
+/// The check's report of `fixture`, written in the corpus layout beside the analysis its passes
+/// read.
 fn check(fixture: &Variant, name: &str) -> Result<String, String> {
-    let dir = std::env::temp_dir().join(format!("golf-passes-a-{}-{name}", std::process::id()));
+    let Variant::Dict(header) = fixture else {
+        panic!("expected a fixture header");
+    };
+    let key = header.get("layer").and_then(Variant::as_str).unwrap();
+    let root = std::env::temp_dir().join(format!("golf-passes-{}-{name}", std::process::id()));
+    let dir = root.join(key);
     fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(root.join("generator/analysis")).unwrap();
+    fs::copy(
+        workspace().join("testdata/generator/analysis/fixture.bin"),
+        root.join("generator/analysis/fixture.bin"),
+    )
+    .unwrap();
     let path = dir.join("fixture.bin");
     let payload = variant::encode(fixture).unwrap();
     let mut bytes = b"GSCORP01".to_vec();
@@ -42,7 +59,7 @@ fn check(fixture: &Variant, name: &str) -> Result<String, String> {
     fs::write(&path, bytes).unwrap();
     let run = FixtureRun::read(&path, None, &[workspace().join("testdata/courses")]).unwrap();
     let report = run.check();
-    fs::remove_dir_all(&dir).unwrap();
+    fs::remove_dir_all(&root).unwrap();
     report
         .map(|report| report.to_string())
         .map_err(|error| error.to_string())
@@ -105,7 +122,10 @@ fn the_safe_defaults_are_not_the_run() {
 #[test]
 fn each_ported_row_is_the_reference_table_s() {
     use golf_sim_conditions::{
-        engine::passes::{calendar, history, timeline, weather_pattern},
+        engine::passes::{
+            calendar, firmness, green_speed, history, maintenance, moisture, rough, timeline, wear,
+            weather_pattern,
+        },
         layers::Scope,
     };
     let mut engine =
@@ -130,6 +150,12 @@ fn each_ported_row_is_the_reference_table_s() {
         weather_pattern::pass(),
         history::pass(),
         timeline::pass(),
+        maintenance::pass(),
+        rough::pass(),
+        moisture::pass(),
+        firmness::pass(),
+        green_speed::pass(),
+        wear::pass(),
     ] {
         let row = rows
             .items
@@ -169,4 +195,77 @@ fn case<'a>(fixture: &'a mut Variant, id: &str) -> &'a mut Dict {
             _ => None,
         })
         .unwrap_or_else(|| panic!("no case {id}"))
+}
+
+#[test]
+fn the_public_runs_of_each_pass_b_pass() {
+    let mut fixture = public_b();
+    let n = cases(&mut fixture).len();
+    let passes: Vec<String> = cases(&mut fixture)
+        .iter()
+        .filter_map(|case| case.as_dict()?.get("pass")?.as_str().map(str::to_owned))
+        .collect();
+    for pass in [
+        "maintenance",
+        "rough",
+        "wear",
+        "moisture",
+        "firmness",
+        "green_speed",
+    ] {
+        assert!(
+            passes.iter().any(|p| p == pass),
+            "the public cases run {pass}"
+        );
+    }
+    let report = check(&fixture, "public-b").unwrap();
+    assert!(report.contains(&format!("checked {n} cases")), "{report}");
+}
+
+#[test]
+fn a_wear_run_on_another_stream_fails() {
+    let mut fixture = public_b();
+    let case = cases(&mut fixture)
+        .iter_mut()
+        .find_map(|case| match case {
+            Variant::Dict(dict)
+                if dict.get("pass").and_then(Variant::as_str) == Some("wear")
+                    && dict.get("safe") == Some(&Variant::Bool(false)) =>
+            {
+                Some(dict)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let Some(Variant::Int(seed)) = case.get_mut("try_seed") else {
+        panic!("expected a try seed");
+    };
+    *seed = (seed.value() + 1).into();
+    let report = check(&fixture, "wear").unwrap_err();
+    assert!(report.contains("output.writes.wear"), "{report}");
+}
+
+#[test]
+fn a_moisture_one_single_precision_step_away_fails() {
+    let mut fixture = public_b();
+    let case = cases(&mut fixture)
+        .iter_mut()
+        .find_map(|case| match case {
+            Variant::Dict(dict)
+                if dict.get("pass").and_then(Variant::as_str) == Some("moisture") =>
+            {
+                Some(dict)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let Some(Variant::Dict(writes)) = case.get_mut("writes") else {
+        panic!("expected writes");
+    };
+    let Some(Variant::PackedFloat32Array(moisture)) = writes.get_mut("moisture") else {
+        panic!("expected moisture");
+    };
+    moisture[0] = f64::from(f32::from_bits((moisture[0] as f32).to_bits() + 1));
+    let report = check(&fixture, "moisture-step").unwrap_err();
+    assert!(report.contains("output.writes.moisture[0]"), "{report}");
 }

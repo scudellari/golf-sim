@@ -671,10 +671,11 @@ fn layers(value: &Variant) -> Result<Variant> {
 
 /// `generator/passes-a` and the keys of the other passes: each recorded run of a pass played
 /// again on the layers it read, on its stream, at its hour, and held to what it wrote and to the
-/// violations it made. A pass that golf-sim has not ported yet fails its case. The passes of
-/// passes-a read no course analysis, so its runs stand on an empty one.
-pub(super) fn pass_runs(run: &mut FixtureRun, header: &Dict) -> Vec<Projected> {
-    rows(header)
+/// violations it made. A pass that golf-sim has not ported yet fails its case. Each run reads its
+/// course's analysis from the `generator/analysis` fixture beside it.
+pub(super) fn pass_runs(run: &mut FixtureRun, header: &Dict) -> Result<Vec<Projected>> {
+    let analyses = analyses(&run.companion("generator/analysis")?)?;
+    Ok(rows(header)
         .map(|case| {
             let course = course_id(case)?;
             let revision = as_dict(field(case, "course")?, "course")?
@@ -682,41 +683,70 @@ pub(super) fn pass_runs(run: &mut FixtureRun, header: &Dict) -> Vec<Projected> {
                 .and_then(Variant::as_str)
                 .ok_or("course.revision: expected a string")?
                 .to_owned();
+            let analysis = analyses
+                .get(&(course.clone(), revision.clone()))
+                .ok_or_else(|| {
+                    format!("generator/analysis has no analysis of {course} at {revision}")
+                })?;
             match run.open_course(&course, &revision) {
-                Ok(opened) => pass_pair(case, &opened).map(compared),
+                Ok(opened) => pass_pair(case, &opened, analysis).map(compared),
                 Err(outcome) => Ok((Variant::Nil, *outcome)),
             }
         })
-        .collect()
+        .collect())
+}
+
+/// Each course's analysis in a `generator/analysis` fixture, by course id and revision.
+fn analyses(fixture: &Variant) -> Result<BTreeMap<(String, String), CourseAnalysis>> {
+    let header = as_dict(fixture, "generator/analysis")?;
+    let mut out = BTreeMap::new();
+    for case in rows(header) {
+        let course = as_dict(field(case, "course")?, "course")?;
+        let stamps = as_dict(field(case, "stamps")?, "stamps")?;
+        let Variant::PackedByteArray(bytes) = field(case, "bytes")? else {
+            return Err("bytes: expected the analysis bytes".into());
+        };
+        let expected = Stamps {
+            course_revision: text(stamps, "course_revision")?,
+            version: text(stamps, "version")?,
+            sim_version: text(stamps, "sim_version")?,
+        };
+        let analysis = CourseAnalysis::from_bytes(bytes, &expected)
+            .map_err(|refusal| format!("{refusal:?}"))?;
+        out.insert((text(course, "id")?, text(course, "revision")?), analysis);
+    }
+    Ok(out)
 }
 
 fn ported(id: &str) -> Option<Pass> {
-    use golf_sim_conditions::engine::passes::{calendar, history, timeline, weather_pattern};
+    use golf_sim_conditions::engine::passes::{
+        calendar, firmness, green_speed, history, maintenance, moisture, rough, timeline, wear,
+        weather_pattern,
+    };
     Some(match id {
         calendar::ID => calendar::pass(),
         weather_pattern::ID => weather_pattern::pass(),
         history::ID => history::pass(),
         timeline::ID => timeline::pass(),
+        maintenance::ID => maintenance::pass(),
+        rough::ID => rough::pass(),
+        wear::ID => wear::pass(),
+        moisture::ID => moisture::pass(),
+        firmness::ID => firmness::pass(),
+        green_speed::ID => green_speed::pass(),
         _ => return None,
     })
 }
 
-fn pass_pair(case: &Dict, course: &golf_sim_course::course::Course) -> Result<(Variant, Variant)> {
+fn pass_pair(
+    case: &Dict,
+    course: &golf_sim_course::course::Course,
+    analysis: &CourseAnalysis,
+) -> Result<(Variant, Variant)> {
     let id = text(case, "pass")?;
     let row = ported(&id).ok_or_else(|| format!("pass {id:?} has no port"))?;
     let request = RoundRequest::from_variant(field(case, "request")?, "request")?;
-    let analysis = CourseAnalysis {
-        stamps: Stamps {
-            course_revision: String::new(),
-            version: String::new(),
-            sim_version: String::new(),
-        },
-        material_count: 0,
-        areas: Vec::new(),
-        landing_zones: Vec::new(),
-        greens: Vec::new(),
-    };
-    let mut layers = Layers::new(course, &analysis, &request);
+    let mut layers = Layers::new(course, analysis, &request);
     let Variant::Array(reads) = field(case, "reads")? else {
         return Err("reads: expected an array".into());
     };
@@ -764,4 +794,50 @@ fn pass_pair(case: &Dict, course: &golf_sim_course::course::Course) -> Result<(V
         ("violations", violations(staged.violations)),
     ]);
     Ok((expected, actual))
+}
+
+/// `generator/analysis`: each course's analysis bytes, decoded and encoded again to the same
+/// bytes, which decode to the same analysis. Building an analysis from its course and holding it to these is the builder's check.
+pub(super) fn analysis(header: &Dict) -> Vec<Projected> {
+    rows(header)
+        .map(|case| {
+            let stamps = as_dict(field(case, "stamps")?, "stamps")?;
+            let Variant::PackedByteArray(bytes) = field(case, "bytes")? else {
+                return Err("bytes: expected the analysis bytes".into());
+            };
+            let expected = Stamps {
+                course_revision: text(stamps, "course_revision")?,
+                version: text(stamps, "version")?,
+                sim_version: text(stamps, "sim_version")?,
+            };
+            let decode = |bytes: &[u8]| {
+                CourseAnalysis::from_bytes(bytes, &expected)
+                    .map_err(|refusal| format!("{refusal:?}"))
+            };
+            let decoded = decode(bytes)?;
+            let again = decoded.to_bytes()?;
+            let reread = decode(&again)?;
+            let projected = |bytes: Vec<u8>, analysis: &CourseAnalysis| {
+                object([
+                    ("bytes", Variant::PackedByteArray(bytes)),
+                    ("zone_count", analysis.zone_count().into()),
+                    ("most_wind_share", analysis.most_wind_share().into()),
+                    (
+                        "zone_shares",
+                        Variant::PackedFloat64Array(
+                            analysis
+                                .landing_zones
+                                .iter()
+                                .map(|zone| zone.share)
+                                .collect(),
+                        ),
+                    ),
+                ])
+            };
+            Ok(compared((
+                projected(bytes.clone(), &decoded),
+                projected(again, &reread),
+            )))
+        })
+        .collect()
 }
