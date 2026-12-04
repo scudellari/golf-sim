@@ -755,11 +755,7 @@ impl FixtureRun {
                         threshold: "rolling stop",
                         first_over_bound: failure.clone(),
                     })
-                    .map_err(|stop| {
-                        format!(
-                            "replay from recorded launch: {failure}; first contact: {contact}; stop: {stop}"
-                        )
-                    })
+                    .map_err(|stop| format!("replay from recorded launch: {contact}; stop: {stop}"))
                 })?,
             ),
         };
@@ -820,7 +816,7 @@ impl FixtureRun {
             |checkpoint| replay(Some(checkpoint)),
         ) {
             Ok(_) => "recorded launch",
-            Err(failure) if self.runner == Runner::PhysicsFacade => {
+            Err(_) if self.runner == Runner::PhysicsFacade => {
                 let raw = physics::facade_with_launch(case, course, true, Some(&launch))?;
                 match physics::playback::verify_first_contact(
                     expected,
@@ -838,14 +834,10 @@ impl FixtureRun {
                             &replayed,
                             &raw,
                             limits,
-                            |start, precision| {
-                                physics::replay_roll(case, course, start, precision)
-                            },
+                            |start, precision| physics::replay_roll(case, course, start, precision),
                         )
                         .map_err(|stop| {
-                            format!(
-                                "replay from recorded launch: {failure}; first contact: {contact}; stop: {stop}"
-                            )
+                            format!("replay from recorded launch: {contact}; stop: {stop}")
                         })?;
                         "recorded launch, rolling stop"
                     }

@@ -562,7 +562,23 @@ pub(crate) fn verify_response(
     step_scale: Real,
     replay: impl Fn(IntegrationCheckpoint) -> Result<Variant, String>,
 ) -> Result<Option<VerifiedResponse>, String> {
-    verify_resumed(expected, computed, limits, step_scale, replay, false)
+    verify_resumed(
+        expected,
+        computed,
+        limits,
+        step_scale,
+        replay,
+        Restart::Incoming,
+    )
+}
+
+/// Where a shot that leaves a row is replayed from.
+enum Restart<'a> {
+    /// The last recorded checkpoint before the failure.
+    Incoming,
+    /// The recorded first event, when the failure is that obstacle contact and the check proves
+    /// the contact itself.
+    FirstContact(&'a dyn Fn() -> Result<(), String>),
 }
 
 /// Proves an obstacle contact at the first event whose outgoing state leaves its row. The flight
@@ -576,18 +592,19 @@ pub(crate) fn verify_first_contact(
     raw: &Variant,
     limits: &Layer,
     step_scale: Real,
-    first: impl Fn(Precision) -> Result<FirstEvent, String>,
+    replay_first: impl Fn(Precision) -> Result<FirstEvent, String>,
     replay: impl Fn(IntegrationCheckpoint) -> Result<Variant, String>,
 ) -> Result<VerifiedResponse, String> {
-    let first_event = |value: &Variant| -> Result<Variant, String> {
+    let events_1 = |value: &Variant| -> Result<Variant, String> {
         let events = array(shot_fields(value)?, "events").unwrap_or_default();
         events
             .get(1)
             .cloned()
             .ok_or_else(|| "no events[1]".to_owned())
     };
-    reproduce_first_event(&first_event(expected)?, &first_event(raw)?, &first)?;
-    let proof = verify_resumed(expected, computed, limits, step_scale, replay, true)?
+    let reproduced = || reproduce_first_event(&events_1(expected)?, &events_1(raw)?, &replay_first);
+    let restart = Restart::FirstContact(&reproduced);
+    let proof = verify_resumed(expected, computed, limits, step_scale, replay, restart)?
         .ok_or_else(|| "no checkpoint leaves its row".to_owned())?;
     Ok(VerifiedResponse {
         threshold: "first contact",
@@ -595,15 +612,13 @@ pub(crate) fn verify_first_contact(
     })
 }
 
-/// With `from_first_contact`, a failure at a first event that is an obstacle contact resumes from
-/// the recorded contact itself; otherwise from the last checkpoint before the failure.
 fn verify_resumed(
     expected: &Variant,
     computed: &Variant,
     limits: &Layer,
     step_scale: Real,
     replay: impl Fn(IntegrationCheckpoint) -> Result<Variant, String>,
-    from_first_contact: bool,
+    restart: Restart<'_>,
 ) -> Result<Option<VerifiedResponse>, String> {
     let reference = shot_fields(expected)?;
     let actual = shot_fields(computed)?;
@@ -636,13 +651,15 @@ fn verify_resumed(
     let Some(threshold) = failure.response else {
         return Err(failure.message);
     };
-    let checkpoint = if from_first_contact {
-        first_contact(reference, &failure)
-    } else {
-        incoming_checkpoint(reference, actual, prefix, limits, &failure)
-    };
-    let Some(checkpoint) = checkpoint else {
-        return Err(failure.message);
+    let checkpoint = match restart {
+        Restart::Incoming => incoming_checkpoint(reference, actual, prefix, limits, &failure)
+            .ok_or_else(|| failure.message.clone())?,
+        Restart::FirstContact(reproduced) => {
+            let checkpoint = first_contact(reference, &failure)
+                .ok_or_else(|| format!("{}; not a first obstacle contact", failure.message))?;
+            reproduced().map_err(|why| format!("{}; {why}", failure.message))?;
+            checkpoint
+        }
     };
     let resumed = replay(checkpoint).map_err(|error| {
         format!(
@@ -916,7 +933,9 @@ fn first_contact(reference: &Dict, failure: &Failure) -> Option<IntegrationCheck
         return None;
     }
     let fields = array(reference, "events")?.get(1)?.as_dict()?;
-    (code(fields, "kind") == Some(EventKind::Obstacle as i64)).then_some(())?;
+    if code(fields, "kind") != Some(EventKind::Obstacle as i64) {
+        return None;
+    }
     recorded_checkpoint(fields, 1, EventKind::Obstacle)
 }
 
@@ -1198,6 +1217,34 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("positions"), "{error}");
+        let error = verify_first_contact(
+            &reference,
+            &core,
+            &core,
+            &limits,
+            1.0,
+            |precision| {
+                Ok(contact(match precision {
+                    Precision::Double => 4.47,
+                    Precision::Reference => 4.49,
+                }))
+            },
+            resumed,
+        )
+        .unwrap_err();
+        assert!(error.contains("differs from the core"), "{error}");
+        let later = contact_shot(4.49, 2.5);
+        let error = verify_first_contact(
+            &reference,
+            &later,
+            &later,
+            &limits,
+            1.0,
+            replays(4.49),
+            |_| panic!("a failure after the first contact is not restarted from it"),
+        )
+        .unwrap_err();
+        assert!(error.contains("not a first obstacle contact"), "{error}");
     }
 
     #[test]
