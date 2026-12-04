@@ -10,12 +10,12 @@ pub mod view;
 use std::{collections::VecDeque, convert::Infallible, sync::Arc};
 
 use golf_sim_base::{ClubId, Real, Seed, Vec2, Vec3, fm, trace::NoProbe};
-use golf_sim_conditions::lies::BallLie;
+use golf_sim_conditions::{lies::BallLie, world::World};
 use golf_sim_stroke::{
     address::Address,
     bag,
     delivery::DeliveryInput,
-    results::{Preview, StrokeResult},
+    results::StrokeResult,
     stroke::{self, StrokeInput},
 };
 use golf_sim_swing::spec::SwingSpec;
@@ -30,12 +30,12 @@ use crate::{
         Event, EventKind, NOT_STARTED, StrokeJob,
         address::{AddressState, Setup, Situation},
         command::{Command, Input},
-        stroke_loop::{AddressWorld, LoopJob, LoopMode, Step, StrokeLoop},
+        stroke_loop::{AddressWorld, LoopJob, LoopMode, Start, Step, StrokeLoop},
         view::Phase,
     },
     observe,
     records::hole::StrokeFacts,
-    setup::{PlaySettings, Profile},
+    setup::{Mode, PlaySettings, Profile},
 };
 
 /// The most shots the history keeps.
@@ -150,9 +150,13 @@ impl AddressWorld for Station<'_> {
         self.settings.meter_spec(input)
     }
 
-    /// The range shows no preview yet.
-    fn preview(&self, _: &AddressState, _: Vec3) -> Option<Preview> {
-        None
+    /// The range coaches, so it tells everything at every level.
+    fn level(&self) -> Mode {
+        Mode::Easy
+    }
+
+    fn read<R>(&self, _: Real, read: impl FnOnce(&World<'_>) -> R) -> R {
+        read(&self.practice.world)
     }
 }
 
@@ -179,7 +183,7 @@ impl Range {
             strokes: StrokeLoop::new(placeholder, Setup::stock(club)),
             breakdown_ready: false,
         };
-        range.begin(NOT_STARTED, true);
+        range.begin(NOT_STARTED, Start::First);
         range
     }
 
@@ -333,6 +337,7 @@ impl Range {
             ball_position: address.situation.ball.spot,
             footprint: setup.address.footprint(setup.club),
             meter: self.strokes.meter(now_usec),
+            hud: self.strokes.hud(now_usec, &self.station()),
             report: self.strokes.report().cloned(),
             report_landed: playback.is_none_or(|playback| playback.landed),
             report_final: playback.is_none_or(|playback| playback.at_rest),
@@ -363,7 +368,8 @@ impl Range {
         let events = self.enter_setup(now_usec);
         if arrived {
             self.strokes.address.select_club(station_club);
-            self.strokes.refresh(now_usec);
+            let station = Station::of(&self.practice, &self.profile, self.attempt_seed);
+            self.strokes.refresh(now_usec, &station);
         }
         events
     }
@@ -372,7 +378,7 @@ impl Range {
     fn enter_setup(&mut self, now_usec: i64) -> Vec<Event> {
         self.profile.range_choices = self.setup.to_choices();
         self.build_world();
-        let mut events = self.begin(now_usec, false);
+        let mut events = self.begin(now_usec, Start::NewWorld);
         events.push(Event::new(EventKind::RangeChanged, now_usec));
         events.push(Event::new(EventKind::ProfileChanged, now_usec));
         events
@@ -380,7 +386,7 @@ impl Range {
 
     /// Starts an address for the next ball at the station. The club and setup carry over, and
     /// the aim while the ball and the target stay where they were.
-    fn begin(&mut self, now_usec: i64, first: bool) -> Vec<Event> {
+    fn begin(&mut self, now_usec: i64, start: Start) -> Vec<Event> {
         self.attempt_seed = self
             .setup
             .session_seed
@@ -396,7 +402,8 @@ impl Range {
             first_aim: self.setup.line(),
             target: self.setup.target(),
         };
-        self.strokes.begin(situation, now_usec, first);
+        let station = Station::of(&self.practice, &self.profile, self.attempt_seed);
+        self.strokes.begin(situation, now_usec, start, &station);
         vec![Event::phase(Phase::Address, now_usec)]
     }
 
@@ -542,7 +549,7 @@ impl LoopMode for Range {
             Step::Play(job) => self.finish_stroke(*job),
             Step::Watched(time_usec) => {
                 self.attempt += 1;
-                self.begin(time_usec, false)
+                self.begin(time_usec, Start::SameWorld)
             }
         })
     }

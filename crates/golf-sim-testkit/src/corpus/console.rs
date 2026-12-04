@@ -944,7 +944,7 @@ const HUD_NUMBERS: [&str; 10] = [
     "face_half_width_m",
 ];
 
-fn reference_hud(hud: &Dict, path: &str) -> Result<Variant> {
+pub(super) fn reference_hud(hud: &Dict, path: &str) -> Result<Variant> {
     let mut fields = vec![
         ("level", Variant::Int(integer(hud, "level")?.into())),
         ("bag_index", Variant::Int(integer(hud, "bag_index")?.into())),
@@ -963,7 +963,7 @@ fn reference_hud(hud: &Dict, path: &str) -> Result<Variant> {
     Ok(Variant::Dict(object_dict(fields)))
 }
 
-fn hud_value(hud: &HudView) -> Variant {
+pub(super) fn hud_value(hud: &HudView) -> Variant {
     // The reference's PlaySettings.InfoLevel, in its order.
     let level: i64 = match hud.mode {
         Mode::Easy => 0,

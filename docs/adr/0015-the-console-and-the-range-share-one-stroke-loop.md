@@ -1,6 +1,6 @@
 # 0015. The console and the range share one stroke loop
 
-- Status: Accepted
+- Status: Accepted, amended 2026-12-03
 - Date: 2026-12-02
 
 ## Context
@@ -26,4 +26,10 @@ golf-sim built the console first, with the loop's stages inside `Console`. The r
 
 - A change to the address, the swing, the commit or the watch is made once and reaches both modes.
 - `traces/hole` and `traces/range`, public and on a consumer's real course, give byte-identical drift and check output before and after the change.
-- The range's view and the console's view still repeat the loop's fields, and only the console has a HUD. The range's HUD is the next use of the shared loop.
+- The range's view and the console's view still repeat the loop's fields. Only the console had a HUD, until the amendment below.
+
+## Amendment (2026-12-03): the HUD is the loop's
+
+- `StrokeLoop::hud` builds the HUD for both modes, and the loop holds the stock carry. `AddressWorld` no longer gives a preview. It gives the level the HUD tells at and a read of the world at the address's clock, and the loop reads the preview, the wind, the caddie's read and the rangefinder's ground through them. The hole tells at the player's level. The range tells at Easy, because it coaches, as the reference's range does.
+- An address starts from `Start::First`, `Start::NewWorld` or `Start::SameWorld`. The preview carries over only while the ball and the target stay put in the same world, as in the reference. Every stroke at the hole moves the clock, so the hole always starts a new world. The range's next ball keeps its world, and a new option builds a new one.
+- `traces/range` compares the HUD at address and in the swing, under `traces/hole`'s bounds for the HUD. That includes the rangefinder's Easy read.

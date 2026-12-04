@@ -291,6 +291,14 @@ discrete_share = 0.0
 "calls[*].value.playback.ball" = { abs = 0.05 }
 "calls[*].value.playback.time_s" = { abs = 0.01 }
 "calls[*].value.playback.rest_s" = { abs = 0.01 }
+# The HUD is the stroke loop's, under traces/hole's bounds.
+"calls[*].value.hud.plays_like_m" = { abs = 0.1 }
+"calls[*].value.hud.range_plays_like_m" = { abs = 0.1 }
+"calls[*].value.hud.nominal_carry_m" = { abs = 0.1 }
+"calls[*].value.hud.stock_carry_m" = { abs = 0.1 }
+"calls[*].value.hud.nominal_roll_m" = { abs = 0.05 }
+"calls[*].value.hud.putt_line" = { abs = 0.05 }
+"calls[*].value.hud.aim_distance_m" = { abs = 1e-3 }
 
 [hole]
 abs = 0.0

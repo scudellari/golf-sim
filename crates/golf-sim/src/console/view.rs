@@ -1,6 +1,7 @@
 //! The values a screen draws from the console: `view(now)` builds them and changes nothing.
 
 use golf_sim_base::{ClubId, Real, Vec2, Vec3};
+use golf_sim_conditions::world::World;
 use golf_sim_course::legal::StanceFootprint;
 use golf_sim_physics::{facade::standard_club, samplers::GroundSampler, values::units::MPH};
 use golf_sim_stroke::{
@@ -11,7 +12,7 @@ use golf_sim_stroke::{
 };
 use golf_sim_swing::session::SwingView;
 
-use super::Console;
+use super::stroke_loop::{AddressWorld, StrokeLoop};
 pub use super::watch::PlaybackView;
 use crate::{
     observe::{CardStroke, ShotReport},
@@ -171,17 +172,23 @@ pub struct HoleView {
     pub card: Vec<CardStroke>,
 }
 
-impl Console {
-    /// The HUD for the address in hand, read in the world and from the ball of that address.
-    pub(super) fn hud(&self, now_usec: i64) -> HudView {
-        let mode = self.mode();
-        let state = &self.strokes.address;
+impl StrokeLoop {
+    /// The HUD for the address in hand, read in its mode's world and from the ball of that
+    /// address.
+    pub(crate) fn hud(&self, now_usec: i64, world: &impl AddressWorld) -> HudView {
+        let mode = world.level();
+        world.read(self.address.situation.clock_s, |air| {
+            self.hud_in(now_usec, mode, air)
+        })
+    }
+
+    fn hud_in(&self, now_usec: i64, mode: Mode, world: &World<'_>) -> HudView {
+        let state = &self.address;
         let situation = &state.situation;
         let club = state.setup.club;
         let ball = situation.ball;
         let spot = ball.spot;
         let aim = state.aim();
-        let world = self.hole.world_at(situation.clock_s);
         let gust_time_s = ((now_usec - state.start_usec) as Real / 1e6).max(0.0);
         let wind = world.wind_readout(spot, gust_time_s);
         let felt = wind.felt_mps;
@@ -192,40 +199,34 @@ impl Console {
         // Tour reads with the assists the player turned on, which the console does not hold yet.
         let read = |target: Vec3, along: Vec3| {
             (mode == Mode::Caddie)
-                .then(|| caddie::read(&world, &ball, along, target, &Term::ALL, None))
+                .then(|| caddie::read(world, &ball, along, target, &Term::ALL, None))
                 .filter(CaddieRead::adjusts)
                 .map(|read| read.plays_like_m)
         };
         let easy = mode == Mode::Easy;
-        let preview = self.strokes.preview.as_ref().filter(|_| mode.has_caddie());
-        let range = state
-            .range
-            .filter(|_| self.strokes.at_address())
-            .map(|range| {
-                let ground = world
-                    .ground()
-                    .sample_ground(range.point.x, range.point.y)
-                    .height_m;
-                let point = Vec3::new(range.point.x, ground + range.above_ground_m, range.point.y);
-                let rise = point.y - spot.y;
-                let along = Vec3::new(point.x - spot.x, 0.0, point.z - spot.z);
-                let plays_like = if easy {
-                    self.strokes
-                        .range_preview
-                        .as_ref()
-                        .and_then(exact_plays_like)
-                } else {
-                    read(
-                        point,
-                        if along.length() > MIN_AIM_POINT_M {
-                            along.normalized()
-                        } else {
-                            aim
-                        },
-                    )
-                };
-                (Vec2::new(flat(point), rise).length(), rise, plays_like)
-            });
+        let preview = self.preview.as_ref().filter(|_| mode.has_caddie());
+        let range = state.range.filter(|_| self.at_address()).map(|range| {
+            let ground = world
+                .ground()
+                .sample_ground(range.point.x, range.point.y)
+                .height_m;
+            let point = Vec3::new(range.point.x, ground + range.above_ground_m, range.point.y);
+            let rise = point.y - spot.y;
+            let along = Vec3::new(point.x - spot.x, 0.0, point.z - spot.z);
+            let plays_like = if easy {
+                self.range_preview.as_ref().and_then(exact_plays_like)
+            } else {
+                read(
+                    point,
+                    if along.length() > MIN_AIM_POINT_M {
+                        along.normalized()
+                    } else {
+                        aim
+                    },
+                )
+            };
+            (Vec2::new(flat(point), rise).length(), rise, plays_like)
+        });
         HudView {
             mode,
             bag_index: bag::ids()
@@ -247,12 +248,12 @@ impl Console {
             plays_like_m: if easy {
                 preview.and_then(exact_plays_like)
             } else {
-                read(self.strokes.preview_target(), aim)
+                read(self.preview_target(), aim)
             },
             nominal_carry_m: preview
                 .filter(|_| easy)
                 .and_then(|preview| finite(preview.carry_to_target_m).or(finite(preview.carry_m))),
-            stock_carry_m: self.stock.as_ref().and_then(|stock| stock.carry_m),
+            stock_carry_m: self.stock_carry_m(),
             aim_distance_m: state
                 .aim_point
                 .map(|point| flat(Vec3::new(point.x, 0.0, point.y))),

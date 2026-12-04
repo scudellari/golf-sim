@@ -4,8 +4,10 @@
 //! plays it and starts the watch. When the watch ends, the mode says what follows: another
 //! address, or a phase of its own, while the loop idles.
 
-use golf_sim_base::{Real, Surface, Vec3};
+use golf_sim_base::{ClubId, Real, Surface, Vec3};
+use golf_sim_conditions::world::World;
 use golf_sim_stroke::{
+    address::Address,
     results::{Preview, StrokeResult},
     stroke::{self, StrokeInput},
 };
@@ -20,7 +22,11 @@ use super::{
     view::{AddressView, Phase},
     watch::{PlaybackView, REST_HOLD_S, Watch},
 };
-use crate::{hole::PressedStroke, observe::ShotReport};
+use crate::{
+    hole::PressedStroke,
+    observe::{self, ShotReport},
+    setup::Mode,
+};
 
 /// The world a mode plays its addresses in, as the loop reads it.
 pub(crate) trait AddressWorld {
@@ -30,9 +36,12 @@ pub(crate) trait AddressWorld {
     /// The meter a swing of `input` is judged on.
     fn meter(&self, input: &StrokeInput) -> SwingSpec;
 
-    /// The caddie's preview of the address's setup to `target`, as it reads when its job falls
-    /// due. None where the mode shows none.
-    fn preview(&self, address: &AddressState, target: Vec3) -> Option<Preview>;
+    /// The level the HUD tells at: the player's at the hole, and Easy on the range, which
+    /// coaches.
+    fn level(&self) -> Mode;
+
+    /// Reads the world at the clock of an address: its air, its ground and its cup.
+    fn read<R>(&self, clock_s: Real, read: impl FnOnce(&World<'_>) -> R) -> R;
 }
 
 /// A mode of the stroke loop: the hole or the range. The mode carries each step of its loop
@@ -107,6 +116,16 @@ impl StrokeJob {
     }
 }
 
+/// What an address starts from. A new world, as a stroke's moved clock or a range's new
+/// options make, ends the preview read in the last one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Start {
+    /// The first address, which puts the first ball down.
+    First,
+    NewWorld,
+    SameWorld,
+}
+
 /// A phase a mode shows over the idle loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pause {
@@ -136,6 +155,15 @@ pub(crate) enum Step {
     Watched(i64),
 }
 
+/// The stock carry of a club and setup. It reads nothing of the world, so it changes only with
+/// them.
+#[derive(Debug)]
+struct StockCarry {
+    club: ClubId,
+    address: Address,
+    carry_m: Option<Real>,
+}
+
 /// The last stroke played: its playback and its report.
 #[derive(Debug)]
 struct Played {
@@ -160,6 +188,8 @@ pub(crate) struct StrokeLoop {
     range_ready: bool,
     stroke: Option<StrokeJob>,
     played: Option<Played>,
+    /// The club and setup the stock carry was last read for, and the carry.
+    stock: Option<StockCarry>,
     /// How long a ball that is not holed rests on screen before the next address.
     hold_s: Real,
 }
@@ -180,6 +210,7 @@ impl StrokeLoop {
             range_ready: false,
             stroke: None,
             played: None,
+            stock: None,
             hold_s: REST_HOLD_S,
         }
     }
@@ -218,10 +249,17 @@ impl StrokeLoop {
     }
 
     /// Starts an address in `situation` at `now_usec`, and says whether the ball or the target
-    /// moved. The club and setup carry over; the aim and the rangefinder only while neither moved.
-    pub fn begin(&mut self, situation: Situation, now_usec: i64, first: bool) -> bool {
+    /// moved. The club and setup carry over; the aim and the rangefinder only while neither moved,
+    /// and the preview only while neither moved in the same world.
+    pub fn begin(
+        &mut self,
+        situation: Situation,
+        now_usec: i64,
+        start: Start,
+        world: &impl AddressWorld,
+    ) -> bool {
         let state = &mut self.address;
-        let moved = first
+        let moved = start == Start::First
             || !same_point(situation.ball.spot, state.situation.ball.spot)
             || situation.target != state.situation.target;
         if moved {
@@ -231,15 +269,16 @@ impl StrokeLoop {
             state.range = None;
             self.clear_range();
         }
-        // Every stroke moves the clock, so the world the last preview read is gone.
-        self.preview = None;
+        if moved || start != Start::SameWorld {
+            self.preview = None;
+        }
         let state = &mut self.address;
         state.flagstick_in = situation.ball.surface != Surface::Green;
         state.situation = situation;
         state.start_usec = now_usec;
         self.stage = Stage::Address;
         self.stroke = None;
-        self.refresh(now_usec);
+        self.refresh(now_usec, world);
         moved
     }
 
@@ -253,11 +292,42 @@ impl StrokeLoop {
         self.stage = Stage::Address;
     }
 
-    /// Asks for a new preview once the change has rested, in place of any on its way.
-    pub fn refresh(&mut self, now_usec: i64) {
+    /// Asks for a new preview once the change has rested, in place of any on its way. The stock
+    /// carry follows the club and the setup at once.
+    pub fn refresh(&mut self, now_usec: i64, world: &impl AddressWorld) {
         self.address.refresh(now_usec);
         self.preview_ready = false;
         self.preview_due = None;
+        let setup = &self.address.setup;
+        let stale = self
+            .stock
+            .as_ref()
+            .is_none_or(|stock| stock.club != setup.club || !stock.address.same_as(&setup.address));
+        if stale {
+            let input = world.input(&self.address);
+            let teed = self.address.situation.ball.is_teed();
+            self.stock = Some(StockCarry {
+                club: setup.club,
+                address: setup.address.clone(),
+                carry_m: observe::stock_carry_reading(input, teed).map(|carry| carry.exact_m),
+            });
+        }
+    }
+
+    /// The setup's carry in still standard air on level ground. None for a putt.
+    pub fn stock_carry_m(&self) -> Option<Real> {
+        self.stock.as_ref().and_then(|stock| stock.carry_m)
+    }
+
+    /// The caddie's preview of the setup in hand to `target`, as it reads when its job falls
+    /// due. None at a level that shows none.
+    fn preview_to(&self, target: Vec3, world: &impl AddressWorld) -> Option<Preview> {
+        world.level().has_caddie().then(|| {
+            let input = world.input(&self.address);
+            world.read(self.address.situation.clock_s, |air| {
+                stroke::preview(&input, air, Some(target), None)
+            })
+        })
     }
 
     fn clear_range(&mut self) {
@@ -280,7 +350,7 @@ impl StrokeLoop {
         match change {
             Change::None => {}
             Change::Range => self.clear_range(),
-            Change::Setup | Change::AimedAt(_) => self.refresh(now),
+            Change::Setup | Change::AimedAt(_) => self.refresh(now, world),
             Change::Swing => {
                 let input = world.input(&self.address);
                 let spec = world.meter(&input);
@@ -318,7 +388,7 @@ impl StrokeLoop {
                     range.due_usec = None;
                     let point = range.point;
                     self.range_ready = true;
-                    self.range_due = world.preview(&self.address, Vec3::new(point.x, 0.0, point.y));
+                    self.range_due = self.preview_to(Vec3::new(point.x, 0.0, point.y), world);
                 }
                 if self
                     .address
@@ -327,7 +397,7 @@ impl StrokeLoop {
                 {
                     self.address.preview_due_usec = None;
                     self.preview_ready = true;
-                    self.preview_due = world.preview(&self.address, self.preview_target());
+                    self.preview_due = self.preview_to(self.preview_target(), world);
                 }
                 Step::Still
             }

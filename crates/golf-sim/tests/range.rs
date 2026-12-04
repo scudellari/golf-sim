@@ -10,7 +10,7 @@ use golf_sim::{
         Range,
         setup::{RangeOption, RangeSetup},
     },
-    setup::Profile,
+    setup::{Mode, Profile},
 };
 use golf_sim_base::{ClubId, Seed, Surface};
 
@@ -272,4 +272,33 @@ fn the_meter_stays_in_view_through_the_watch() {
     let next = range.view(skip);
     assert_eq!(next.phase, Phase::Address);
     assert!(next.meter.is_none());
+}
+
+#[test]
+fn the_range_tells_each_ball_as_at_easy_and_keeps_the_preview_of_its_world() {
+    let mut profile = Profile::default();
+    profile.settings.info_mode = Mode::Tour;
+    let mut range = Range::new(RangeSetup::new(Seed(1)), profile);
+    range.advance(1_000_000);
+    let hud = range.view(1_000_000).hud;
+    assert_eq!(hud.mode, Mode::Easy);
+    assert!(hud.stock_carry_m.is_some());
+    let carry = hud
+        .nominal_carry_m
+        .expect("Easy shows the preview's carry at every level");
+    let impact = swing(&mut range, 2_000_000);
+    let skip = impact + 600_000;
+    range.handle(Command::new(skip, Input::Skip));
+    assert_eq!(
+        range.view(skip).hud.nominal_carry_m,
+        Some(carry),
+        "the next ball in the same world keeps the preview"
+    );
+    let windy = 2;
+    select(&mut range, skip + 1, RangeOption::WindSpeed, windy);
+    assert_eq!(
+        range.view(skip + 1).hud.nominal_carry_m,
+        None,
+        "a new world ends the preview read in the last one"
+    );
 }

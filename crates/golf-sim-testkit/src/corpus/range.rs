@@ -27,9 +27,10 @@ use golf_sim_base::{
 use super::{
     Result,
     console::{
-        AddressParts, address_value, dict, events_value, integer, meter_value, object, object_dict,
-        phase_of, playback_value, reference_address, reference_events, reference_meter,
-        reference_playback, reference_report, report_value, step, vec2, vec3, wide,
+        AddressParts, address_value, dict, events_value, hud_value, integer, meter_value, object,
+        object_dict, phase_of, playback_value, reference_address, reference_events, reference_hud,
+        reference_meter, reference_playback, reference_report, report_value, step, vec2, vec3,
+        wide,
     },
     projection::{Pair, Projected, compared, rows},
 };
@@ -159,6 +160,8 @@ fn run_case(case: &Dict) -> Result<Pair> {
                     phase_of(result.get("phase"), &path)?,
                     Phase::Address | Phase::Swing
                 ) {
+                    reference.push(("hud", reference_hud(dict(result, "hud")?, &path)?));
+                    ours.push(("hud", hud_value(&view.hud)));
                     reference.extend(reference_address(result, &path)?);
                     ours.extend(address_value(&AddressParts {
                         address: &view.address,

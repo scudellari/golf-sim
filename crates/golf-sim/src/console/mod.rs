@@ -15,21 +15,19 @@ pub mod watch;
 
 use std::collections::VecDeque;
 
-use golf_sim_base::{ClubId, PromptKind, Real, Surface, Vec2, Vec3, num::wrapf};
-use golf_sim_conditions::lies::{BallLie, Sit};
-use golf_sim_stroke::{
-    address::Address,
-    caddie,
-    results::{Preview, StrokeResult},
-    stroke::{self, StrokeInput},
+use golf_sim_base::{PromptKind, Real, Surface, Vec2, Vec3, num::wrapf};
+use golf_sim_conditions::{
+    lies::{BallLie, Sit},
+    world::World,
 };
+use golf_sim_stroke::{caddie, results::StrokeResult, stroke::StrokeInput};
 use golf_sim_swing::spec::SwingSpec;
 
 pub use self::stroke_loop::StrokeJob;
 use self::{
     address::{AddressState, Change, Setup, Situation},
     command::{Command, Input},
-    stroke_loop::{AddressWorld, LoopJob, LoopMode, Pause, Step, StrokeLoop},
+    stroke_loop::{AddressWorld, LoopJob, LoopMode, Pause, Start, Step, StrokeLoop},
     view::{ConsoleView, HudView, Phase},
 };
 use crate::{
@@ -120,22 +118,11 @@ pub struct Console {
     plan: Option<PlanAsked>,
     /// The rules the hole's numbers show while a stroke is watched: those before it.
     shown: Option<golf_sim_rules::rulings::HoleRules>,
-    /// The club and setup the stock carry was last read for, and the carry.
-    stock: Option<StockCarry>,
     decide: hole::Decide,
     /// Where each next drop's ball comes to rest, in order, when a check seeds it (ADR 0017).
     drop_rests: VecDeque<Option<Vec3>>,
     /// The last seeded drop's seed and its simulated rest, until a check takes them.
     seeded_drop: Option<(Vec3, Vec3)>,
-}
-
-/// The stock carry of a club and setup. It reads nothing of the world, so it changes only with
-/// them.
-#[derive(Clone, Debug)]
-struct StockCarry {
-    club: ClubId,
-    address: Address,
-    carry_m: Option<Real>,
 }
 
 impl AddressWorld for Hole {
@@ -153,14 +140,12 @@ impl AddressWorld for Hole {
         self.record().setup.settings.meter_spec(input)
     }
 
-    /// None at Tour, which shows none.
-    fn preview(&self, address: &AddressState, target: Vec3) -> Option<Preview> {
-        if !self.record().setup.settings.info_mode.has_caddie() {
-            return None;
-        }
-        let input = self.input(address);
-        let world = self.world_at(address.situation.clock_s);
-        Some(stroke::preview(&input, &world, Some(target), None))
+    fn level(&self) -> Mode {
+        self.record().setup.settings.info_mode
+    }
+
+    fn read<R>(&self, clock_s: Real, read: impl FnOnce(&World<'_>) -> R) -> R {
+        read(&self.world_at(clock_s))
     }
 }
 
@@ -178,7 +163,6 @@ impl Console {
             strokes: StrokeLoop::new(placeholder, Setup::stock(FIRST_CLUB)),
             plan: None,
             shown: None,
-            stock: None,
             decide: hole::Decide::default(),
             drop_rests: VecDeque::new(),
             seeded_drop: None,
@@ -336,7 +320,7 @@ impl Console {
             _ => None,
         }
         .unwrap_or(address.situation.ball.spot);
-        let hud = self.hud(now_usec);
+        let hud = self.strokes.hud(now_usec, &self.hole);
         let mut hole = self.hole_view(phase);
         if phase == Phase::Address {
             hole.landing = self.landing(&hud, ball_position);
@@ -376,7 +360,7 @@ impl Console {
     }
 
     fn mode(&self) -> Mode {
-        self.hole.record().setup.settings.info_mode
+        self.hole.level()
     }
 
     /// Starts an address for the ball in play, or shows the hole's own phase when the prompt is
@@ -418,10 +402,11 @@ impl Console {
             first_aim: self.hole.first_aim(cup),
             target: cup,
         };
-        if self.strokes.begin(situation, now_usec, first) {
+        // Every stroke moves the clock, so the world the last preview read is gone.
+        let start = if first { Start::First } else { Start::NewWorld };
+        if self.strokes.begin(situation, now_usec, start, &self.hole) {
             self.plan = None;
         }
-        self.refresh_stock();
         let mut events = vec![Event::phase(Phase::Address, now_usec)];
         if again {
             self.restore();
@@ -457,29 +442,8 @@ impl Console {
         });
     }
 
-    /// Asks for a new preview once the change has rested, in place of any on its way. The stock
-    /// carry follows the club and the setup at once.
     fn refresh(&mut self, now_usec: i64) {
-        self.strokes.refresh(now_usec);
-        self.refresh_stock();
-    }
-
-    fn refresh_stock(&mut self) {
-        let state = &self.strokes.address;
-        let setup = &state.setup;
-        let stale = self
-            .stock
-            .as_ref()
-            .is_none_or(|stock| stock.club != setup.club || !stock.address.same_as(&setup.address));
-        if stale {
-            let input = self.hole.input(state);
-            let teed = state.situation.ball.is_teed();
-            self.stock = Some(StockCarry {
-                club: setup.club,
-                address: setup.address.clone(),
-                carry_m: observe::stock_carry_reading(input, teed).map(|carry| carry.exact_m),
-            });
-        }
+        self.strokes.refresh(now_usec, &self.hole);
     }
 
     /// Puts back the club, setup and aim of the stroke played again from this spot.
@@ -558,13 +522,8 @@ impl Console {
         }
         let easy = self.mode() == Mode::Easy;
         let (change, events) = self.strokes.hear_address(command, easy, &self.hole);
-        match change {
-            Change::Setup => self.refresh_stock(),
-            Change::AimedAt(point) => {
-                self.plan_to(Vec3::new(point.x, 0.0, point.y), now, false);
-                self.refresh_stock();
-            }
-            Change::None | Change::Range | Change::Swing => {}
+        if let Change::AimedAt(point) = change {
+            self.plan_to(Vec3::new(point.x, 0.0, point.y), now, false);
         }
         events
     }

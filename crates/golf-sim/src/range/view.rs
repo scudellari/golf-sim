@@ -10,14 +10,14 @@ use golf_sim_swing::session::SwingView;
 use super::{layout::RangeLayout, setup::RangeOption};
 use crate::{
     console::{
-        view::{AddressView, Phase},
+        view::{AddressView, HudView, Phase},
         watch::PlaybackView,
     },
     observe::ShotReport,
 };
 
 /// The stroke loop's values a screen draws on the range, with the range around them. The range
-/// has no caddie's plan, and it shows no HUD yet.
+/// has no caddie's plan.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RangeSessionView {
     pub phase: Phase,
@@ -30,6 +30,8 @@ pub struct RangeSessionView {
     pub footprint: StanceFootprint,
     /// The meter, from the swing key until the watch of its stroke ends.
     pub meter: Option<SwingView>,
+    /// What the HUD shows at address. The range tells it as at Easy.
+    pub hud: HudView,
     /// The shot being played back.
     pub playback: Option<PlaybackView>,
     /// The last stroke's readout. None before the first stroke.
