@@ -26,6 +26,7 @@ An ADR records one decision that shapes the core. It says what was decided, why,
 | [0018](0018-a-rolling-stop-is-replayed-at-the-reference-s-precision.md) | A rolling stop is replayed at the reference's precision | Accepted | 2026-12-03 |
 | [0019](0019-a-world-serves-constant-or-round-air.md) | A world serves constant or round air | Accepted | 2026-12-04 |
 | [0020](0020-a-round-patch-s-turn-is-not-compared.md) | A round patch's turn is not compared | Accepted | 2026-12-04 |
+| [0021](0021-generated-days-are-compared-field-by-field.md) | Generated days are compared field by field | Accepted | 2026-12-04 |
 
 ## When to write one
 

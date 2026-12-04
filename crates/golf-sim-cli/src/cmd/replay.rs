@@ -19,7 +19,9 @@ use golf_sim::{
     conditions::{
         analysis::value::CourseAnalysis,
         day_file::{Exported, read_case},
+        generate,
         plan::RoundPlan,
+        request::RoundRequest,
     },
     course::course::Course,
     hole::{Hole, InRound},
@@ -51,8 +53,8 @@ pub struct ReplayArgs {
     /// Course bundle to use. Otherwise searches GOLF_COURSES.
     #[arg(long, value_name = "DIR")]
     course: Option<PathBuf>,
-    /// Exported days to find a round's day in, a `days/exported` corpus fixture. A round
-    /// record, or a hole record of a round, needs it.
+    /// Exported days to find a round's day in, a `days/exported` corpus fixture. A round the
+    /// earlier implementation generated needs it; golf-sim's own rounds are generated again.
     #[arg(long, value_name = "FIXTURE")]
     day: Option<PathBuf>,
     /// Stop immediately after this stroke (numbered from 1).
@@ -103,6 +105,10 @@ pub fn run(command: Command) -> Outcome {
         ReproBundle::Hole(bundle) => {
             let focus = args.stroke.or_else(|| bundle_focus(&bundle));
             let (record, course) = load_hole(&bundle, args.course.as_deref())?;
+            if record.setup.round.is_some() {
+                let round = hole_round(&record, &course, args.day.as_deref())?;
+                return replay_round_hole(record, course, round, &bundle.record, focus);
+            }
             replay_hole(record, course, &bundle.record, focus, true)
         }
         ReproBundle::Round(bundle) => {
@@ -115,14 +121,27 @@ pub fn run(command: Command) -> Outcome {
 /// A round record's save file starts with these bytes.
 pub(super) const ROUND_MAGIC: &[u8] = b"LLROUND1";
 
-/// The plan and analysis of the round whose request has `fingerprint`, on `course`, from a
-/// `days/exported` fixture.
+/// The plan and analysis of the round `request` names, on `course`: generated again, or read
+/// from a `days/exported` fixture for a round the earlier implementation generated.
 pub(super) fn find_day(
     day: Option<&Path>,
-    fingerprint: &str,
+    request: &RoundRequest,
     course: &Course,
 ) -> Result<(Arc<RoundPlan>, Arc<CourseAnalysis>), Box<dyn std::error::Error>> {
-    let path = day.ok_or("a round needs its day: supply --day <days/exported fixture>")?;
+    let fingerprint = request.fingerprint.as_str();
+    let Some(path) = day else {
+        // The request carries its round's fingerprint, so generation gives that round or fails.
+        let analysis = generate::analyze(course);
+        let outcome = generate::generate(course, &analysis, request);
+        let plan = outcome.plan.ok_or_else(|| {
+            format!(
+                "{}. A round the earlier implementation generated needs its day: supply --day \
+                 <days/exported fixture>",
+                outcome.error
+            )
+        })?;
+        return Ok((Arc::new(plan), Arc::new(analysis)));
+    };
     let fixture = corpus::read(path)?;
     let Some(Variant::Array(cases)) = fixture.as_dict().and_then(|header| header.get("cases"))
     else {
@@ -155,7 +174,7 @@ pub(super) fn find_day(
     Ok((Arc::new(plan), Arc::new(analysis)))
 }
 
-/// The round a hole record names, from a `days/exported` fixture.
+/// The round a hole record names, generated again or from a `days/exported` fixture.
 pub(super) fn hole_round(
     record: &HoleRecord,
     course: &Course,
@@ -164,7 +183,7 @@ pub(super) fn hole_round(
     let Some(terms) = &record.setup.round else {
         return Ok(None);
     };
-    let (plan, analysis) = find_day(day, &terms.request.fingerprint, course)?;
+    let (plan, analysis) = find_day(day, &terms.request, course)?;
     Ok(Some(InRound::new(plan, analysis)))
 }
 
@@ -179,7 +198,7 @@ fn replay_round(bytes: &[u8], course: Option<&Path>, day: Option<&Path>) -> Outc
         course,
         "Round record",
     )?;
-    let (plan, analysis) = find_day(day, &record.request.fingerprint, &course)?;
+    let (plan, analysis) = find_day(day, &record.request, &course)?;
     let round = Round::resume(course, bytes, plan, analysis)?;
     if round.record()?.to_bytes()? != bytes {
         return Err("the round replays, and its record is written back to other bytes".into());
@@ -293,14 +312,6 @@ fn stroke_index(record: &HoleRecord, stroke: usize) -> Result<usize, String> {
         .nth(stroke.checked_sub(1).ok_or("stroke numbers start at 1")?)
         .map(|(index, _)| index)
         .ok_or_else(|| format!("stroke {stroke} is unavailable in this hole record"))
-}
-
-pub(super) fn explain_hole(
-    record: HoleRecord,
-    course: Arc<Course>,
-    stroke: usize,
-) -> Result<Trace, Box<dyn std::error::Error>> {
-    explain_hole_in(record, course, None, stroke)
 }
 
 /// Explains a stroke of a hole, in its generated round when it has one.

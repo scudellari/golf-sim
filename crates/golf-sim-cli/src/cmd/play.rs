@@ -12,7 +12,10 @@ use golf_sim::{
     setup::{HoleSetup, Mode},
 };
 
-use super::Outcome;
+use super::{
+    Outcome,
+    day::{DayChoice, PlayedDay, day_choice},
+};
 use crate::protocol::{self, Acted, Decision, Operation, ProfileName, Refused, Reply, Success};
 
 #[derive(Subcommand)]
@@ -27,8 +30,9 @@ pub struct PlayArgs {
     course: PathBuf,
     #[arg(long)]
     hole: i64,
-    #[arg(long, value_enum, default_value = "constant")]
-    day: Day,
+    /// `constant`, or the seed of a generated day to play the hole in.
+    #[arg(long, default_value = "constant", value_parser = day_choice)]
+    day: DayChoice,
     #[arg(long, default_value_t = 1, allow_negative_numbers = true)]
     seed: i64,
     #[arg(long, value_enum, default_value = "caddie")]
@@ -36,11 +40,6 @@ pub struct PlayArgs {
     /// Default skill profile for strokes that omit their swing.
     #[arg(long, value_enum)]
     profile: Option<ProfileName>,
-}
-
-#[derive(Clone, ValueEnum)]
-enum Day {
-    Constant,
 }
 
 #[derive(Clone, ValueEnum)]
@@ -53,8 +52,13 @@ enum InfoMode {
 pub fn run(command: Command) -> Outcome {
     let Command::Play(args) = command;
     let course = Course::open(&args.course)?;
-    let mut setup = match args.day {
-        Day::Constant => HoleSetup::standard(&course, args.hole, Seed(args.seed)),
+    let day = match args.day {
+        DayChoice::Constant => None,
+        DayChoice::Seed(seed) => Some(PlayedDay::generate(&course, seed)?),
+    };
+    let mut setup = match &day {
+        None => HoleSetup::standard(&course, args.hole, Seed(args.seed)),
+        Some(day) => day.setup(&course, args.hole, args.seed),
     };
     setup.settings.info_mode = match args.mode {
         InfoMode::Easy => Mode::Easy,
@@ -62,7 +66,11 @@ pub fn run(command: Command) -> Outcome {
         InfoMode::Tour => Mode::Tour,
     };
     let record = HoleRecord::begin(setup, HoleRecord::agent_driver("golf play"));
-    let mut hole = Hole::resume(course.clone(), &record.to_bytes()?)?;
+    let mut hole = Hole::resume_in(
+        course.clone(),
+        &record.to_bytes()?,
+        day.as_ref().map(PlayedDay::round),
+    )?;
     if let Err(error) = serve(
         &mut hole,
         &course,

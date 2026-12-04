@@ -77,11 +77,7 @@ pub fn build(course: &Course) -> CourseAnalysis {
         }
     }
     CourseAnalysis {
-        stamps: Stamps {
-            course_revision: course.revision().into(),
-            version: VERSION.into(),
-            sim_version: tunables::VERSION.into(),
-        },
+        stamps: stamps(course),
         material_count: data.materials.len() as i64,
         areas: (0..data.terrain_tiles.len())
             .map(|tile| area(course, tile))
@@ -92,6 +88,16 @@ pub fn build(course: &Course) -> CourseAnalysis {
             .iter()
             .map(|hole| super::greens::surface(course, &ground, hole))
             .collect(),
+    }
+}
+
+/// The stamps an analysis of `course` made by this build carries: the course revision, this
+/// builder's version, and the physics version its test putts roll on.
+pub fn stamps(course: &Course) -> Stamps {
+    Stamps {
+        course_revision: course.revision().into(),
+        version: VERSION.into(),
+        sim_version: tunables::VERSION.into(),
     }
 }
 

@@ -24,7 +24,10 @@ use golf_sim::{
 };
 use serde::Serialize;
 
-use super::Outcome;
+use super::{
+    Outcome,
+    day::{DayChoice, PlayedDay, day_choice},
+};
 use crate::{
     policy::{self, Hands, Played},
     protocol::{ProfileName, write_line},
@@ -46,6 +49,9 @@ pub struct BatchArgs {
     /// Inclusive range of seeds.
     #[arg(long, value_name = "FIRST-LAST", value_parser = seed_range, allow_hyphen_values = true)]
     seeds: RangeInclusive<i64>,
+    /// `constant`, or the seed of a generated day to play every hole in.
+    #[arg(long, default_value = "constant", value_parser = day_choice)]
+    day: DayChoice,
     #[arg(long, default_value = "1")]
     jobs: NonZeroUsize,
     /// Save a hole record for each play.
@@ -115,9 +121,14 @@ pub fn run(command: Command) -> Outcome {
     if let Some(path) = &args.records {
         fs::create_dir_all(path)?;
     }
+    let day = match args.day {
+        DayChoice::Constant => None,
+        DayChoice::Seed(seed) => Some(PlayedDay::generate(&course, seed)?),
+    };
     let play = |seed, hole| {
         let (result, diagnostic) = play_one(
             &course,
+            day.as_ref(),
             seed,
             hole,
             mode,
@@ -180,7 +191,7 @@ pub fn run(command: Command) -> Outcome {
     Ok(())
 }
 
-fn seed_range(text: &str) -> Result<RangeInclusive<i64>, String> {
+pub(super) fn seed_range(text: &str) -> Result<RangeInclusive<i64>, String> {
     let (first, last) = text
         .get(1..)
         .and_then(|tail| tail.find('-'))
@@ -194,8 +205,13 @@ fn seed_range(text: &str) -> Result<RangeInclusive<i64>, String> {
     Ok(first..=last)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one play's course, day, seed, hole, policy and outputs"
+)]
 fn play_one(
     course: &Arc<Course>,
+    day: Option<&PlayedDay>,
     seed: i64,
     number: i64,
     mode: Mode,
@@ -203,14 +219,17 @@ fn play_one(
     records: Option<&Path>,
     repros: &Path,
 ) -> (PlayResult, Option<String>) {
-    let mut setup = HoleSetup::standard(course, number, Seed(seed));
+    let mut setup = match day {
+        None => HoleSetup::standard(course, number, Seed(seed)),
+        Some(day) => day.setup(course, number, seed),
+    };
     setup.settings.info_mode = mode;
     let record = HoleRecord::begin(setup, HoleRecord::agent_driver("golf batch"));
     let mut hole = None;
     let result = panic::catch_unwind(panic::AssertUnwindSafe(|| -> Result<Played, String> {
         let bytes = record.to_bytes().map_err(|error| error.to_string())?;
         let hole = hole.insert(
-            Hole::resume(course.clone(), &bytes)
+            Hole::resume_in(course.clone(), &bytes, day.map(PlayedDay::round))
                 .map_err(|error| error.to_string())?
                 .with_traces(3),
         );

@@ -32,7 +32,8 @@ pub fn run(command: Command) -> Outcome {
                     .or_else(|| replay::bundle_focus(&bundle))
                     .ok_or("this bundle contains no strokes")?;
                 let (record, course) = replay::load_hole(&bundle, explicit)?;
-                replay::explain_hole(record, course, stroke)?
+                let round = replay::hole_round(&record, &course, args.day.as_deref())?;
+                replay::explain_hole_in(record, course, round, stroke)?
             }
             ReproBundle::Round(bundle) => {
                 let focus = &bundle.manifest.focus;

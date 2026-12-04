@@ -16,13 +16,13 @@ use std::{
 };
 
 use golf_sim_base::{
-    Real, Seed, Vec2,
+    Real, Seed, Vec2, Vec3,
     seed::SeedStream,
     variant::{Array, Dict, Variant},
 };
 use golf_sim_conditions::{
     analysis::{
-        builder,
+        builder, greens,
         raster::Raster,
         terrain::{self, Grid},
         value::{CourseAnalysis, Stamps},
@@ -31,9 +31,14 @@ use golf_sim_conditions::{
         context::Layers,
         engine::{self as generator, Check, Pass, Step},
     },
+    grounds::CourseGround,
     layers::{Field, HourLayers, RoundLayers, Scope},
     request::RoundRequest,
 };
+
+mod rounds;
+
+pub(super) use rounds::round_runs;
 
 use super::{
     FixtureRun, Result,
@@ -1059,9 +1064,43 @@ pub(super) fn analysis(run: &mut FixtureRun, header: &Dict) -> Vec<Projected> {
             };
             let mut built = builder::build(&course);
             built.stamps.sim_version = recorded.stamps.sim_version.clone();
-            Ok(compared((recorded.to_variant(), built.to_variant())))
+            let Variant::Array(probes) = field(case, "holding")? else {
+                return Err("holding: expected an array of probes".into());
+            };
+            let ground = CourseGround::new(&course, 0.5, 0.3, 0.0);
+            let mut rolled = Vec::new();
+            for probe in &probes.items {
+                let probe = as_dict(probe, "holding")?;
+                let Some(Variant::Vector3(position)) = probe.get("position") else {
+                    return Err("holding.position: expected a Vector3".into());
+                };
+                let [x, y, z] = position.values;
+                let speed = greens::holding_speed(&ground, Vec3::new(x, y, z));
+                rolled.push(object([
+                    ("hole", field(probe, "hole")?.clone()),
+                    ("position", field(probe, "position")?.clone()),
+                    ("holding_speed_m", speed.into()),
+                ]));
+            }
+            Ok(compared((
+                with_holding(recorded.to_variant(), Variant::Array(probes.clone())),
+                with_holding(built.to_variant(), Variant::Array(Array::new(rolled))),
+            )))
         })
         .collect()
+}
+
+/// An analysis's dictionary with the holding probes beside its fields.
+fn with_holding(analysis: Variant, holding: Variant) -> Variant {
+    let Variant::Dict(analysis) = analysis else {
+        return analysis;
+    };
+    let entries = analysis.entries().iter().cloned();
+    Variant::Dict(Dict::new(
+        entries
+            .chain([(Variant::from("holding"), holding)])
+            .collect(),
+    ))
 }
 
 #[cfg(test)]

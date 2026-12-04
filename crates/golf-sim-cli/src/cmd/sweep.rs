@@ -12,7 +12,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use golf_sim::{course::course::Course, records::hole::HoleRecord};
 use serde::Deserialize;
 
-use super::Outcome;
+use super::{Outcome, batch::seed_range};
 use crate::{
     protocol::ProfileName,
     report::{Play, PlayError, Report},
@@ -31,7 +31,7 @@ pub struct SweepArgs {
     /// Comma-separated hole numbers. Defaults to every hole.
     #[arg(long, value_delimiter = ',', allow_negative_numbers = true)]
     holes: Vec<i64>,
-    /// A constant day or an inclusive range of day seeds.
+    /// `constant`, or an inclusive range of generated days' seeds, FIRST-LAST.
     #[arg(long, default_value = "constant", allow_hyphen_values = true)]
     days: String,
     /// Comma-separated skill profiles. Defaults to the players, who model real golfers.
@@ -64,9 +64,14 @@ fn days(value: &str) -> Result<Vec<Day>, String> {
             batch_args: Vec::new(),
         }]);
     }
-    Err(format!(
-        "unsupported --days {value:?}. Use 'constant'. Day seed ranges require the day generator"
-    ))
+    let range = seed_range(value)
+        .map_err(|error| format!("--days {value:?}: expected 'constant' or FIRST-LAST: {error}"))?;
+    Ok(range
+        .map(|seed| Day {
+            name: seed.to_string(),
+            batch_args: vec!["--day".into(), seed.to_string().into()],
+        })
+        .collect())
 }
 
 #[derive(Deserialize)]

@@ -167,19 +167,27 @@ fn sweep_reports_score_distribution_and_totals() {
 }
 
 #[test]
-fn generated_days_are_refused_until_the_generator_lands() {
+fn a_sweep_plays_each_generated_day() {
     let dir = Scratch::new();
-    let output = sweep(&dir)
-        .args(["--days", "1-20", "--seeds", "1-1"])
+    let stdout = success(
+        sweep(&dir)
+            .args(["--days", "3-4", "--seeds", "1-1", "--holes", "1", "--json"])
+            .output()
+            .unwrap(),
+    );
+    let report: Value = serde_json::from_slice(&stdout).unwrap();
+    let days: Vec<_> = report["holes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["day"].as_str().unwrap())
+        .collect();
+    assert_eq!(days, ["3", "3", "4", "4"]);
+    let refused = sweep(&dir)
+        .args(["--days", "4-3", "--seeds", "1-1"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    let error = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        error.contains("Day seed ranges require the day generator"),
-        "{error}"
-    );
+    assert_eq!(refused.status.code(), Some(1));
 }
 
 #[test]
