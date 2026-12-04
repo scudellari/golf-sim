@@ -52,31 +52,32 @@ pub struct Walk {
     pub time_s: Real,
 }
 
+/// The round between and around its holes: the card, the stage and the walk. The hole in play
+/// lives beside it, in a `Round` or in the console's round, and each step that reads the hole is
+/// handed it.
 #[derive(Debug)]
-pub struct Round {
+pub(crate) struct RoundState {
     course: Arc<Course>,
     plan: Arc<RoundPlan>,
     analysis: Arc<CourseAnalysis>,
     /// Every hole begun, with how each ended. The hole in play's own bytes are filled in by
     /// `record()`.
     record: RoundRecord,
-    hole: Hole,
     stage: Stage,
     /// The walk to the hole in play, or None on the first hole.
     walk: Option<Walk>,
 }
 
-impl Round {
-    /// Starts a round of `plan` from the `tees` tees, played by `driver`. The plan and analysis
-    /// must be the ones the plan was generated on, for `course`.
-    pub fn start(
+impl RoundState {
+    /// Starts a round as `Round::start` does, with its first hole.
+    pub(crate) fn start(
         course: Arc<Course>,
         plan: Arc<RoundPlan>,
         analysis: Arc<CourseAnalysis>,
         tees: &str,
         pick_up: PickUpRule,
         driver: Dict,
-    ) -> Result<Self, Refusal> {
+    ) -> Result<(Self, Hole), Refusal> {
         if pick_up.over_par < 1 {
             return Err(Refusal::Round(
                 "a pick-up cap is at least one over par".into(),
@@ -105,17 +106,201 @@ impl Round {
             .ok_or_else(|| Refusal::Round(format!("{} has no hole to play", data.name)))?;
         let tee_time_s = plan.round().calendar.tee_time_s;
         let hole = begin_hole(&course, &plan, &analysis, &record, first, tee_time_s)?;
-        let mut round = Self {
+        let mut state = Self {
             course,
             plan,
             analysis,
             record,
-            hole,
             stage: Stage::Playing,
             walk: None,
         };
-        round.add_entry();
-        Ok(round)
+        state.add_entry(&hole);
+        Ok((state, hole))
+    }
+
+    pub(crate) fn course(&self) -> &Course {
+        &self.course
+    }
+
+    pub(crate) fn plan(&self) -> &RoundPlan {
+        &self.plan
+    }
+
+    pub(crate) fn stage(&self) -> Stage {
+        self.stage
+    }
+
+    pub(crate) fn walk(&self) -> Option<Walk> {
+        self.walk
+    }
+
+    pub(crate) fn pick_up_rule(&self) -> PickUpRule {
+        self.record.pick_up
+    }
+
+    /// Every hole begun, the hole in play last, with how each ended.
+    pub(crate) fn holes(&self) -> &[RoundHole] {
+        &self.record.holes
+    }
+
+    /// The tee set the round plays.
+    pub(crate) fn tees(&self) -> &str {
+        &self.record.tees
+    }
+
+    pub(crate) fn record(&self, hole: &Hole) -> Result<RoundRecord, Refusal> {
+        let mut record = self.record.clone();
+        if let Some(last) = record.holes.last_mut() {
+            last.record = hole.record().to_bytes()?;
+        }
+        Ok(record)
+    }
+
+    pub(crate) fn pick_up(&mut self, hole: &Hole) -> bool {
+        let rules = hole.rules();
+        if self.stage != Stage::Playing
+            || self.record.pick_up.mode == PickUpMode::Off
+            || rules.holed()
+            || rules.picked_up()
+        {
+            return false;
+        }
+        self.end_hole(hole, Ending::PickedUp);
+        true
+    }
+
+    /// Leaves an ended hole as `Round::leave_hole` does, and returns the next hole once it has
+    /// begun.
+    pub(crate) fn leave_hole(&mut self, hole: &Hole) -> Result<Option<Hole>, Refusal> {
+        if self.stage != Stage::Ended {
+            return Ok(None);
+        }
+        let index = self.record.holes.len();
+        let Some(next) = self.course.data().holes.get(index) else {
+            self.stage = Stage::Done;
+            return Ok(None);
+        };
+        let walk = walk_to(&self.course, &self.plan, &self.record.tees, index);
+        let clock_s = hole.clock_s() + walk.time_s;
+        self.record = self.record(hole)?;
+        let next = begin_hole(
+            &self.course,
+            &self.plan,
+            &self.analysis,
+            &self.record,
+            next,
+            clock_s,
+        )?;
+        self.walk = Some(walk);
+        self.add_entry(&next);
+        self.stage = Stage::Walking;
+        Ok(Some(next))
+    }
+
+    pub(crate) fn arrive(&mut self) {
+        if self.stage == Stage::Walking {
+            self.stage = Stage::Playing;
+        }
+    }
+
+    pub(crate) fn cap(&self) -> i64 {
+        self.record.holes.last().map_or(0, |hole| hole.par) + self.record.pick_up.over_par
+    }
+
+    fn add_entry(&mut self, hole: &Hole) {
+        let number = hole.record().setup.hole;
+        let par = self.course.hole(number).map_or(0, |hole| hole.par);
+        self.record.holes.push(RoundHole {
+            number,
+            record: Vec::new(),
+            ending: Ending::Playing,
+            strokes: 0,
+            putts: 0,
+            penalties: 0,
+            par,
+        });
+    }
+
+    /// True with the ball at rest at address: the hole not holed and no ruling pending.
+    fn at_address(hole: &Hole) -> bool {
+        let rules = hole.rules();
+        !rules.holed() && !rules.picked_up() && !rules.pending()
+    }
+
+    /// True when the rule picks the hole up by itself: a ball at rest past the hole's most
+    /// strokes, in `Cap` mode with automatic pick-up.
+    pub(crate) fn should_pick_up(&self, hole: &Hole) -> bool {
+        let rule = self.record.pick_up;
+        rule.mode == PickUpMode::Cap
+            && rule.automatic
+            && Self::at_address(hole)
+            && hole.rules().strokes() as i64 + 1 > self.cap()
+    }
+
+    /// Ends the hole in play when it has ended without the round hearing it. Returns the ending
+    /// when it ended now.
+    pub(crate) fn close_if_ended(&mut self, hole: &Hole) -> Option<Ending> {
+        if self.record.holes.last().is_some_and(RoundHole::finished) {
+            return None;
+        }
+        let ending = if hole.rules().holed() {
+            Ending::Holed
+        } else if self.should_pick_up(hole) {
+            Ending::PickedUp
+        } else {
+            return None;
+        };
+        self.end_hole(hole, ending);
+        Some(ending)
+    }
+
+    fn end_hole(&mut self, hole: &Hole, ending: Ending) {
+        let (strokes, putts, penalties) =
+            score(&self.course, hole, self.record.pick_up, self.cap(), ending);
+        if let Some(entry) = self.record.holes.last_mut() {
+            entry.ending = ending;
+            entry.strokes = strokes;
+            entry.putts = putts;
+            entry.penalties = penalties;
+        }
+        self.stage = Stage::Ended;
+    }
+
+    /// Where a resumed round stands: on the final card, on the last hole's result, on the walk
+    /// to a hole with no stroke yet, or on the hole in play.
+    fn stage_after_resume(&self, hole: &Hole) -> Stage {
+        if self.record.finished() {
+            return Stage::Done;
+        }
+        if self.record.holes.last().is_some_and(RoundHole::finished) {
+            return Stage::Ended;
+        }
+        if self.record.holes.len() > 1 && hole.record().entries.is_empty() {
+            return Stage::Walking;
+        }
+        Stage::Playing
+    }
+}
+
+#[derive(Debug)]
+pub struct Round {
+    state: RoundState,
+    hole: Hole,
+}
+
+impl Round {
+    /// Starts a round of `plan` from the `tees` tees, played by `driver`. The plan and analysis
+    /// must be the ones the plan was generated on, for `course`.
+    pub fn start(
+        course: Arc<Course>,
+        plan: Arc<RoundPlan>,
+        analysis: Arc<CourseAnalysis>,
+        tees: &str,
+        pick_up: PickUpRule,
+        driver: Dict,
+    ) -> Result<Self, Refusal> {
+        let (state, hole) = RoundState::start(course, plan, analysis, tees, pick_up, driver)?;
+        Ok(Self { state, hole })
     }
 
     /// Rebuilds a round from its record, its plan and its analysis: each hole through
@@ -205,26 +390,25 @@ impl Round {
         }
         let hole =
             hole.ok_or_else(|| Refusal::Round("the round record has no hole begun".into()))?;
-        let mut round = Self {
+        let mut state = RoundState {
             course,
             plan,
             analysis,
             record,
-            hole,
             stage: Stage::Playing,
             walk,
         };
-        round.close_if_ended();
-        round.stage = round.stage_after_resume();
-        Ok(round)
+        state.close_if_ended(&hole);
+        state.stage = state.stage_after_resume(&hole);
+        Ok(Self { state, hole })
     }
 
     pub fn plan(&self) -> &RoundPlan {
-        &self.plan
+        self.state.plan()
     }
 
     pub fn stage(&self) -> Stage {
-        self.stage
+        self.state.stage
     }
 
     /// The hole in play, or the hole walked to.
@@ -234,29 +418,25 @@ impl Round {
 
     /// The walk to the hole in play, or None on the first hole.
     pub fn walk(&self) -> Option<Walk> {
-        self.walk
+        self.state.walk
     }
 
     /// The record so far. It is the save file.
     pub fn record(&self) -> Result<RoundRecord, Refusal> {
-        let mut record = self.record.clone();
-        if let Some(last) = record.holes.last_mut() {
-            last.record = self.hole.record().to_bytes()?;
-        }
-        Ok(record)
+        self.state.record(&self.hole)
     }
 
     /// Plays an action on the hole in play. A holed ball ends the hole, and in `Cap` mode with
     /// automatic pick-up so does a ball at rest past the hole's most strokes.
     pub fn act(&mut self, action: Action) -> Result<Step, ActionRefusal> {
-        if self.stage != Stage::Playing {
+        if self.state.stage != Stage::Playing {
             return Err(ActionRefusal::Invalid(Refusal::Round(
                 "the round has no hole in play".into(),
             )));
         }
-        let _span = log::round(Seed(self.record.request.seed)).entered();
+        let _span = log::round(Seed(self.state.record.request.seed)).entered();
         let step = self.hole.act(action)?;
-        self.close_if_ended();
+        self.state.close_if_ended(&self.hole);
         Ok(step)
     }
 
@@ -264,140 +444,38 @@ impl Round {
     /// ends the hole as `act` would. A check plays another implementation's rounds this way.
     #[doc(hidden)]
     pub fn act_recorded(&mut self, facts: StrokeFacts, rest: Vec3) -> Result<Step, Refusal> {
-        if self.stage != Stage::Playing {
+        if self.state.stage != Stage::Playing {
             return Err(Refusal::Round("the round has no hole in play".into()));
         }
-        let _span = log::round(Seed(self.record.request.seed)).entered();
+        let _span = log::round(Seed(self.state.record.request.seed)).entered();
         let step = self.hole.act_recorded(facts, rest)?;
-        self.close_if_ended();
+        self.state.close_if_ended(&self.hole);
         Ok(step)
     }
 
     /// Picks up on the hole in play, which scores the cap. Only in `Cap` mode, at address or at a
     /// ruling. Returns whether the hole ended.
     pub fn pick_up(&mut self) -> bool {
-        let rules = self.hole.rules();
-        if self.stage != Stage::Playing
-            || self.record.pick_up.mode == PickUpMode::Off
-            || rules.holed()
-            || rules.picked_up()
-        {
-            return false;
-        }
-        self.end_hole(Ending::PickedUp);
-        true
+        self.state.pick_up(&self.hole)
     }
 
     /// Leaves an ended hole: begins the next one, in the record too, and starts the walk to its
     /// tee, or ends the round after the last hole.
     pub fn leave_hole(&mut self) -> Result<Stage, Refusal> {
-        if self.stage != Stage::Ended {
-            return Ok(self.stage);
+        if let Some(next) = self.state.leave_hole(&self.hole)? {
+            self.hole = next;
         }
-        let index = self.record.holes.len();
-        let Some(next) = self.course.data().holes.get(index) else {
-            self.stage = Stage::Done;
-            return Ok(self.stage);
-        };
-        let walk = walk_to(&self.course, &self.plan, &self.record.tees, index);
-        let clock_s = self.hole.clock_s() + walk.time_s;
-        self.record = self.record()?;
-        self.hole = begin_hole(
-            &self.course,
-            &self.plan,
-            &self.analysis,
-            &self.record,
-            next,
-            clock_s,
-        )?;
-        self.walk = Some(walk);
-        self.add_entry();
-        self.stage = Stage::Walking;
-        Ok(self.stage)
+        Ok(self.state.stage)
     }
 
     /// The golfer reaches the tee, and the hole's play begins there.
     pub fn arrive(&mut self) {
-        if self.stage == Stage::Walking {
-            self.stage = Stage::Playing;
-        }
+        self.state.arrive();
     }
 
     /// The most strokes the hole in play scores.
     pub fn cap(&self) -> i64 {
-        self.record.holes.last().map_or(0, |hole| hole.par) + self.record.pick_up.over_par
-    }
-
-    fn add_entry(&mut self) {
-        let number = self.hole.record().setup.hole;
-        let par = self.course.hole(number).map_or(0, |hole| hole.par);
-        self.record.holes.push(RoundHole {
-            number,
-            record: Vec::new(),
-            ending: Ending::Playing,
-            strokes: 0,
-            putts: 0,
-            penalties: 0,
-            par,
-        });
-    }
-
-    /// True with the ball at rest at address: the hole not holed and no ruling pending.
-    fn at_address(&self) -> bool {
-        let rules = self.hole.rules();
-        !rules.holed() && !rules.picked_up() && !rules.pending()
-    }
-
-    fn should_pick_up(&self) -> bool {
-        let rule = self.record.pick_up;
-        rule.mode == PickUpMode::Cap
-            && rule.automatic
-            && self.at_address()
-            && self.hole.rules().strokes() as i64 + 1 > self.cap()
-    }
-
-    /// Ends the hole in play when it has ended without the round hearing it.
-    fn close_if_ended(&mut self) {
-        if self.record.holes.last().is_some_and(RoundHole::finished) {
-            return;
-        }
-        if self.hole.rules().holed() {
-            self.end_hole(Ending::Holed);
-        } else if self.should_pick_up() {
-            self.end_hole(Ending::PickedUp);
-        }
-    }
-
-    fn end_hole(&mut self, ending: Ending) {
-        let (strokes, putts, penalties) = score(
-            &self.course,
-            &self.hole,
-            self.record.pick_up,
-            self.cap(),
-            ending,
-        );
-        if let Some(entry) = self.record.holes.last_mut() {
-            entry.ending = ending;
-            entry.strokes = strokes;
-            entry.putts = putts;
-            entry.penalties = penalties;
-        }
-        self.stage = Stage::Ended;
-    }
-
-    /// Where a resumed round stands: on the final card, on the last hole's result, on the walk
-    /// to a hole with no stroke yet, or on the hole in play.
-    fn stage_after_resume(&self) -> Stage {
-        if self.record.finished() {
-            return Stage::Done;
-        }
-        if self.record.holes.last().is_some_and(RoundHole::finished) {
-            return Stage::Ended;
-        }
-        if self.record.holes.len() > 1 && self.hole.record().entries.is_empty() {
-            return Stage::Walking;
-        }
-        Stage::Playing
+        self.state.cap()
     }
 }
 
