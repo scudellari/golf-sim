@@ -9,18 +9,22 @@ use golf_sim::{
     },
     hole::Hole,
     records::hole::{Entry, HoleRecord},
-    setup::{HoleSetup, Mode},
+    setup::{HoleSetup, Mode, Profile},
 };
 use golf_sim_base::{ClubId, PromptKind, Seed, Vec3, variant::Variant};
 use golf_sim_course::course::Course;
-use golf_sim_stroke::{address::Setting, caddie::ShotKind, plan};
+use golf_sim_stroke::{address::Setting, caddie::ShotKind, plan, stroke};
 
 fn console(mode: Mode) -> Console {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
     let course = Course::open(&data.join("courses/test-course")).unwrap();
     let mut setup = HoleSetup::standard(&course, 1, Seed(1));
     setup.settings.info_mode = mode;
-    Console::new(Hole::start(course, setup).unwrap())
+    let profile = Profile {
+        settings: setup.settings,
+        ..Profile::default()
+    };
+    Console::new(Hole::start(course, setup).unwrap(), profile)
 }
 
 fn press(console: &mut Console, time_usec: i64) -> Vec<EventKind> {
@@ -207,7 +211,11 @@ fn a_ball_played_again_restores_the_club_setup_and_aim() {
     hole.act(Action::GoForward).unwrap();
     assert!(hole.prompt().from_last_spot());
 
-    let console = Console::new(hole);
+    let profile = Profile {
+        settings: hole.record().setup.settings,
+        ..Profile::default()
+    };
+    let console = Console::new(hole, profile);
     let view = console.view(0);
     let Some(Entry::Stroke(played)) = console.hole().record().entries.first() else {
         panic!("expected the stroke first");
@@ -229,7 +237,11 @@ fn a_wedge_slot_resets_to_its_shot_setup() {
     assert_eq!(chip.slot, 2);
     assert_eq!(
         chip.address,
-        plan::shot_address(ShotKind::Chip, ClubId::SandWedge)
+        plan::shot_setup(
+            ShotKind::Chip,
+            ClubId::SandWedge,
+            stroke::stock(ClubId::SandWedge)
+        )
     );
     console
         .handle(Command::new(

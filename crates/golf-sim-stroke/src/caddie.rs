@@ -79,6 +79,27 @@ pub enum ShotKind {
     Putt,
 }
 
+impl ShotKind {
+    pub const ALL: [Self; 5] = [
+        Self::Full,
+        Self::Pitch,
+        Self::Chip,
+        Self::Bunker,
+        Self::Putt,
+    ];
+
+    /// The reference's `ShotPlan.LABELS`, which a profile file keys a tuned slot by.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "Full swing",
+            Self::Pitch => "Pitch",
+            Self::Chip => "Chip",
+            Self::Bunker => "Bunker splash",
+            Self::Putt => "Putt",
+        }
+    }
+}
+
 /// A rule of thumb, in the reference's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Term {

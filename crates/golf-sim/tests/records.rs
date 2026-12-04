@@ -11,7 +11,11 @@ use golf_sim_base::{
     variant::{self, Array, Components, Dict, FloatWidth, Variant},
 };
 use golf_sim_course::course::Course;
-use golf_sim_stroke::{address::Address, bag::Group};
+use golf_sim_stroke::{
+    address::{Address, Preset},
+    bag::Group,
+    caddie::ShotKind,
+};
 use golf_sim_swing::hands::{Profile as Hands, Swing};
 use golf_sim_testkit::reference_records::{ReferenceEntry, ReferenceHoleRecord, decode_hole};
 
@@ -506,11 +510,29 @@ fn profiles_round_trip_settings_presets_and_stock() {
         .stock
         .insert(ClubId::Driver, Address::stock(ClubId::Driver));
     profile.range_choices.insert("target".into(), 3);
+    profile
+        .shots
+        .insert(ShotKind::Bunker, Address::stock(ClubId::SandWedge));
     let reread = Profile::from_dict(&profile.to_dict());
     assert_eq!(reread, profile);
+
+    let mut legacy = profile.clone();
+    legacy.shots.clear();
+    legacy.presets.push(Preset::new(
+        "Pitch",
+        Group::Wedges,
+        Address::stock(ClubId::LobWedge),
+    ));
+    let moved = Profile::from_dict(&legacy.to_dict());
     assert_eq!(
-        reread.presets_for(Group::Woods).count(),
-        profile.presets_for(Group::Woods).count()
+        moved.shots.get(&ShotKind::Pitch),
+        Some(&Address::stock(ClubId::LobWedge)),
+        "an old preset named for a shot type fills its slot"
+    );
+    assert_eq!(moved.presets, profile.presets);
+    assert_eq!(
+        reread.slots_for(Group::Woods),
+        profile.slots_for(Group::Woods)
     );
     assert_eq!(
         reread.stock_for(ClubId::Putter),

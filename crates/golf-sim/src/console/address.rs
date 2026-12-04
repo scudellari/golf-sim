@@ -8,8 +8,6 @@ use golf_sim_conditions::lies::BallLie;
 use golf_sim_stroke::{
     address::{Address, Intent, Setting},
     bag::{self, Group},
-    caddie::ShotKind,
-    plan,
     tuning::INTENT_STEPS,
 };
 
@@ -17,7 +15,7 @@ use super::{
     NOT_STARTED,
     command::{Input, IntentField},
 };
-use crate::hole::MIN_AIM_POINT_M;
+use crate::{hole::MIN_AIM_POINT_M, setup::Profile};
 
 /// A turn of the aim by one step, and the steps a big turn takes.
 const AIM_STEP_RAD: Real = 0.5 * std::f64::consts::PI / 180.0;
@@ -62,10 +60,11 @@ pub struct Setup {
 }
 
 impl Setup {
-    pub fn stock(club: ClubId) -> Self {
+    /// The club with the player's Stock for it.
+    pub fn stock(club: ClubId, profile: &Profile) -> Self {
         Self {
             club,
-            address: Address::stock(club),
+            address: profile.stock_for(club),
             slot: 0,
             shape: 0,
             height: 0,
@@ -142,21 +141,22 @@ impl AddressState {
         -self.situation.first_aim.signed_angle_to(direction, UP)
     }
 
-    pub fn select_club(&mut self, club: ClubId) {
-        self.setup = Setup::stock(club);
+    pub fn select_club(&mut self, club: ClubId, profile: &Profile) {
+        self.setup = Setup::stock(club, profile);
     }
 
-    /// Puts every setting back to the selected slot's: Stock, or a wedge's shot type.
-    fn reset_to_slot(&mut self) {
+    /// Puts every setting back to the selected slot's: the player's Stock, a shot type's, or one
+    /// of the player's own presets.
+    pub(crate) fn reset_to_slot(&mut self, profile: &Profile) {
         let club = self.setup.club;
-        let slots = slots(club);
+        let slots = profile.slots_for(bag::group(club));
         let slot = self.setup.slot.clamp(0, slots.len() as i64);
         let address = usize::try_from(slot - 1)
             .ok()
             .and_then(|index| slots.get(index))
             .map_or_else(
-                || Address::stock(club),
-                |&kind| plan::shot_address(kind, club),
+                || profile.stock_for(club),
+                |&slot| profile.slot_address(club, slot),
             );
         self.setup = Setup {
             club,
@@ -172,20 +172,27 @@ impl AddressState {
         self.preview_due_usec = Some(now_usec + PREVIEW_SETTLE_USEC);
     }
 
-    /// Applies one command at address. The caller samples the stance again for a setup change.
-    pub fn handle(&mut self, input: Input, now_usec: i64, easy: bool) -> Change {
+    /// Applies one command at address, with the slots and Stock of `profile`. The caller samples
+    /// the stance again for a setup change.
+    pub fn handle(
+        &mut self,
+        input: &Input,
+        now_usec: i64,
+        easy: bool,
+        profile: &Profile,
+    ) -> Change {
         let club = self.setup.club;
-        match input {
+        match *input {
             Input::Club(index) => {
                 // An index off the bag changes no club, but the preview still waits as for a change.
                 if let Some(club) = usize::try_from(index)
                     .ok()
                     .and_then(|index| bag::ids().get(index))
                 {
-                    self.select_club(*club);
+                    self.select_club(*club, profile);
                 }
             }
-            Input::ClubStep(steps) => self.select_club(bag::step(club, steps)),
+            Input::ClubStep(steps) => self.select_club(bag::step(club, steps), profile),
             Input::IntentStep { field, steps } => self.step_intent(field, steps),
             Input::Adjust {
                 setting,
@@ -243,13 +250,13 @@ impl AddressState {
                     .with_value(Setting::SwingLength, snappedf(power, snap))
                     .fit(club);
             }
-            Input::ResetAddress => self.reset_to_slot(),
+            Input::ResetAddress => self.reset_to_slot(profile),
             Input::PresetSelect(slot) => {
                 // A slot the group lacks selects nothing, but the preview still waits as for a
                 // change.
-                if (0..=slots(club).len() as i64).contains(&slot) {
+                if (0..=profile.slots_for(bag::group(club)).len() as i64).contains(&slot) {
                     self.setup.slot = slot;
-                    self.reset_to_slot();
+                    self.reset_to_slot(profile);
                 }
             }
             Input::Flagstick(flagstick_in) => self.flagstick_in = flagstick_in,
@@ -313,16 +320,5 @@ impl AddressState {
             self.aim_offset_rad = offset;
             self.aim_point = point;
         }
-    }
-}
-
-/// The shot types with a slot after Stock in `club`'s group: the wedges keep the pitch, the chip
-/// and the bunker shot. The player's own presets come with the profile, which the console does
-/// not hold yet.
-pub fn slots(club: ClubId) -> &'static [ShotKind] {
-    if bag::group(club) == Group::Wedges {
-        &[ShotKind::Pitch, ShotKind::Chip, ShotKind::Bunker]
-    } else {
-        &[]
     }
 }

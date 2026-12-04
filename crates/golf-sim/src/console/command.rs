@@ -94,7 +94,7 @@ pub enum IntentField {
 
 /// One input and what it carries. A kind the console does not take yet is kept by its kind, so
 /// a trace that holds one still reads.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Input {
     /// The club at this index of the bag, counted from the driver.
     Club(i64),
@@ -128,6 +128,23 @@ pub enum Input {
     Flagstick(bool),
     /// The preset slot of the club's group. Slot 0 is Stock.
     PresetSelect(i64),
+    /// Saves the address in hand as a new preset. An empty name gets a numbered one.
+    PresetSave(String),
+    /// Stores the address in hand in the selected slot. In slot 0 it retunes the player's Stock.
+    PresetUpdate,
+    /// Deletes a slot's preset. Slot 0 puts the built-in Stock back.
+    PresetDelete(i64),
+    PresetRename {
+        slot: i64,
+        name: String,
+    },
+    /// The first visit's choice: load the starter presets, or start without them.
+    StarterPresets(bool),
+    /// A play setting by the reference's `PlaySettings.Key`, and its value.
+    PlaySetting {
+        key: i64,
+        value: Real,
+    },
     SwingPress,
     Steer(Vec2),
     Skip,
@@ -149,7 +166,7 @@ pub enum Input {
     Other(Kind),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Command {
     pub time_usec: i64,
     pub input: Input,
@@ -173,6 +190,13 @@ impl Command {
         let flag = |key: &str| match dict.get(key) {
             Some(Variant::Bool(value)) => Ok(*value),
             _ => Err(malformed(key, "expected a bool")),
+        };
+        let text = |key: &str| match dict.get(key) {
+            Some(value) => value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| malformed(key, "expected a string")),
+            None => Err(malformed(key, "expected a string")),
         };
         let vector = || match dict.get("vector") {
             Some(Variant::Vector2(value)) => Ok(Vec2::new(value.values[0], value.values[1])),
@@ -223,6 +247,18 @@ impl Command {
             },
             Kind::ResetAddress => Input::ResetAddress,
             Kind::PresetSelect => Input::PresetSelect(int("index")?),
+            Kind::PresetSave => Input::PresetSave(text("text")?),
+            Kind::PresetUpdate => Input::PresetUpdate,
+            Kind::PresetDelete => Input::PresetDelete(int("index")?),
+            Kind::PresetRename => Input::PresetRename {
+                slot: int("index")?,
+                name: text("text")?,
+            },
+            Kind::StarterPresets => Input::StarterPresets(flag("big")?),
+            Kind::PlaySetting => Input::PlaySetting {
+                key: int("index")?,
+                value: real("amount")?,
+            },
             Kind::Flagstick => Input::Flagstick(flag("big")?),
             Kind::SwingPress => Input::SwingPress,
             Kind::Steer => Input::Steer(vector()?),

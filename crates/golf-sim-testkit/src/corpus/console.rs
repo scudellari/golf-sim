@@ -20,7 +20,7 @@ use golf_sim::{
     },
     hole::Hole,
     observe::{ShotCause, ShotReport},
-    setup::{HoleSetup, Mode, PlaySettings},
+    setup::{HoleSetup, Mode, Profile},
 };
 use golf_sim_base::{
     Real, Vec3,
@@ -71,8 +71,8 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
     let input = dict(case, "input")?;
     let output = dict(case, "output")?;
     let course = fixture.require_course(case)?;
-    let profile = dict(input, "profile")?;
-    let settings = PlaySettings::from_dict(dict(profile, "settings")?);
+    let profile = Profile::from_dict(dict(input, "profile")?);
+    let settings = profile.settings;
     let course_id = dict(input, "course")?
         .get("id")
         .cloned()
@@ -84,7 +84,7 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
             .collect(),
     );
     let setup = HoleSetup::from_dict(&setup, course.revision().into(), settings)?;
-    let mut console = Console::new(Hole::start(Arc::clone(&course), setup)?);
+    let mut console = Console::new(Hole::start(Arc::clone(&course), setup)?, profile);
     console.defer_strokes(true);
     let defers = matches!(input.get("defers"), Some(Variant::Bool(true)));
     let calls = match output.get("calls") {

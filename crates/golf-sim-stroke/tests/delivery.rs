@@ -133,9 +133,9 @@ fn intent_and_presets_use_the_clubs_address_ranges() {
     assert!(preset.address.clamped.is_empty());
     assert_eq!(Preset::from_dict(&preset.to_dict()), Some(preset));
 
-    let [finder, _, _, chip, ..] = Preset::starters();
+    let [finder, _, _, flop] = Preset::starters();
     assert_eq!(finder.group, Group::Woods);
-    assert_eq!(chip.group, Group::Wedges);
+    assert_eq!(flop.group, Group::Wedges);
     let putter = Address::from_preset(ClubId::Putter, &finder);
     assert_eq!(putter.tee_height_m, 0.0);
     assert_eq!(putter.clamped, [Setting::TeeHeight]);

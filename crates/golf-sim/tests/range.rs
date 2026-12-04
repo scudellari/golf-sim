@@ -13,6 +13,10 @@ use golf_sim::{
     setup::{Mode, Profile},
 };
 use golf_sim_base::{ClubId, Seed, Surface};
+use golf_sim_stroke::{
+    address::{Address, Setting},
+    bag,
+};
 
 fn range() -> Range {
     Range::new(RangeSetup::new(Seed(1)), Profile::default())
@@ -301,5 +305,153 @@ fn the_range_tells_each_ball_as_at_easy_and_keeps_the_preview_of_its_world() {
         range.view(skip + 1).stroke.hud.nominal_carry_m,
         None,
         "a new world ends the preview read in the last one"
+    );
+}
+
+fn send(range: &mut Range, time_usec: i64, input: Input) -> Vec<EventKind> {
+    range
+        .handle(Command::new(time_usec, input))
+        .into_iter()
+        .map(|event| event.kind)
+        .collect()
+}
+
+fn club(club: ClubId) -> Input {
+    Input::Club(bag::ids().iter().position(|&id| id == club).unwrap() as i64)
+}
+
+fn face(steps: i32) -> Input {
+    Input::Adjust {
+        setting: Setting::Face,
+        steps,
+        big: false,
+    }
+}
+
+#[test]
+fn a_retuned_stock_and_a_saved_preset_come_back_from_the_profile() {
+    let mut range = range();
+    send(&mut range, 1_000_000, club(ClubId::Iron7));
+    send(&mut range, 1_000_001, face(2));
+    let tuned = range.view(1_000_001).stroke.address.address;
+    assert!(!tuned.same_as(&Address::stock(ClubId::Iron7)));
+    assert_eq!(
+        send(&mut range, 1_000_002, Input::PresetUpdate),
+        [EventKind::ProfileChanged]
+    );
+    send(&mut range, 1_000_003, club(ClubId::Driver));
+    send(&mut range, 1_000_004, club(ClubId::Iron7));
+    let view = range.view(1_000_004).stroke.address;
+    assert_eq!(view.slot, 0);
+    assert!(
+        view.address.same_as(&tuned),
+        "the club comes back with the retuned Stock"
+    );
+
+    send(&mut range, 1_000_005, face(3));
+    let knockdown = range.view(1_000_005).stroke.address.address;
+    assert_eq!(
+        send(&mut range, 1_000_006, Input::PresetSave("Knockdown".into())),
+        [EventKind::ProfileChanged]
+    );
+    assert_eq!(range.view(1_000_006).stroke.address.slot, 1);
+    send(&mut range, 1_000_007, Input::PresetSelect(0));
+    assert!(range.view(1_000_007).stroke.address.address.same_as(&tuned));
+    send(&mut range, 1_000_008, Input::PresetSelect(1));
+    let view = range.view(1_000_008).stroke.address;
+    assert_eq!(view.slot, 1);
+    assert!(view.address.same_as(&knockdown));
+
+    assert_eq!(
+        send(&mut range, 1_000_009, Input::PresetDelete(1)),
+        [EventKind::ProfileChanged]
+    );
+    assert_eq!(range.view(1_000_009).stroke.address.slot, 0);
+    assert!(range.profile().presets.is_empty());
+    assert_eq!(
+        send(&mut range, 1_000_010, Input::PresetDelete(1)),
+        [],
+        "a slot the group lacks deletes nothing"
+    );
+}
+
+#[test]
+fn a_wedges_shot_slots_follow_its_retuned_stock_and_take_a_preset_named_for_them() {
+    let mut range = range();
+    send(&mut range, 1_000_000, club(ClubId::SandWedge));
+    send(&mut range, 1_000_001, Input::PresetSelect(2));
+    let chip = range.view(1_000_001).stroke.address.address;
+    send(&mut range, 1_000_002, Input::PresetSelect(0));
+    send(&mut range, 1_000_003, face(4));
+    send(&mut range, 1_000_004, Input::PresetUpdate);
+    send(&mut range, 1_000_005, Input::PresetSelect(2));
+    let retuned = range.view(1_000_005).stroke.address.address;
+    assert!(
+        !retuned.same_as(&chip),
+        "an untuned shot slot is the caddie's steps from the player's Stock"
+    );
+
+    send(&mut range, 1_000_006, face(-2));
+    let own = range.view(1_000_006).stroke.address.address;
+    assert_eq!(
+        send(&mut range, 1_000_007, Input::PresetSave(" chip ".into())),
+        [EventKind::ProfileChanged]
+    );
+    assert!(range.profile().presets.is_empty());
+    assert_eq!(range.view(1_000_007).stroke.address.slot, 2);
+    send(&mut range, 1_000_008, Input::PresetSelect(0));
+    send(&mut range, 1_000_009, Input::PresetSelect(2));
+    assert!(range.view(1_000_009).stroke.address.address.same_as(&own));
+}
+
+#[test]
+fn a_play_setting_changes_the_profile_and_paces_the_next_flight() {
+    let flight = |pace: Option<f64>| {
+        let mut range = range();
+        if let Some(pace) = pace {
+            assert_eq!(
+                send(
+                    &mut range,
+                    900_000,
+                    Input::PlaySetting {
+                        key: 2,
+                        value: pace
+                    }
+                ),
+                [EventKind::ProfileChanged]
+            );
+            assert_eq!(range.profile().settings.pace, pace);
+        }
+        let impact = swing(&mut range, 1_000_000);
+        range
+            .view(impact + 4_000_000)
+            .stroke
+            .playback
+            .unwrap()
+            .time_s
+    };
+    let standard = flight(None);
+    assert!(flight(Some(1.0)) < standard);
+    assert!(flight(Some(2.0)) > standard);
+
+    let mut range = range();
+    let impact = swing(&mut range, 1_000_000);
+    assert_eq!(
+        send(
+            &mut range,
+            impact + 100_000,
+            Input::PlaySetting { key: 2, value: 1.0 }
+        ),
+        [EventKind::ProfileChanged],
+        "a setting changes while the ball flies"
+    );
+    assert_eq!(
+        send(
+            &mut range,
+            impact + 200_000,
+            Input::PlaySetting { key: 6, value: 1.0 }
+        ),
+        [],
+        "the core holds no assist"
     );
 }

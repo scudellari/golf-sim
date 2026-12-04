@@ -20,8 +20,7 @@ use golf_sim_conditions::{
     lies::{BallLie, Sit},
     world::World,
 };
-use golf_sim_stroke::{caddie, results::StrokeResult, stroke::StrokeInput};
-use golf_sim_swing::spec::SwingSpec;
+use golf_sim_stroke::{bag, caddie, results::StrokeResult, stroke::StrokeInput};
 
 pub use self::stroke_loop::StrokeJob;
 use self::{
@@ -33,7 +32,7 @@ use self::{
 use crate::{
     hole::{FIRST_CLUB, Hole, prompt::ActionRefusal},
     observe,
-    setup::Mode,
+    setup::{Mode, Profile},
 };
 
 /// The start of an address that has not heard a time yet.
@@ -136,12 +135,8 @@ impl AddressWorld for Hole {
         )
     }
 
-    fn meter(&self, input: &StrokeInput) -> SwingSpec {
-        self.record().setup.settings.meter_spec(input)
-    }
-
-    fn level(&self) -> Mode {
-        self.record().setup.settings.info_mode
+    fn coaches(&self) -> bool {
+        false
     }
 
     fn read<R>(&self, clock_s: Real, read: impl FnOnce(&World<'_>) -> R) -> R {
@@ -150,8 +145,10 @@ impl AddressWorld for Hole {
 }
 
 impl Console {
-    /// A console at the first address of `hole`, which begins at the first stamp it hears.
-    pub fn new(hole: Hole) -> Self {
+    /// A console at the first address of `hole`, which begins at the first stamp it hears, for
+    /// the player of `profile`. The hole's setup holds the profile's settings as the hole begins,
+    /// and the profile's own may change as it is played.
+    pub fn new(hole: Hole, profile: Profile) -> Self {
         let placeholder = Situation {
             ball: BallLie::on(Surface::Tee, Sit::Normal, Vec3::ZERO),
             clock_s: 0.0,
@@ -161,7 +158,7 @@ impl Console {
         };
         let mut console = Self {
             hole,
-            strokes: StrokeLoop::new(placeholder, Setup::stock(FIRST_CLUB)),
+            strokes: StrokeLoop::new(placeholder, FIRST_CLUB, profile),
             plan: None,
             shown: None,
             decide: hole::Decide::default(),
@@ -174,6 +171,11 @@ impl Console {
 
     pub fn hole(&self) -> &Hole {
         &self.hole
+    }
+
+    /// The profile as the console has changed it: the app saves it after `ProfileChanged`.
+    pub fn profile(&self) -> &Profile {
+        &self.strokes.profile
     }
 
     /// Off, a preview that falls due is taken back in the call that finds it due. On, it waits in
@@ -274,9 +276,8 @@ impl Console {
             .last_address()
             .expect("a played stroke has an entry");
         let report = observe::shot_report(facts, &result, self.strokes.address.situation.target);
-        let pace = self.hole.record().setup.settings.pace;
         self.shown = Some(shown);
-        Ok(self.strokes.watch(result, impact, pace, report))
+        Ok(self.strokes.watch(result, impact, report))
     }
 
     /// Applies one command at its stamp, after whatever falls due without a command up to it.
@@ -289,10 +290,16 @@ impl Console {
             } else {
                 events.extend(self.handle_address(command));
             }
+        } else if let (Phase::Decide | Phase::HoleDone, &Input::PlaySetting { key, value }) =
+            (self.strokes.phase(), &command.input)
+        {
+            // The loop is idle in these phases, and a setting must still change.
+            events.extend(self.strokes.change_setting(key, value, now));
         } else if self.strokes.phase() == Phase::Decide {
             events.extend(self.handle_decide(command)?);
         } else {
-            let step = self.strokes.hear(&command);
+            let (step, heard) = self.strokes.hear(&command);
+            events.extend(heard);
             events.extend(self.after(step)?);
         }
         Ok(events)
@@ -346,8 +353,9 @@ impl Console {
         })
     }
 
+    /// The player's level, which decides whether the caddie plans.
     fn mode(&self) -> Mode {
-        self.hole.level()
+        self.strokes.profile.settings.info_mode
     }
 
     /// Starts an address for the ball in play, or shows the hole's own phase when the prompt is
@@ -409,7 +417,7 @@ impl Console {
     fn hand_club(&mut self, cup: Vec3, now_usec: i64) {
         let handed = self.hole.handed_club(cup);
         if handed != self.strokes.address.setup.club {
-            self.strokes.address.select_club(handed);
+            self.strokes.select_club(handed);
             self.refresh(now_usec);
         }
         self.plan_to(cup, now_usec, true);
@@ -487,10 +495,7 @@ impl Console {
         state.setup = Setup {
             club: plan.club,
             address: plan.address.clone(),
-            slot: address::slots(plan.club)
-                .iter()
-                .position(|&kind| kind == plan.kind)
-                .map_or(0, |index| index as i64 + 1),
+            slot: Profile::slot_of(plan.kind, bag::group(plan.club)),
             shape: 0,
             height: 0,
         };
@@ -499,14 +504,14 @@ impl Console {
 
     fn handle_address(&mut self, command: Command) -> Vec<Event> {
         let now = command.time_usec;
-        if is_player_choice(command.input) {
+        if is_player_choice(&command.input) {
             // The player's own choice wins over a plan still on its way. The hole took up the
             // plan to the flag as the golfer arrived, and gives it up too.
             if self.plan.take().is_some_and(|asked| asked.arriving) {
                 self.hole.drop_plan();
             }
         }
-        let (change, events) = self.strokes.hear_address(command, &self.hole);
+        let (change, events) = self.strokes.hear_address(&command, &self.hole);
         if let Change::AimedAt(point) = change {
             self.plan_to(Vec3::new(point.x, 0.0, point.y), now, false);
         }
@@ -547,7 +552,7 @@ impl LoopMode for Console {
     }
 }
 
-fn is_player_choice(input: Input) -> bool {
+fn is_player_choice(input: &Input) -> bool {
     matches!(
         input,
         Input::Club(_)

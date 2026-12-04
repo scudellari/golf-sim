@@ -7,11 +7,12 @@
 use golf_sim_base::{ClubId, Real, Surface, Vec3};
 use golf_sim_conditions::world::World;
 use golf_sim_stroke::{
-    address::Address,
+    address::{Address, Preset},
+    bag,
     results::{Preview, StrokeResult},
     stroke::{self, StrokeInput},
 };
-use golf_sim_swing::{session::SwingView, spec::SwingSpec};
+use golf_sim_swing::session::SwingView;
 
 use super::{
     Event, EventKind, NOT_STARTED,
@@ -25,7 +26,7 @@ use super::{
 use crate::{
     hole::PressedStroke,
     observe::{self, ShotReport},
-    setup::Mode,
+    setup::{Mode, Profile, SLOTS_PER_GROUP, Slot},
 };
 
 /// The world a mode plays its addresses in, as the loop reads it.
@@ -33,12 +34,8 @@ pub(crate) trait AddressWorld {
     /// The stroke input of the address's setup, with the lie at address sampled again.
     fn input(&self, address: &AddressState) -> StrokeInput;
 
-    /// The meter a swing of `input` is judged on.
-    fn meter(&self, input: &StrokeInput) -> SwingSpec;
-
-    /// The level the HUD tells at: the player's at the hole, and Easy on the range, which
-    /// coaches.
-    fn level(&self) -> Mode;
+    /// Whether the mode coaches, and so tells everything at every level, as the range does.
+    fn coaches(&self) -> bool;
 
     /// Reads the world at the clock of an address: its air, its ground and its cup.
     fn read<R>(&self, clock_s: Real, read: impl FnOnce(&World<'_>) -> R) -> R;
@@ -182,14 +179,19 @@ pub(crate) struct StrokeLoop {
     stock: Option<StockCarry>,
     /// How long a ball that is not holed rests on screen before the next address.
     hold_s: Real,
+    /// The player's profile, which the loop changes as the player tunes Stock, edits presets
+    /// and changes play settings. Its settings judge the swing, pace the playback and set the
+    /// level the HUD tells at.
+    pub profile: Profile,
 }
 
 impl StrokeLoop {
-    /// A loop at a placeholder address. The mode's first `begin` puts the first ball down.
-    pub fn new(situation: Situation, setup: Setup) -> Self {
+    /// A loop at a placeholder address, with `club` and the player's Stock for it in hand. The
+    /// mode's first `begin` puts the first ball down.
+    pub fn new(situation: Situation, club: ClubId, profile: Profile) -> Self {
         Self {
             stage: Stage::Address,
-            address: AddressState::new(situation, setup, true),
+            address: AddressState::new(situation, Setup::stock(club, &profile), true),
             defers_previews: false,
             defers_strokes: false,
             preview: None,
@@ -202,7 +204,22 @@ impl StrokeLoop {
             played: None,
             stock: None,
             hold_s: REST_HOLD_S,
+            profile,
         }
+    }
+
+    /// The level the HUD tells at: Easy in a mode that coaches, and the player's otherwise.
+    pub fn level(&self, world: &impl AddressWorld) -> Mode {
+        if world.coaches() {
+            Mode::Easy
+        } else {
+            self.profile.settings.info_mode
+        }
+    }
+
+    /// Takes up `club` with the player's Stock for it.
+    pub fn select_club(&mut self, club: ClubId) {
+        self.address.select_club(club, &self.profile);
     }
 
     pub fn defer_previews(&mut self, on: bool) {
@@ -307,17 +324,18 @@ impl StrokeLoop {
     }
 
     /// The setup's carry in still standard air on level ground. None for a putt.
-    pub fn stock_carry_m(&self) -> Option<Real> {
+    pub(super) fn stock_carry_m(&self) -> Option<Real> {
         self.stock.as_ref().and_then(|stock| stock.carry_m)
     }
 
     /// The caddie's preview of the setup in hand to `target`, as it reads when its job falls
     /// due. None at a level that shows none.
     fn preview_to(&self, target: Vec3, world: &impl AddressWorld) -> Option<Preview> {
-        world.level().has_caddie().then(|| {
+        self.level(world).has_caddie().then(|| {
             let input = world.input(&self.address);
+            let stock = self.profile.stock_for(self.address.setup.club);
             world.read(self.address.situation.clock_s, |at_clock| {
-                stroke::preview(&input, at_clock, Some(target), None)
+                stroke::preview(&input, at_clock, Some(target), Some(&stock))
             })
         })
     }
@@ -329,24 +347,42 @@ impl StrokeLoop {
     }
 
     /// Applies one command at address. Only Easy reads the rangefinder through the physics. The
-    /// swing key starts the swing. The mode adds its own answer to the change.
+    /// swing key starts the swing. A change to the profile asks for a new preview, as a change of
+    /// setup does. The mode adds its own answer to the change.
     pub fn hear_address(
         &mut self,
-        command: Command,
+        command: &Command,
         world: &impl AddressWorld,
     ) -> (Change, Vec<Event>) {
         let now = command.time_usec;
-        let change = self
-            .address
-            .handle(command.input, now, world.level() == Mode::Easy);
         let mut events = Vec::new();
+        let change = match &command.input {
+            Input::PlaySetting { key, value } => {
+                events.extend(self.change_setting(*key, *value, now));
+                Change::Setup
+            }
+            Input::PresetSave(_)
+            | Input::PresetUpdate
+            | Input::PresetDelete(_)
+            | Input::PresetRename { .. }
+            | Input::StarterPresets(_) => {
+                if self.edit_presets(&command.input) {
+                    events.push(Event::new(EventKind::ProfileChanged, now));
+                }
+                Change::Setup
+            }
+            input => {
+                let easy = self.level(world) == Mode::Easy;
+                self.address.handle(input, now, easy, &self.profile)
+            }
+        };
         match change {
             Change::None => {}
             Change::Range => self.clear_range(),
             Change::Setup | Change::AimedAt(_) => self.refresh(now, world),
             Change::Swing => {
                 let input = world.input(&self.address);
-                let spec = world.meter(&input);
+                let spec = self.profile.settings.meter_spec(&input);
                 let seed = stroke::reticle_seed(input.delivery.attempt_seed);
                 self.stage = Stage::Swing(LiveSwing::start(spec, input.delivery, now, seed));
                 events.push(Event::phase(Phase::Swing, now));
@@ -355,18 +391,114 @@ impl StrokeLoop {
         (change, events)
     }
 
-    /// The swing in hand hears a command, or the player skips the rest of the flight.
-    pub fn hear(&mut self, command: &Command) -> Step {
-        match &mut self.stage {
-            Stage::Swing(live) => {
+    /// The swing in hand hears a command, or the player skips the rest of the flight or changes
+    /// a play setting while it plays.
+    pub fn hear(&mut self, command: &Command) -> (Step, Vec<Event>) {
+        match (&mut self.stage, &command.input) {
+            (Stage::Swing(live), _) => {
                 live.hear(command);
-                self.finish_swing()
+                (self.finish_swing(), Vec::new())
             }
-            Stage::Watch(_) if matches!(command.input, Input::Skip | Input::SwingPress) => {
-                Step::Watched(command.time_usec)
+            (Stage::Watch(_), Input::Skip | Input::SwingPress) => {
+                (Step::Watched(command.time_usec), Vec::new())
             }
-            _ => Step::Still,
+            (Stage::Watch(_), &Input::PlaySetting { key, value }) => (
+                Step::Still,
+                self.change_setting(key, value, command.time_usec),
+            ),
+            _ => (Step::Still, Vec::new()),
         }
+    }
+
+    /// Changes one play setting of the profile, and says so when it changed.
+    pub fn change_setting(&mut self, key: i64, value: Real, now_usec: i64) -> Vec<Event> {
+        if self.profile.settings.apply_key(key, value) {
+            vec![Event::new(EventKind::ProfileChanged, now_usec)]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Applies a preset command to the profile, and says whether the profile changed. A shot-type
+    /// slot is stored and deleted as Stock is: deleting it puts the caddie's setup back.
+    fn edit_presets(&mut self, input: &Input) -> bool {
+        let setup = &mut self.address.setup;
+        let profile = &mut self.profile;
+        let club = setup.club;
+        let group = bag::group(club);
+        let slots = profile.slots_for(group);
+        let slot_at = |index: i64| {
+            usize::try_from(index - 1)
+                .ok()
+                .and_then(|index| slots.get(index).copied())
+        };
+        match input {
+            Input::PresetSave(name) => {
+                let name = name.trim();
+                if let Some(kind) = Profile::shot_named(group, name) {
+                    profile.shots.insert(kind, setup.address.clone());
+                    setup.slot = Profile::slot_of(kind, group);
+                    return true;
+                }
+                if slots.len() >= SLOTS_PER_GROUP {
+                    return false;
+                }
+                let name = if name.is_empty() {
+                    format!("{} {}", group.label(), slots.len() + 1)
+                } else {
+                    name.to_owned()
+                };
+                profile
+                    .presets
+                    .push(Preset::new(name, group, setup.address.clone()));
+                setup.slot = slots.len() as i64 + 1;
+            }
+            Input::PresetUpdate => match slot_at(setup.slot) {
+                _ if setup.slot == 0 => {
+                    profile.stock.insert(club, setup.address.clone());
+                }
+                Some(Slot::Shot(kind)) => {
+                    profile.shots.insert(kind, setup.address.clone());
+                }
+                Some(Slot::Preset(index)) => {
+                    profile.presets[index].address = setup.address.clone();
+                }
+                None => return false,
+            },
+            &Input::PresetDelete(index) => match slot_at(index) {
+                _ if index == 0 => return profile.stock.remove(&club).is_some(),
+                Some(Slot::Shot(kind)) => return profile.shots.remove(&kind).is_some(),
+                Some(Slot::Preset(at)) => {
+                    profile.presets.remove(at);
+                    if setup.slot == index {
+                        setup.slot = 0;
+                    } else if setup.slot > index {
+                        setup.slot -= 1;
+                    }
+                }
+                None => return false,
+            },
+            Input::PresetRename { slot, name } => {
+                let name = name.trim();
+                match slot_at(*slot) {
+                    Some(Slot::Preset(index)) if !name.is_empty() => {
+                        profile.presets[index].name = name.to_owned();
+                    }
+                    _ => return false,
+                }
+            }
+            &Input::StarterPresets(load) => {
+                if profile.starter_choice_made {
+                    return false;
+                }
+                profile.starter_choice_made = true;
+                if load {
+                    profile.presets.extend(Preset::starters());
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// The next thing due by `now_usec` without a command: a preview that falls due, the meter's
@@ -465,17 +597,12 @@ impl StrokeLoop {
     }
 
     /// Starts the playback of the stroke its mode has just played, with its report. After the
-    /// apex the flight plays `pace` times faster. The swing must have been committed.
-    pub fn watch(
-        &mut self,
-        result: StrokeResult,
-        impact: i64,
-        pace: Real,
-        report: ShotReport,
-    ) -> Vec<Event> {
+    /// apex the flight plays at the profile's pace as it stands now. The swing must have been
+    /// committed.
+    pub fn watch(&mut self, result: StrokeResult, impact: i64, report: ShotReport) -> Vec<Event> {
         self.stroke = None;
         self.played = Some(Played {
-            watch: Watch::new(result, impact, pace),
+            watch: Watch::new(result, impact, self.profile.settings.pace),
             report: report.clone(),
         });
         let Stage::Commit(swing) = std::mem::replace(&mut self.stage, Stage::Address) else {
@@ -530,7 +657,7 @@ impl StrokeLoop {
     }
 
     /// The meter, from the swing key until the watch of its stroke ends.
-    pub fn meter(&self, now_usec: i64) -> Option<SwingView> {
+    pub(super) fn meter(&self, now_usec: i64) -> Option<SwingView> {
         match &self.stage {
             Stage::Swing(live) | Stage::Commit(live) | Stage::Watch(live) => {
                 Some(live.view_at(now_usec))
@@ -540,7 +667,7 @@ impl StrokeLoop {
     }
 
     /// The stroke being watched, or with `held` the last stroke's last frame.
-    pub fn playback(&self, now_usec: i64, held: bool) -> Option<PlaybackView> {
+    pub(super) fn playback(&self, now_usec: i64, held: bool) -> Option<PlaybackView> {
         self.played
             .as_ref()
             .filter(|_| matches!(self.stage, Stage::Watch(_)) || held)
@@ -548,12 +675,12 @@ impl StrokeLoop {
     }
 
     /// The last stroke's report, which the shot card shows until the next stroke.
-    pub fn report(&self) -> Option<&ShotReport> {
+    pub(super) fn report(&self) -> Option<&ShotReport> {
         self.played.as_ref().map(|played| &played.report)
     }
 
     /// The address panel, with the stance's slopes in `world`.
-    pub fn address_view(&self, world: &impl AddressWorld) -> AddressView {
+    pub(super) fn address_view(&self, world: &impl AddressWorld) -> AddressView {
         let address = &self.address;
         let setup = &address.setup;
         let lie = world.input(address).delivery.lie;

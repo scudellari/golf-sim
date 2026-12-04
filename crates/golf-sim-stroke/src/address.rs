@@ -299,7 +299,9 @@ impl Preset {
         Some(Self::new(name, group, address))
     }
 
-    pub fn starters() -> [Self; 7] {
+    /// The presets a new player may load: a driver, two 7-irons and a sand wedge. The short
+    /// game's shot types have slots of their own.
+    pub fn starters() -> [Self; 4] {
         use ClubId::{Driver, Iron7, SandWedge};
         use Setting::{BallPosition, Face, GripDown, Hands, SwingLength, TeeHeight};
 
@@ -330,17 +332,6 @@ impl Preset {
             ),
             starter("High soft", Iron7, &[(BallPosition, 2), (Hands, -3)]),
             starter(
-                "Chip",
-                SandWedge,
-                &[
-                    (BallPosition, -3),
-                    (Hands, 4),
-                    (GripDown, 2),
-                    (SwingLength, -15),
-                ],
-            ),
-            starter("Pitch", SandWedge, &[(SwingLength, -10)]),
-            starter(
                 "Flop",
                 SandWedge,
                 &[
@@ -348,16 +339,6 @@ impl Preset {
                     (Face, 15),
                     (Hands, -5),
                     (SwingLength, -5),
-                ],
-            ),
-            starter(
-                "Bunker splash",
-                SandWedge,
-                &[
-                    (BallPosition, 5),
-                    (Face, 10),
-                    (Hands, -4),
-                    (SwingLength, -6),
                 ],
             ),
         ]

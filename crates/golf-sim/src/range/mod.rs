@@ -18,7 +18,6 @@ use golf_sim_stroke::{
     results::StrokeResult,
     stroke::{self, StrokeInput},
 };
-use golf_sim_swing::spec::SwingSpec;
 
 use self::{
     practice::{LIE_PATCH_M, PAD_BLEND_RADIUS_M, PAD_CELLS, Practice},
@@ -28,14 +27,14 @@ use self::{
 use crate::{
     console::{
         Event, EventKind, NOT_STARTED, StrokeJob,
-        address::{AddressState, Setup, Situation},
+        address::{AddressState, Situation},
         command::{Command, Input},
         stroke_loop::{AddressWorld, LoopJob, LoopMode, Step, StrokeLoop},
         view::Phase,
     },
     observe,
     records::hole::StrokeFacts,
-    setup::{Mode, PlaySettings, Profile},
+    setup::Profile,
 };
 
 /// The most shots the history keeps.
@@ -82,7 +81,6 @@ struct Shot {
 #[derive(Debug)]
 pub struct Range {
     setup: RangeSetup,
-    profile: Profile,
     practice: Practice,
     /// Changes with every world the setup builds.
     revision: i64,
@@ -97,16 +95,14 @@ pub struct Range {
 /// The practice world of the ball at the station, as the stroke loop reads it.
 struct Station<'a> {
     practice: &'a Practice,
-    settings: PlaySettings,
     attempt_seed: Seed,
 }
 
 impl<'a> Station<'a> {
     /// The station of a range whose loop is borrowed apart from it.
-    fn of(practice: &'a Practice, profile: &Profile, attempt_seed: Seed) -> Self {
+    fn of(practice: &'a Practice, attempt_seed: Seed) -> Self {
         Self {
             practice,
-            settings: profile.settings,
             attempt_seed,
         }
     }
@@ -146,13 +142,9 @@ impl AddressWorld for Station<'_> {
         )
     }
 
-    fn meter(&self, input: &StrokeInput) -> SwingSpec {
-        self.settings.meter_spec(input)
-    }
-
     /// The range coaches, so it tells everything at every level.
-    fn level(&self) -> Mode {
-        Mode::Easy
+    fn coaches(&self) -> bool {
+        true
     }
 
     fn read<R>(&self, _: Real, read: impl FnOnce(&World<'_>) -> R) -> R {
@@ -176,12 +168,11 @@ impl Range {
         let mut range = Self {
             practice: Practice::build(&setup),
             setup,
-            profile,
             revision: 1,
             attempt: 0,
             attempt_seed: Seed(0),
             history: VecDeque::new(),
-            strokes: StrokeLoop::new(placeholder, Setup::stock(club)),
+            strokes: StrokeLoop::new(placeholder, club, profile),
             breakdown_ready: false,
         };
         range.begin(NOT_STARTED, true);
@@ -194,7 +185,7 @@ impl Range {
 
     /// The profile as the range has changed it: the app saves it after `ProfileChanged`.
     pub fn profile(&self) -> &Profile {
-        &self.profile
+        &self.strokes.profile
     }
 
     /// Off, a preview that falls due is taken back in the call that finds it due. On, it waits in
@@ -271,9 +262,7 @@ impl Range {
         let report = observe::shot_report(&facts, &result, target);
         // The range's shot card coaches, so the breakdown of the stroke is priced as it flies.
         self.breakdown_ready = true;
-        let pace = self.profile.settings.pace;
-        self.strokes
-            .watch(result, execution.impact_usec, pace, report)
+        self.strokes.watch(result, execution.impact_usec, report)
     }
 
     /// Applies one command at its stamp, after whatever falls due without a command up to it.
@@ -303,10 +292,11 @@ impl Range {
         let club = self.strokes.address.setup.club;
         if self.strokes.at_address() {
             // With no caddie's plan, a point picked to aim at only aims.
-            let station = Station::of(&self.practice, &self.profile, self.attempt_seed);
-            events.extend(self.strokes.hear_address(command, &station).1);
+            let station = Station::of(&self.practice, self.attempt_seed);
+            events.extend(self.strokes.hear_address(&command, &station).1);
         } else {
-            let step = self.strokes.hear(&command);
+            let (step, heard) = self.strokes.hear(&command);
+            events.extend(heard);
             let Ok(more) = self.after(step);
             events.extend(more);
         }
@@ -332,7 +322,7 @@ impl Range {
     }
 
     fn station(&self) -> Station<'_> {
-        Station::of(&self.practice, &self.profile, self.attempt_seed)
+        Station::of(&self.practice, self.attempt_seed)
     }
 
     /// Selects a choice of an option the station offers, and starts the address again in the
@@ -352,8 +342,8 @@ impl Range {
         }
         let events = self.enter_setup(now_usec);
         if arrived {
-            self.strokes.address.select_club(station_club);
-            let station = Station::of(&self.practice, &self.profile, self.attempt_seed);
+            self.strokes.select_club(station_club);
+            let station = Station::of(&self.practice, self.attempt_seed);
             self.strokes.refresh(now_usec, &station);
         }
         events
@@ -361,7 +351,7 @@ impl Range {
 
     /// Puts the setup's choices into the world and starts the address again in it.
     fn enter_setup(&mut self, now_usec: i64) -> Vec<Event> {
-        self.profile.range_choices = self.setup.to_choices();
+        self.strokes.profile.range_choices = self.setup.to_choices();
         self.build_world();
         let mut events = self.begin(now_usec, false);
         events.push(Event::new(EventKind::RangeChanged, now_usec));
@@ -388,7 +378,7 @@ impl Range {
             first_aim: self.setup.line(),
             target: self.setup.target(),
         };
-        let station = Station::of(&self.practice, &self.profile, self.attempt_seed);
+        let station = Station::of(&self.practice, self.attempt_seed);
         self.strokes.begin(situation, now_usec, first, &station);
         vec![Event::phase(Phase::Address, now_usec)]
     }
@@ -524,7 +514,7 @@ impl LoopMode for Range {
     }
 
     fn step(&mut self, now_usec: i64) -> Step {
-        let station = Station::of(&self.practice, &self.profile, self.attempt_seed);
+        let station = Station::of(&self.practice, self.attempt_seed);
         self.strokes.step(now_usec, &station)
     }
 

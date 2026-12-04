@@ -1930,9 +1930,19 @@ impl Faces {
 }
 
 /// The shot type's own setup on `club`, as a slot the player has not tuned holds it: its steps
-/// from the club's Stock.
-pub fn shot_address(kind: ShotKind, club: ClubId) -> Address {
-    stepped(kind, club, stroke::stock(club).fit(club))
+/// from `stock`, the player's Stock for the club.
+pub fn shot_setup(kind: ShotKind, club: ClubId, stock: Address) -> Address {
+    stepped(kind, club, stock.fit(club))
+}
+
+/// The shot types with a slot after Stock in a club group: the wedges keep the pitch, the chip
+/// and the bunker shot.
+pub fn shot_slots(group: Group) -> &'static [ShotKind] {
+    if group == Group::Wedges {
+        &[ShotKind::Pitch, ShotKind::Chip, ShotKind::Bunker]
+    } else {
+        &[]
+    }
 }
 
 /// `stock` moved by the shot type's steps.

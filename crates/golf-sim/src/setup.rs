@@ -13,6 +13,8 @@ use golf_sim_physics::{plane::ConstantAir, samplers::AirSample};
 use golf_sim_stroke::{
     address::{Address, Forgiveness, Preset},
     bag::Group,
+    caddie::ShotKind,
+    plan,
     stroke::{self, StrokeInput},
 };
 use golf_sim_swing::spec::{StrikeMode, SwingSpec};
@@ -150,6 +152,26 @@ impl PlaySettings {
         true
     }
 
+    /// Sets one setting from a command, which names it by the reference's `PlaySettings.Key`
+    /// and a level by its `info_level` code. A key or value it does not know changes nothing, and
+    /// so do Tour's assists, which the core does not hold.
+    pub fn apply_key(&mut self, key: i64, value: Real) -> bool {
+        match key {
+            0 => self.apply(PlaySetting::StrikeVariant, value),
+            1 => match enum_choice(value, Mode::LEVELS) {
+                Some(mode) if value.is_finite() => {
+                    self.info_mode = mode;
+                    true
+                }
+                _ => false,
+            },
+            2 => self.apply(PlaySetting::Pace, value),
+            3 => self.apply(PlaySetting::TourSlopes, value),
+            4 => self.apply(PlaySetting::HoleOverview, value),
+            _ => false,
+        }
+    }
+
     /// Caddie and Tour are written as `info_mode`, which every earlier reader reads. Easy is
     /// written as the reference's `info_level`, because the reference reads an `info_mode` it does
     /// not know as Caddie.
@@ -199,12 +221,28 @@ fn enum_choice<T: Copy, const N: usize>(value: Real, choices: [T; N]) -> Option<
 
 const PROFILE_FORMAT: &str = "links-lab-profile";
 const PROFILE_VERSION: i64 = 1;
-const PRESETS_PER_GROUP: usize = 8;
+/// Slots 1 to 8 of each club group: the group's shot-type slots, then the player's own presets.
+/// Slot 0 is Stock.
+pub const SLOTS_PER_GROUP: usize = 8;
 
+/// A slot after Stock: the slot of a shot type the caddie plays (ADR 0050 of the reference), or
+/// one of the player's own presets, by its place in `Profile::presets`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Shot(ShotKind),
+    Preset(usize),
+}
+
+/// The player's profile: saved presets, the player's own Stock for each club, the shot-type slots
+/// they tuned, the play settings, and where the range was left.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
     pub presets: Vec<Preset>,
+    /// A club with no entry uses the built-in Stock.
     pub stock: BTreeMap<ClubId, Address>,
+    /// The setup the player stored in a shot type's slot. A slot with no entry holds the caddie's
+    /// own setup on the club's Stock.
+    pub shots: BTreeMap<ShotKind, Address>,
     pub settings: PlaySettings,
     pub starter_choice_made: bool,
     pub range_choices: BTreeMap<String, i64>,
@@ -212,11 +250,55 @@ pub struct Profile {
 }
 
 impl Profile {
-    pub fn presets_for(&self, group: Group) -> impl Iterator<Item = &Preset> {
-        self.presets
+    /// Slots 1 and on of a club group, in order: its shot-type slots, then the player's own
+    /// presets.
+    pub fn slots_for(&self, group: Group) -> Vec<Slot> {
+        let mut slots: Vec<Slot> = plan::shot_slots(group)
             .iter()
-            .filter(move |preset| preset.group == group)
-            .take(PRESETS_PER_GROUP)
+            .map(|&kind| Slot::Shot(kind))
+            .collect();
+        for (index, preset) in self.presets.iter().enumerate() {
+            if preset.group == group && slots.len() < SLOTS_PER_GROUP {
+                slots.push(Slot::Preset(index));
+            }
+        }
+        slots
+    }
+
+    /// The address a slot gives the club.
+    pub fn slot_address(&self, club: ClubId, slot: Slot) -> Address {
+        match slot {
+            Slot::Shot(kind) => self.shot_for(kind, club),
+            Slot::Preset(index) => Address::from_preset(club, &self.presets[index]),
+        }
+    }
+
+    /// The setup in the shot type's slot for the club: the player's own if they tuned it, else
+    /// the caddie's on the club's Stock.
+    pub fn shot_for(&self, kind: ShotKind, club: ClubId) -> Address {
+        self.shots.get(&kind).map_or_else(
+            || plan::shot_setup(kind, club, self.stock_for(club)),
+            |address| address.clone().fit(club),
+        )
+    }
+
+    /// The slot of a club group that holds the shot type, or 0, Stock, which holds the full swing
+    /// and the putt.
+    pub fn slot_of(kind: ShotKind, group: Group) -> i64 {
+        plan::shot_slots(group)
+            .iter()
+            .position(|&slot| slot == kind)
+            .map_or(0, |index| index as i64 + 1)
+    }
+
+    /// The shot type whose slot in the group a preset of this name belongs in. The match ignores
+    /// case and the spaces around the name.
+    pub fn shot_named(group: Group, name: &str) -> Option<ShotKind> {
+        let name = name.trim().to_lowercase();
+        plan::shot_slots(group)
+            .iter()
+            .copied()
+            .find(|kind| kind.label().to_lowercase() == name)
     }
 
     pub fn stock_for(&self, club: ClubId) -> Address {
@@ -230,6 +312,10 @@ impl Profile {
             .stock
             .iter()
             .map(|(club, address)| (club.name().into(), Variant::Dict(address.to_dict())));
+        let shots = self
+            .shots
+            .iter()
+            .map(|(kind, address)| (kind.label().into(), Variant::Dict(address.to_dict())));
         let range = self
             .range_choices
             .iter()
@@ -247,6 +333,7 @@ impl Profile {
                 )),
             ),
             ("stock", Variant::Dict(Dict::new(stock.collect()))),
+            ("shots", Variant::Dict(Dict::new(shots.collect()))),
             ("settings", Variant::Dict(self.settings.to_dict())),
             (
                 "starter_choice_made",
@@ -295,6 +382,23 @@ impl Profile {
                 }
             }
         }
+        if let Some(shots) = profile_section(dict, "shots", &mut profile.problems) {
+            for (label, address) in shots.entries() {
+                let kind = ShotKind::ALL
+                    .into_iter()
+                    .find(|kind| label.as_str() == Some(kind.label()))
+                    .filter(|&kind| has_slot(kind));
+                match (kind, address.as_dict()) {
+                    (Some(kind), Some(address)) => {
+                        profile.shots.insert(kind, Address::from_dict(address));
+                    }
+                    _ => profile
+                        .problems
+                        .push(format!("skipped the slot of unknown shot type {label:?}")),
+                }
+            }
+        }
+        profile.fill_shot_slots_by_name();
         if let Some(settings) = profile_section(dict, "settings", &mut profile.problems) {
             profile.settings = PlaySettings::from_dict(settings);
         }
@@ -309,6 +413,31 @@ impl Profile {
         }
         profile
     }
+}
+
+impl Profile {
+    /// A preset of the player's own named as a shot type fills that shot type's slot in its
+    /// group, when the file stores none for it. Profiles from before the slots kept the short game
+    /// as presets named so. A slot already stored keeps its setup, and the preset stays one of the
+    /// player's own.
+    fn fill_shot_slots_by_name(&mut self) {
+        let mut kept = Vec::with_capacity(self.presets.len());
+        for preset in std::mem::take(&mut self.presets) {
+            match Self::shot_named(preset.group, &preset.name) {
+                Some(kind) if !self.shots.contains_key(&kind) => {
+                    self.shots.insert(kind, preset.address);
+                }
+                _ => kept.push(preset),
+            }
+        }
+        self.presets = kept;
+    }
+}
+
+fn has_slot(kind: ShotKind) -> bool {
+    Group::ALL
+        .into_iter()
+        .any(|group| plan::shot_slots(group).contains(&kind))
 }
 
 fn profile_section<'a>(dict: &'a Dict, key: &str, problems: &mut Vec<String>) -> Option<&'a Dict> {

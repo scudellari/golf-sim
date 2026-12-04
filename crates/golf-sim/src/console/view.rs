@@ -207,7 +207,7 @@ impl StrokeLoop {
     /// The HUD for the address in hand, read in its mode's world and from the ball of that
     /// address.
     fn hud(&self, now_usec: i64, world: &impl AddressWorld) -> HudView {
-        let mode = world.level();
+        let mode = self.level(world);
         world.read(self.address.situation.clock_s, |at_clock| {
             self.hud_in(now_usec, mode, at_clock)
         })
