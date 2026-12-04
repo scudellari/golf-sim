@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use crate::round_ground::RoundGround;
 use golf_sim_base::{Real, Surface, Vec2, Vec3};
 use golf_sim_course::{course::Course, legal::LegalMap, obstacles::ObstacleIndex, zones::ZoneMap};
 use golf_sim_physics::{
@@ -10,6 +9,8 @@ use golf_sim_physics::{
     samplers::{GroundSample, GroundSampler, ZoneCrossing, is_long_grass},
     values::{ObstacleHit, Zone},
 };
+
+use crate::round_ground::RoundGround;
 
 #[derive(Debug)]
 pub struct CourseGround<'a> {

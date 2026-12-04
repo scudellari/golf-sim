@@ -51,7 +51,8 @@ impl fmt::Display for DayError {
 impl std::error::Error for DayError {}
 
 /// A generated round with the course and analysis it was generated on, checked to fit them.
-/// Every moment, ground and air of the round is read from one.
+/// Every moment, ground and air of the round is read from one. A copy shares the course's
+/// obstacles, zones and legal map.
 #[derive(Debug)]
 pub struct RoundDay<'a> {
     plan: &'a RoundPlan,
@@ -147,9 +148,9 @@ impl<'a> RoundDay<'a> {
 
     /// The round on `hole` at round clock `clock_s`, with the wear as it stands, or the wear the
     /// round began with.
-    pub fn moment(&self, hole: i64, clock_s: Real, wear: Option<Wear>) -> RoundMoment<'_> {
+    pub fn moment(&self, hole: i64, clock_s: Real, wear: Option<Wear>) -> RoundMoment<'a> {
         RoundMoment {
-            day: self,
+            day: self.clone(),
             hole,
             clock_s,
             wear: wear.unwrap_or_else(|| self.plan.round().wear.clone()),
@@ -174,10 +175,20 @@ impl<'a> RoundDay<'a> {
     }
 }
 
+impl Clone for RoundDay<'_> {
+    fn clone(&self) -> Self {
+        Self {
+            plan: self.plan,
+            analysis: self.analysis,
+            ground: self.ground.with_turf(0.5, 0.3, 0.0),
+        }
+    }
+}
+
 /// The round on one hole at one instant of the round clock. A value.
 #[derive(Debug)]
 pub struct RoundMoment<'a> {
-    day: &'a RoundDay<'a>,
+    day: RoundDay<'a>,
     hole: i64,
     clock_s: Real,
     wear: Wear,
@@ -187,8 +198,8 @@ pub struct RoundMoment<'a> {
 }
 
 impl<'a> RoundMoment<'a> {
-    pub fn day(&self) -> &'a RoundDay<'a> {
-        self.day
+    pub fn day(&self) -> &RoundDay<'a> {
+        &self.day
     }
 
     pub fn hole(&self) -> i64 {

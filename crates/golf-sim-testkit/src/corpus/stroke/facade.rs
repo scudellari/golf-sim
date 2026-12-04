@@ -895,6 +895,7 @@ mod tests {
     use golf_sim_stroke::delivery::DeliveryInput;
 
     use super::*;
+    use golf_sim_physics::plane::ConstantAir;
 
     #[test]
     fn mismatched_repeated_point_is_a_case_failure() {

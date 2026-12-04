@@ -52,10 +52,9 @@ impl<'a> RoundGround<'a> {
                     .holes
                     .iter()
                     .zip(&speeds)
-                    .filter(|(hole, _)| hole.number == area.hole)
-                    .map(|(_, &speed)| speed)
-                    .last()
-                    .unwrap_or(0.0)
+                    .rev()
+                    .find(|(hole, _)| hole.number == area.hole)
+                    .map_or(0.0, |(_, &speed)| speed)
             })
             .collect();
         // Water on any hole acts on a ball, whichever hole the moment is on.

@@ -130,19 +130,16 @@ impl<'a> RoundAir<'a> {
     }
 
     /// The timeline hour before `time_s`, held to the round's hours and to one before the last,
-    /// and how far past it `time_s` lies. A plan's timeline runs past its last hour, so the hour
-    /// after it is there.
+    /// and how far past it `time_s` lies. A plan holds the weather of every hour to its last, and
+    /// a day at least two, so the hour after it is there.
     fn hours(&self, time_s: Real) -> (usize, Real) {
         let hours = clampf(
             time_s / HOUR_S,
             self.first_hour as Real,
             self.last_hour as Real,
         );
-        let early = (hours as i64).min(self.last_hour - 1).max(0);
-        let index = usize::try_from(early)
-            .unwrap_or(0)
-            .min(self.wind.len().saturating_sub(2));
-        (index, hours - index as Real)
+        let early = usize::try_from((hours as i64).min(self.last_hour - 1)).unwrap_or(0);
+        (early, hours - early as Real)
     }
 
     /// The time on the gust timeline that plays at `time_s`. Past the last hour the last hour of
@@ -177,7 +174,7 @@ impl<'a> RoundAir<'a> {
             let (length, strength) = (gusts.length_s.0[i], gusts.strength.0[i]);
             if into < length {
                 let swell = fm::sin(PI * into / length);
-                sum = sum + open.rotated(UP, -gusts.veer_rad.0[i]) * (strength * swell * swell);
+                sum += open.rotated(UP, -gusts.veer_rad.0[i]) * (strength * swell * swell);
                 strongest = strongest.max(strength.abs());
             }
         }

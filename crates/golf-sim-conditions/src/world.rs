@@ -74,7 +74,7 @@ impl<'a> World<'a> {
     /// The world of `hole` in a generated round at round clock `clock_s`: the round's ground and
     /// air at that moment, and the hole's pin. `wear` is the wear as it stands, with the player's
     /// own marks, or None for the wear the round began with.
-    pub fn at(day: &'a RoundDay<'a>, hole: i64, clock_s: Real, wear: Option<Wear>) -> Self {
+    pub fn at(day: &RoundDay<'a>, hole: i64, clock_s: Real, wear: Option<Wear>) -> Self {
         let moment = day.moment(hole, clock_s, wear);
         Self {
             ground: Ground::Round(Box::new(moment.ground())),

@@ -3,6 +3,7 @@ use golf_sim_conditions::{
     analysis::value::CourseAnalysis,
     day_file::{Exported, read_case},
     grounds::CourseGround,
+    layers::{Doubles, Gusts, Singles},
     moment::{DayError, RoundDay},
     plan::RoundPlan,
     world::World,
@@ -135,4 +136,52 @@ fn a_round_world_serves_its_pin_legal_areas_and_calm_mean_air() {
             );
         }
     }
+}
+
+/// The first test day with these gusts in place of its own.
+fn with_gusts(plan: &RoundPlan, gusts: Gusts) -> RoundPlan {
+    let mut round = plan.round().clone();
+    round.gusts = gusts;
+    RoundPlan::new(
+        plan.request(),
+        plan.identity().clone(),
+        plan.retries().to_vec(),
+        plan.defaulted().to_vec(),
+        round,
+        plan.hours().to_vec(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn overlapping_gusts_never_blow_harder_than_the_strongest() {
+    let (plan, analysis, course) = test_course_day();
+    let ground = CourseGround::new(&course, 0.5, 0.3, 0.0);
+    let start_s = plan.round().calendar.tee_time_s + 600.0;
+    let gusts = |starts: Vec<f64>| Gusts {
+        length_s: Singles(vec![20.0; starts.len()]),
+        strength: Singles(vec![0.6; starts.len()]),
+        veer_rad: Singles(vec![0.0; starts.len()]),
+        start_s: Doubles(starts),
+    };
+    let one = with_gusts(&plan, gusts(vec![start_s]));
+    let two = with_gusts(&plan, gusts(vec![start_s, start_s + 2.0]));
+    let at_s = start_s + 11.0;
+    let spot = Vec3::new(0.0, 30.0, 0.0);
+    let gust = |plan: &RoundPlan| {
+        let day = RoundDay::new(plan, &ground, &analysis).unwrap();
+        let air = day.open_air();
+        (
+            air.sample_air(at_s, spot).gust_mps.length(),
+            air.open_wind(at_s).length(),
+        )
+    };
+    let ((alone, open), (together, _)) = (gust(&one), gust(&two));
+    assert!(open > 0.0, "the day has a wind to gust");
+    assert!(together > alone, "{together} against {alone}");
+    assert!(
+        (together - 0.6 * open).abs() <= 1e-9 * open,
+        "two gusts sum to {together}, held to {}",
+        0.6 * open
+    );
 }

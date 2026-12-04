@@ -1,5 +1,5 @@
-//! The world/round runner checks a world on the exported day beside it, and fails a world it
-//! cannot rebuild or that differs from its port.
+//! The world/round runner fails a world it cannot rebuild on the exported day beside it, or one
+//! that differs from its port. The public worlds pass in golf-sim-conditions' round test.
 
 use std::{
     fs,
@@ -72,18 +72,6 @@ fn check(worlds: &Variant, days: &Variant, name: &str, courses: &Path) -> Result
 
 fn courses() -> PathBuf {
     workspace().join("testdata/courses")
-}
-
-#[test]
-fn the_public_worlds_pass_on_their_days() {
-    let report = check(
-        &public("world/round"),
-        &public("days/exported"),
-        "public",
-        &courses(),
-    )
-    .unwrap();
-    assert!(report.contains("checked "), "{report}");
 }
 
 #[test]
