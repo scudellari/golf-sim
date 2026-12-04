@@ -457,6 +457,26 @@ fn a_play_setting_changes_the_profile_and_paces_the_next_flight() {
     assert_eq!(
         send(
             &mut range,
+            impact + 250_000,
+            Input::PlaySetting { key: 5, value: 1.0 }
+        ),
+        [EventKind::ProfileChanged]
+    );
+    let written = range.profile().to_dict();
+    let reread = Profile::from_dict(&written);
+    assert_eq!(&reread, range.profile());
+    assert!(reread.settings.assist_slope && reread.settings.assist_lie);
+    let mut one = reread.settings;
+    one.assist_lie = false;
+    let keys = one.to_dict();
+    assert!(keys.get("assist_slope").is_some());
+    assert!(
+        keys.get("assist_lie").is_none(),
+        "an assist is written only while on"
+    );
+    assert_eq!(
+        send(
+            &mut range,
             impact + 300_000,
             Input::PlaySetting { key: 7, value: 1.0 }
         ),
