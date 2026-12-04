@@ -42,6 +42,9 @@ pub struct Situation {
     pub ball: BallLie,
     /// The round's clock at this address: the world the HUD and the previews read.
     pub clock_s: Real,
+    /// Changes with every world a mode builds at the same clock, as the range does for its
+    /// options. The hole's world follows its clock alone.
+    pub revision: i64,
     pub first_aim: Vec3,
     pub target: Vec3,
 }

@@ -12,7 +12,7 @@ golf-sim built the console first, with the loop's stages inside `Console`. The r
 ## Decision
 
 - `StrokeLoop` holds the stages, the address, the preview and the rangefinder read with their jobs, the deferred stroke, and the last stroke's playback and report.
-- `Console` and `Range` each own one loop and implement `LoopMode`. A mode supplies the world the loop reads (`AddressWorld`: the stroke input at address, the meter, and the preview), plays the stroke a step hands out, says what follows the watch, and adds its own preview jobs: the caddie's plan for the hole, and the shot card's breakdown for the range. `LoopMode` runs the advance once for both modes, with its two rounds of previews.
+- `Console` and `Range` each own one loop and implement `LoopMode`. A mode supplies the world the loop reads (`AddressWorld`: the stroke input at address, the meter, and the preview, which the amendment below replaces), plays the stroke a step hands out, says what follows the watch, and adds its own preview jobs: the caddie's plan for the hole, and the shot card's breakdown for the range. `LoopMode` runs the advance once for both modes, with its two rounds of previews.
 - One `StrokeJob` serves both modes, and it is not `Clone`, so only the waiting job can be handed back. `RangeStroke` is deleted. A stroke continued from a given rest is played with `Console::finish_stroke_from`, which replaces `StrokeJob::seeded`.
 - A mode shows a phase of its own over the idle loop only as a `Pause`: a ruling, the relief menu, or the hole done.
 
@@ -26,10 +26,11 @@ golf-sim built the console first, with the loop's stages inside `Console`. The r
 
 - A change to the address, the swing, the commit or the watch is made once and reaches both modes.
 - `traces/hole` and `traces/range`, public and on a consumer's real course, give byte-identical drift and check output before and after the change.
-- The range's view and the console's view still repeat the loop's fields. Only the console had a HUD, until the amendment below.
+- The range's view and the console's view repeated the loop's fields, and only the console had a HUD, until the amendment below.
 
-## Amendment (2026-12-03): the HUD is the loop's
+## Amendment (2026-12-03): the HUD and the view are the loop's
 
 - `StrokeLoop::hud` builds the HUD for both modes, and the loop holds the stock carry. `AddressWorld` no longer gives a preview. It gives the level the HUD tells at and a read of the world at the address's clock, and the loop reads the preview, the wind, the caddie's read and the rangefinder's ground through them. The hole tells at the player's level. The range tells at Easy, because it coaches, as the reference's range does.
-- An address starts from `Start::First`, `Start::NewWorld` or `Start::SameWorld`. The preview carries over only while the ball and the target stay put in the same world, as in the reference. Every stroke at the hole moves the clock, so the hole always starts a new world. The range's next ball keeps its world, and a new option builds a new one.
+- A `Situation` names its world by the clock and a revision. The preview carries over only while the ball and the target stay put in the same world, as in the reference. The hole's world follows its clock alone, so every stroke starts a new one. The range's clock stays at zero, and its revision changes with every world its options build, so the next ball keeps the preview and a new option ends it.
 - `traces/range` compares the HUD at address and in the swing, under `traces/hole`'s bounds for the HUD. That includes the rangefinder's Easy read.
+- `StrokeLoop::view` builds one `LoopView`: the phase, the address panel, the aim, the ball, the stance, the meter, the HUD, the playback and the shot card. `ConsoleView` and `RangeSessionView` hold it as `stroke`, beside the hole's numbers and the caddie's plan, or the range's own values. At the hole the console moves the ball to where the rules left it and shows a holed ball's last frame.

@@ -4,42 +4,14 @@
 use std::sync::Arc;
 
 use golf_sim_base::{ClubId, Real, Surface, Vec2, Vec3};
-use golf_sim_course::legal::StanceFootprint;
-use golf_sim_swing::session::SwingView;
 
 use super::{layout::RangeLayout, setup::RangeOption};
-use crate::{
-    console::{
-        view::{AddressView, HudView, Phase},
-        watch::PlaybackView,
-    },
-    observe::ShotReport,
-};
+use crate::console::view::LoopView;
 
-/// The stroke loop's values a screen draws on the range, with the range around them. The range
-/// has no caddie's plan.
+/// The range's view: the stroke loop's, and the range around it. The range has no caddie's plan.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RangeSessionView {
-    pub phase: Phase,
-    pub address: AddressView,
-    pub aim: Vec3,
-    /// The plan point the player clicked to aim at, on the ground.
-    pub aim_point: Option<Vec2>,
-    pub target: Vec3,
-    pub ball_position: Vec3,
-    pub footprint: StanceFootprint,
-    /// The meter, from the swing key until the watch of its stroke ends.
-    pub meter: Option<SwingView>,
-    /// What the HUD shows at address. The range tells it as at Easy.
-    pub hud: HudView,
-    /// The shot being played back.
-    pub playback: Option<PlaybackView>,
-    /// The last stroke's readout. None before the first stroke.
-    pub report: Option<ShotReport>,
-    /// How much of the report the flight has earned so far: the carry once it has landed, and
-    /// all of it at rest.
-    pub report_landed: bool,
-    pub report_final: bool,
+    pub stroke: LoopView,
     pub range: RangeView,
 }
 

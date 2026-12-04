@@ -15,7 +15,7 @@ use golf_sim::{
     console::{
         Console, Event, EventKind, PreviewJob,
         command::Command,
-        view::{AddressView, ConsoleView, HudView, Phase, ReliefView},
+        view::{ConsoleView, HudView, LoopView, Phase, ReliefView},
         watch::PlaybackView,
     },
     hole::Hole,
@@ -23,11 +23,10 @@ use golf_sim::{
     setup::{HoleSetup, Mode, PlaySettings},
 };
 use golf_sim_base::{
-    Real, Vec2, Vec3,
+    Real, Vec3,
     digest::sha256_hex,
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
-use golf_sim_course::legal::StanceFootprint;
 use golf_sim_swing::session::SwingView;
 
 use super::{
@@ -181,7 +180,7 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
                         (reference_view(result, &path)?, view_value(&view))
                     };
                 reference.push(("meter", reference_meter(result, &path)?));
-                ours.push(("meter", meter_value(view.meter.as_ref())));
+                ours.push(("meter", meter_value(view.stroke.meter.as_ref())));
                 (
                     Variant::Dict(object_dict(reference)),
                     Variant::Dict(object_dict(ours)),
@@ -502,31 +501,17 @@ pub(super) fn reference_meter(view: &Dict, path: &str) -> Result<Variant> {
 
 fn view_value(view: &ConsoleView) -> Vec<(&'static str, Variant)> {
     let mut fields = common_fields(view);
-    fields.push(("hud", hud_value(&view.hud)));
-    fields.extend(address_value(&AddressParts {
-        address: &view.address,
-        aim: view.aim,
-        aim_point: view.aim_point,
-        footprint: &view.footprint,
-        planning: view.planning,
-    }));
+    fields.push(("hud", hud_value(&view.stroke.hud)));
+    fields.extend(address_value(&view.stroke, view.planning));
     fields
 }
 
-/// What the console owns at address and in the swing, as a session's view holds it.
-pub(super) struct AddressParts<'a> {
-    pub address: &'a AddressView,
-    pub aim: Vec3,
-    pub aim_point: Option<Vec2>,
-    pub footprint: &'a StanceFootprint,
-    pub planning: bool,
-}
-
-/// The fields of `reference_address`, in its order.
-pub(super) fn address_value(parts: &AddressParts<'_>) -> Vec<(&'static str, Variant)> {
-    let address = parts.address;
+/// The fields of `reference_address`, in its order: what the loop owns at address and in the
+/// swing, and whether the caddie's plan is on its way.
+pub(super) fn address_value(view: &LoopView, planning: bool) -> Vec<(&'static str, Variant)> {
+    let address = &view.address;
     let setup = &address.address;
-    let footprint = parts.footprint;
+    let footprint = &view.footprint;
     let values: [(&str, Real); 10] = [
         ("aim_offset_rad", address.aim_offset_rad),
         ("stance_open_rad", setup.stance_open_rad),
@@ -540,15 +525,14 @@ pub(super) fn address_value(parts: &AddressParts<'_>) -> Vec<(&'static str, Vari
         ("slope_across_rad", address.slope_across_rad),
     ];
     let mut fields = vec![
-        ("aim", vec3(parts.aim)),
+        ("aim", vec3(view.aim)),
         (
             "aim_point",
-            parts
-                .aim_point
+            view.aim_point
                 .map_or(Variant::Nil, |point| vec2(point.x, point.y)),
         ),
         ("club_id", address.club.name().into()),
-        ("planning", Variant::Bool(parts.planning)),
+        ("planning", Variant::Bool(planning)),
         (
             "lead_foot_m",
             vec2(footprint.lead_foot_m.x, footprint.lead_foot_m.y),
@@ -802,18 +786,18 @@ fn common_fields(view: &ConsoleView) -> Vec<(&'static str, Variant)> {
         ),
         ("card", Variant::Array(Array::new(card))),
     ];
-    let playback = playback_value(view.playback);
+    let stroke = &view.stroke;
     vec![
-        ("phase", (view.phase as i64).into()),
-        ("ball_position", vec3(view.ball_position)),
+        ("phase", (stroke.phase as i64).into()),
+        ("ball_position", vec3(stroke.ball_position)),
         ("hole", Variant::Dict(object_dict(counts))),
-        ("playback", playback),
+        ("playback", playback_value(stroke.playback)),
         (
             "report",
-            view.report.as_ref().map_or(Variant::Nil, report_value),
+            stroke.report.as_ref().map_or(Variant::Nil, report_value),
         ),
-        ("report_landed", Variant::Bool(view.report_landed)),
-        ("report_final", Variant::Bool(view.report_final)),
+        ("report_landed", Variant::Bool(stroke.report_landed)),
+        ("report_final", Variant::Bool(stroke.report_final)),
     ]
 }
 

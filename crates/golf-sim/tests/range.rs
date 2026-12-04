@@ -35,13 +35,13 @@ fn select(range: &mut Range, time_usec: i64, option: RangeOption, choice: i32) -
 /// One swing on the meter's mark with the ring pressed as it closes. Returns the impact.
 fn swing(range: &mut Range, start_usec: i64) -> i64 {
     range.handle(Command::new(start_usec, Input::SwingPress));
-    let meter = range.view(start_usec).meter.unwrap();
+    let meter = range.view(start_usec).stroke.meter.unwrap();
     let top = start_usec + (meter.target_power / meter.meter_rate_per_s * 1e6).round() as i64;
     range.handle(Command::new(top, Input::SwingPress));
-    let ring = range.view(top).meter.unwrap().ring_s;
+    let ring = range.view(top).stroke.meter.unwrap().ring_s;
     let impact = top + (ring * 1e6).round() as i64;
     range.handle(Command::new(impact, Input::SwingPress));
-    assert_eq!(range.view(impact).phase, Phase::Watch);
+    assert_eq!(range.view(impact).stroke.phase, Phase::Watch);
     impact
 }
 
@@ -73,7 +73,7 @@ fn a_stance_tilts_the_pad_under_the_ball() {
     let close = |actual: f64, expected: f64| (actual - expected).abs() < 1e-9;
     assert!(close(column(14), 0.07 * 2.0) && close(column(13), 0.07 * 2.5));
     assert!(column(12) < 0.07 * 3.0, "{}", column(12));
-    assert!(view.address.slope_along_rad != 0.0);
+    assert!(view.stroke.address.slope_along_rad != 0.0);
 }
 
 #[test]
@@ -89,8 +89,8 @@ fn the_putting_green_takes_the_putter_and_no_stance() {
         ]
     );
     let view = range.view(1_000_000);
-    assert_eq!(view.address.club, ClubId::Putter);
-    assert!(!view.address.flagstick_in);
+    assert_eq!(view.stroke.address.club, ClubId::Putter);
+    assert!(!view.stroke.address.flagstick_in);
     assert_eq!(view.range.lie_surface, Surface::Green);
     assert_eq!(view.range.pad_grade, 0.0);
     let applies = |option: RangeOption| view.range.options[option as usize].applies;
@@ -146,7 +146,7 @@ fn a_sloped_stance_tilts_the_address_as_the_reference_names_it() {
     let slopes = |stance: i32| {
         let mut range = range();
         select(&mut range, 1_000_000, RangeOption::Stance, stance);
-        let address = range.view(1_000_000).address;
+        let address = range.view(1_000_000).stroke.address;
         (address.slope_along_rad, address.slope_across_rad)
     };
     let (uphill, _) = slopes(1);
@@ -243,10 +243,10 @@ fn the_aim_holds_until_the_ball_or_the_target_moves() {
         big: false,
     };
     range.handle(Command::new(1_000_000, aim));
-    let turned = range.view(1_000_000).address.aim_offset_rad;
+    let turned = range.view(1_000_000).stroke.address.aim_offset_rad;
     assert!(turned != 0.0);
     range.handle(Command::new(1_100_000, Input::ClubStep(1)));
-    assert_eq!(range.view(1_100_000).address.aim_offset_rad, turned);
+    assert_eq!(range.view(1_100_000).stroke.address.aim_offset_rad, turned);
     range.handle(Command::new(
         1_200_000,
         Input::RangeStep {
@@ -254,7 +254,7 @@ fn the_aim_holds_until_the_ball_or_the_target_moves() {
             steps: 1,
         },
     ));
-    assert_eq!(range.view(1_200_000).address.aim_offset_rad, 0.0);
+    assert_eq!(range.view(1_200_000).stroke.address.aim_offset_rad, 0.0);
 }
 
 #[test]
@@ -262,16 +262,17 @@ fn the_meter_stays_in_view_through_the_watch() {
     let mut range = range();
     let impact = swing(&mut range, 1_000_000);
     let watching = range.view(impact + 500_000);
-    assert_eq!(watching.phase, Phase::Watch);
+    assert_eq!(watching.stroke.phase, Phase::Watch);
     let meter = watching
+        .stroke
         .meter
         .expect("the meter shows while the ball flies");
     assert_eq!(meter.since_impact_s, 0.5);
     let skip = impact + 600_000;
     range.handle(Command::new(skip, Input::Skip));
     let next = range.view(skip);
-    assert_eq!(next.phase, Phase::Address);
-    assert!(next.meter.is_none());
+    assert_eq!(next.stroke.phase, Phase::Address);
+    assert!(next.stroke.meter.is_none());
 }
 
 #[test]
@@ -280,7 +281,7 @@ fn the_range_tells_each_ball_as_at_easy_and_keeps_the_preview_of_its_world() {
     profile.settings.info_mode = Mode::Tour;
     let mut range = Range::new(RangeSetup::new(Seed(1)), profile);
     range.advance(1_000_000);
-    let hud = range.view(1_000_000).hud;
+    let hud = range.view(1_000_000).stroke.hud;
     assert_eq!(hud.mode, Mode::Easy);
     assert!(hud.stock_carry_m.is_some());
     let carry = hud
@@ -290,14 +291,14 @@ fn the_range_tells_each_ball_as_at_easy_and_keeps_the_preview_of_its_world() {
     let skip = impact + 600_000;
     range.handle(Command::new(skip, Input::Skip));
     assert_eq!(
-        range.view(skip).hud.nominal_carry_m,
+        range.view(skip).stroke.hud.nominal_carry_m,
         Some(carry),
         "the next ball in the same world keeps the preview"
     );
     let windy = 2;
     select(&mut range, skip + 1, RangeOption::WindSpeed, windy);
     assert_eq!(
-        range.view(skip + 1).hud.nominal_carry_m,
+        range.view(skip + 1).stroke.hud.nominal_carry_m,
         None,
         "a new world ends the preview read in the last one"
     );

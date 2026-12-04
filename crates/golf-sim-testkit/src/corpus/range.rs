@@ -27,8 +27,8 @@ use golf_sim_base::{
 use super::{
     Result,
     console::{
-        AddressParts, address_value, dict, events_value, hud_value, integer, meter_value, object,
-        object_dict, phase_of, playback_value, reference_address, reference_events, reference_hud,
+        address_value, dict, events_value, hud_value, integer, meter_value, object, object_dict,
+        phase_of, playback_value, reference_address, reference_events, reference_hud,
         reference_meter, reference_playback, reference_report, report_value, step, vec2, vec3,
         wide,
     },
@@ -145,34 +145,29 @@ fn run_case(case: &Dict) -> Result<Pair> {
                     ("report_landed", field(result, "report_landed")?.clone()),
                     ("report_final", field(result, "report_final")?.clone()),
                 ];
+                let stroke = &view.stroke;
                 let mut ours = vec![
-                    ("phase", (view.phase as i64).into()),
-                    ("ball_position", vec3(view.ball_position)),
-                    ("playback", playback_value(view.playback)),
+                    ("phase", (stroke.phase as i64).into()),
+                    ("ball_position", vec3(stroke.ball_position)),
+                    ("playback", playback_value(stroke.playback)),
                     (
                         "report",
-                        view.report.as_ref().map_or(Variant::Nil, report_value),
+                        stroke.report.as_ref().map_or(Variant::Nil, report_value),
                     ),
-                    ("report_landed", Variant::Bool(view.report_landed)),
-                    ("report_final", Variant::Bool(view.report_final)),
+                    ("report_landed", Variant::Bool(stroke.report_landed)),
+                    ("report_final", Variant::Bool(stroke.report_final)),
                 ];
                 if matches!(
                     phase_of(result.get("phase"), &path)?,
                     Phase::Address | Phase::Swing
                 ) {
                     reference.push(("hud", reference_hud(dict(result, "hud")?, &path)?));
-                    ours.push(("hud", hud_value(&view.hud)));
+                    ours.push(("hud", hud_value(&stroke.hud)));
                     reference.extend(reference_address(result, &path)?);
-                    ours.extend(address_value(&AddressParts {
-                        address: &view.address,
-                        aim: view.aim,
-                        aim_point: view.aim_point,
-                        footprint: &view.footprint,
-                        planning: false,
-                    }));
+                    ours.extend(address_value(stroke, false));
                 }
                 reference.push(("meter", reference_meter(result, &path)?));
-                ours.push(("meter", meter_value(view.meter.as_ref())));
+                ours.push(("meter", meter_value(stroke.meter.as_ref())));
                 reference.push(("range", reference_range(dict(result, "range_view")?)?));
                 ours.push(("range", range_value(&view.range)));
                 (

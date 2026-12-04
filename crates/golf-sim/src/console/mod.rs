@@ -27,7 +27,7 @@ pub use self::stroke_loop::StrokeJob;
 use self::{
     address::{AddressState, Change, Setup, Situation},
     command::{Command, Input},
-    stroke_loop::{AddressWorld, LoopJob, LoopMode, Pause, Start, Step, StrokeLoop},
+    stroke_loop::{AddressWorld, LoopJob, LoopMode, Pause, Step, StrokeLoop},
     view::{ConsoleView, HudView, Phase},
 };
 use crate::{
@@ -155,6 +155,7 @@ impl Console {
         let placeholder = Situation {
             ball: BallLie::on(Surface::Tee, Sit::Normal, Vec3::ZERO),
             clock_s: 0.0,
+            revision: 0,
             first_aim: Vec3::new(0.0, 0.0, -1.0),
             target: Vec3::ZERO,
         };
@@ -305,43 +306,29 @@ impl Console {
     }
 
     pub fn view(&self, now_usec: i64) -> ConsoleView {
-        let address = &self.strokes.address;
         let phase = self.strokes.phase();
         // A holed hole ends on the last frame of the stroke that holed it, with the ball in the
         // cup. A ruling, or a hole done otherwise, shows the ball where the rules left it.
         let held = phase == Phase::HoleDone && self.holed();
-        let playback = self.strokes.playback(now_usec, held);
+        let mut stroke = self.strokes.view(now_usec, held, &self.hole);
         let last_rest = self.hole.rules().last().map(|ruling| ruling.rest);
-        let ball_position = match phase {
+        if let Some(position) = match phase {
             // The relief menu opens at address, where the ball lies at its spot.
             Phase::Decide if self.decide.menu.is_some() => None,
             Phase::Decide if self.hole.prompt().kind == PromptKind::Drop => self.drop_original(),
             Phase::Decide | Phase::HoleDone if !held => last_rest,
             _ => None,
+        } {
+            stroke.ball_position = position;
         }
-        .unwrap_or(address.situation.ball.spot);
-        let hud = self.strokes.hud(now_usec, &self.hole);
         let mut hole = self.hole_view(phase);
         if phase == Phase::Address {
-            hole.landing = self.landing(&hud, ball_position);
+            hole.landing = self.landing(&stroke.hud, stroke.ball_position);
         }
-        let setup = &address.setup;
         ConsoleView {
-            phase,
-            address: self.strokes.address_view(&self.hole),
-            aim: address.aim(),
-            aim_point: address.aim_point,
-            target: address.situation.target,
-            ball_position,
-            footprint: setup.address.footprint(setup.club),
+            stroke,
             planning: self.plan.is_some(),
-            meter: self.strokes.meter(now_usec),
-            hud,
             hole,
-            report: self.strokes.report().cloned(),
-            report_landed: playback.is_none_or(|playback| playback.landed),
-            report_final: playback.is_none_or(|playback| playback.at_rest),
-            playback,
         }
     }
 
@@ -399,12 +386,11 @@ impl Console {
         let situation = Situation {
             ball,
             clock_s: self.hole.clock_s(),
+            revision: 0,
             first_aim: self.hole.first_aim(cup),
             target: cup,
         };
-        // Every stroke moves the clock, so the world the last preview read is gone.
-        let start = if first { Start::First } else { Start::NewWorld };
-        if self.strokes.begin(situation, now_usec, start, &self.hole) {
+        if self.strokes.begin(situation, now_usec, first, &self.hole) {
             self.plan = None;
         }
         let mut events = vec![Event::phase(Phase::Address, now_usec)];
@@ -520,8 +506,7 @@ impl Console {
                 self.hole.drop_plan();
             }
         }
-        let easy = self.mode() == Mode::Easy;
-        let (change, events) = self.strokes.hear_address(command, easy, &self.hole);
+        let (change, events) = self.strokes.hear_address(command, &self.hole);
         if let Change::AimedAt(point) = change {
             self.plan_to(Vec3::new(point.x, 0.0, point.y), now, false);
         }

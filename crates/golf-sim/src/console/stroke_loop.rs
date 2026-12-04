@@ -116,16 +116,6 @@ impl StrokeJob {
     }
 }
 
-/// What an address starts from. A new world, as a stroke's moved clock or a range's new
-/// options make, ends the preview read in the last one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Start {
-    /// The first address, which puts the first ball down.
-    First,
-    NewWorld,
-    SameWorld,
-}
-
 /// A phase a mode shows over the idle loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pause {
@@ -255,13 +245,15 @@ impl StrokeLoop {
         &mut self,
         situation: Situation,
         now_usec: i64,
-        start: Start,
+        first: bool,
         world: &impl AddressWorld,
     ) -> bool {
         let state = &mut self.address;
-        let moved = start == Start::First
+        let moved = first
             || !same_point(situation.ball.spot, state.situation.ball.spot)
             || situation.target != state.situation.target;
+        let new_world = situation.clock_s != state.situation.clock_s
+            || situation.revision != state.situation.revision;
         if moved {
             state.aim_offset_rad = 0.0;
             state.aim_point = None;
@@ -269,7 +261,7 @@ impl StrokeLoop {
             state.range = None;
             self.clear_range();
         }
-        if moved || start != Start::SameWorld {
+        if moved || new_world {
             self.preview = None;
         }
         let state = &mut self.address;
@@ -324,8 +316,8 @@ impl StrokeLoop {
     fn preview_to(&self, target: Vec3, world: &impl AddressWorld) -> Option<Preview> {
         world.level().has_caddie().then(|| {
             let input = world.input(&self.address);
-            world.read(self.address.situation.clock_s, |air| {
-                stroke::preview(&input, air, Some(target), None)
+            world.read(self.address.situation.clock_s, |world| {
+                stroke::preview(&input, world, Some(target), None)
             })
         })
     }
@@ -336,16 +328,17 @@ impl StrokeLoop {
         self.range_preview = None;
     }
 
-    /// Applies one command at address, the rangefinder read as at Easy when `easy`. The swing key
-    /// starts the swing. The mode adds its own answer to the change.
+    /// Applies one command at address. Only Easy reads the rangefinder through the physics. The
+    /// swing key starts the swing. The mode adds its own answer to the change.
     pub fn hear_address(
         &mut self,
         command: Command,
-        easy: bool,
         world: &impl AddressWorld,
     ) -> (Change, Vec<Event>) {
         let now = command.time_usec;
-        let change = self.address.handle(command.input, now, easy);
+        let change = self
+            .address
+            .handle(command.input, now, world.level() == Mode::Easy);
         let mut events = Vec::new();
         match change {
             Change::None => {}

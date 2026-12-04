@@ -30,7 +30,7 @@ use crate::{
         Event, EventKind, NOT_STARTED, StrokeJob,
         address::{AddressState, Setup, Situation},
         command::{Command, Input},
-        stroke_loop::{AddressWorld, LoopJob, LoopMode, Start, Step, StrokeLoop},
+        stroke_loop::{AddressWorld, LoopJob, LoopMode, Step, StrokeLoop},
         view::Phase,
     },
     observe,
@@ -169,6 +169,7 @@ impl Range {
         let placeholder = Situation {
             ball: BallLie::on(setup.surface(), setup.sit(), setup.spot()),
             clock_s: 0.0,
+            revision: 0,
             first_aim: FORWARD,
             target: Vec3::ZERO,
         };
@@ -183,7 +184,7 @@ impl Range {
             strokes: StrokeLoop::new(placeholder, Setup::stock(club)),
             breakdown_ready: false,
         };
-        range.begin(NOT_STARTED, Start::First);
+        range.begin(NOT_STARTED, true);
         range
     }
 
@@ -301,10 +302,9 @@ impl Range {
         }
         let club = self.strokes.address.setup.club;
         if self.strokes.at_address() {
-            // The range tells everything at every level, so the rangefinder reads as at Easy, and
-            // with no caddie's plan a point picked to aim at only aims.
+            // With no caddie's plan, a point picked to aim at only aims.
             let station = Station::of(&self.practice, &self.profile, self.attempt_seed);
-            events.extend(self.strokes.hear_address(command, true, &station).1);
+            events.extend(self.strokes.hear_address(command, &station).1);
         } else {
             let step = self.strokes.hear(&command);
             let Ok(more) = self.after(step);
@@ -325,23 +325,8 @@ impl Range {
     }
 
     pub fn view(&self, now_usec: i64) -> RangeSessionView {
-        let address = &self.strokes.address;
-        let setup = &address.setup;
-        let playback = self.strokes.playback(now_usec, false);
         RangeSessionView {
-            phase: self.strokes.phase(),
-            address: self.strokes.address_view(&self.station()),
-            aim: address.aim(),
-            aim_point: address.aim_point,
-            target: address.situation.target,
-            ball_position: address.situation.ball.spot,
-            footprint: setup.address.footprint(setup.club),
-            meter: self.strokes.meter(now_usec),
-            hud: self.strokes.hud(now_usec, &self.station()),
-            report: self.strokes.report().cloned(),
-            report_landed: playback.is_none_or(|playback| playback.landed),
-            report_final: playback.is_none_or(|playback| playback.at_rest),
-            playback,
+            stroke: self.strokes.view(now_usec, false, &self.station()),
             range: self.range_view(),
         }
     }
@@ -378,7 +363,7 @@ impl Range {
     fn enter_setup(&mut self, now_usec: i64) -> Vec<Event> {
         self.profile.range_choices = self.setup.to_choices();
         self.build_world();
-        let mut events = self.begin(now_usec, Start::NewWorld);
+        let mut events = self.begin(now_usec, false);
         events.push(Event::new(EventKind::RangeChanged, now_usec));
         events.push(Event::new(EventKind::ProfileChanged, now_usec));
         events
@@ -386,7 +371,7 @@ impl Range {
 
     /// Starts an address for the next ball at the station. The club and setup carry over, and
     /// the aim while the ball and the target stay where they were.
-    fn begin(&mut self, now_usec: i64, start: Start) -> Vec<Event> {
+    fn begin(&mut self, now_usec: i64, first: bool) -> Vec<Event> {
         self.attempt_seed = self
             .setup
             .session_seed
@@ -399,11 +384,12 @@ impl Range {
         let situation = Situation {
             ball,
             clock_s: 0.0,
+            revision: self.revision,
             first_aim: self.setup.line(),
             target: self.setup.target(),
         };
         let station = Station::of(&self.practice, &self.profile, self.attempt_seed);
-        self.strokes.begin(situation, now_usec, start, &station);
+        self.strokes.begin(situation, now_usec, first, &station);
         vec![Event::phase(Phase::Address, now_usec)]
     }
 
@@ -549,7 +535,7 @@ impl LoopMode for Range {
             Step::Play(job) => self.finish_stroke(*job),
             Step::Watched(time_usec) => {
                 self.attempt += 1;
-                self.begin(time_usec, Start::SameWorld)
+                self.begin(time_usec, false)
             }
         })
     }

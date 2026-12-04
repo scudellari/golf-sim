@@ -46,15 +46,15 @@ fn a_pressed_stroke_replays_from_its_presses_and_its_address_start() {
         ))
         .unwrap();
     assert_eq!(press(&mut console, 1_400_000), [EventKind::PhaseChanged]);
-    assert_eq!(console.view(1_400_000).phase, Phase::Swing);
+    assert_eq!(console.view(1_400_000).stroke.phase, Phase::Swing);
     press(&mut console, 2_300_000);
-    let ring = console.view(2_300_000).meter.unwrap().ring_s;
+    let ring = console.view(2_300_000).stroke.meter.unwrap().ring_s;
     let impact = 2_300_000 + (ring * 1e6).round() as i64;
     assert_eq!(
         press(&mut console, impact),
         [EventKind::Impact, EventKind::PhaseChanged]
     );
-    assert_eq!(console.view(impact).phase, Phase::Watch);
+    assert_eq!(console.view(impact).stroke.phase, Phase::Watch);
 
     let record = console.hole().record();
     let Some(Entry::Stroke(stroke)) = record.entries.last() else {
@@ -116,8 +116,8 @@ fn the_caddie_plan_is_taken_up_when_it_comes_back() {
     let after = console.view(0);
     assert!(!after.planning);
     let plan = console.hole().plan().unwrap();
-    assert_eq!(after.address.club, plan.club);
-    assert_eq!(after.address.address, plan.address);
+    assert_eq!(after.stroke.address.club, plan.club);
+    assert_eq!(after.stroke.address.address, plan.address);
 
     let mut console = self::console(Mode::Easy);
     console.defer_previews(true);
@@ -141,7 +141,7 @@ fn the_caddie_plan_is_taken_up_when_it_comes_back() {
     console.defer_previews(true);
     console.finish_preview(PreviewJob::Plan);
     let arrival = console.hole().plan().cloned();
-    let ball = console.view(0).ball_position;
+    let ball = console.view(0).stroke.ball_position;
     console
         .handle(Command::new(
             20,
@@ -212,9 +212,9 @@ fn a_ball_played_again_restores_the_club_setup_and_aim() {
     let Some(Entry::Stroke(played)) = console.hole().record().entries.first() else {
         panic!("expected the stroke first");
     };
-    assert_eq!(view.address.club, ClubId::Driver);
-    assert_eq!(view.address.address, played.facts.address);
-    assert!(view.aim.distance_to(played.facts.aim) < 1e-9);
+    assert_eq!(view.stroke.address.club, ClubId::Driver);
+    assert_eq!(view.stroke.address.address, played.facts.address);
+    assert!(view.stroke.aim.distance_to(played.facts.aim) < 1e-9);
     assert!(!view.planning);
 }
 
@@ -225,7 +225,7 @@ fn a_wedge_slot_resets_to_its_shot_setup() {
     console
         .handle(Command::new(10, Input::PresetSelect(2)))
         .unwrap();
-    let chip = console.view(10).address;
+    let chip = console.view(10).stroke.address;
     assert_eq!(chip.slot, 2);
     assert_eq!(
         chip.address,
@@ -244,7 +244,7 @@ fn a_wedge_slot_resets_to_its_shot_setup() {
     console
         .handle(Command::new(30, Input::ResetAddress))
         .unwrap();
-    assert_eq!(console.view(30).address.address, chip.address);
+    assert_eq!(console.view(30).stroke.address.address, chip.address);
     console.defer_previews(true);
     console.advance(500_000).unwrap();
     console.finish_preview(PreviewJob::Preview);
@@ -260,7 +260,7 @@ fn a_wedge_slot_resets_to_its_shot_setup() {
         "a slot the group lacks still waits for the preview"
     );
     assert_eq!(
-        console.view(750_000).address.slot,
+        console.view(750_000).stroke.address.slot,
         2,
         "the sand wedge has three shot slots"
     );
@@ -271,7 +271,7 @@ fn an_unplayable_ball_is_dropped_through_the_relief_menu() {
     let mut console = console(Mode::Tour);
     press(&mut console, 1_000_000);
     press(&mut console, 1_900_000);
-    let ring = console.view(1_900_000).meter.unwrap().ring_s;
+    let ring = console.view(1_900_000).stroke.meter.unwrap().ring_s;
     let impact = 1_900_000 + (ring * 1e6).round() as i64;
     press(&mut console, impact);
     let watching = console.view(impact);
@@ -293,10 +293,10 @@ fn an_unplayable_ball_is_dropped_through_the_relief_menu() {
     assert_eq!(menu.hole.selected_option, 0);
     let closed = console.handle(Command::new(now, Input::Relief)).unwrap();
     assert_eq!(kinds(closed), [(EventKind::PhaseChanged, Phase::Address)]);
-    assert_eq!(console.view(now).phase, Phase::Address);
+    assert_eq!(console.view(now).stroke.phase, Phase::Address);
 
     // The last unplayable option is a lateral drop, one stroke's penalty.
-    let lay = console.view(now).ball_position;
+    let lay = console.view(now).stroke.ball_position;
     console.handle(Command::new(now, Input::Relief)).unwrap();
     console
         .handle(Command::new(
@@ -325,7 +325,7 @@ fn an_unplayable_ball_is_dropped_through_the_relief_menu() {
     let relief = dropping.hole.relief.expect("a drop offers its spots");
     assert!(!relief.spots.is_empty());
     assert!(!dropping.hole.relief_menu);
-    assert_eq!(dropping.ball_position, relief.original);
+    assert_eq!(dropping.stroke.ball_position, relief.original);
     assert!(
         (relief.original - lay).length() < 0.05,
         "the drop is taken from where the ball lay"
@@ -338,10 +338,10 @@ fn an_unplayable_ball_is_dropped_through_the_relief_menu() {
         Some(&(EventKind::RecordChanged, Phase::Address))
     );
     let after = console.view(now);
-    assert_eq!(after.phase, Phase::Address);
+    assert_eq!(after.stroke.phase, Phase::Address);
     assert_eq!(after.hole.penalties, 1);
     assert_eq!(after.hole.stroke, 3);
-    let moved = after.ball_position - spot;
+    let moved = after.stroke.ball_position - spot;
     assert!(
         golf_sim_base::Vec2::new(moved.x, moved.z).length() < 2.0,
         "the ball is played from where it was dropped"
@@ -353,7 +353,7 @@ fn a_seeded_drop_continues_from_the_given_rest() {
     let mut console = console(Mode::Tour);
     press(&mut console, 1_000_000);
     press(&mut console, 1_900_000);
-    let ring = console.view(1_900_000).meter.unwrap().ring_s;
+    let ring = console.view(1_900_000).stroke.meter.unwrap().ring_s;
     let impact = 1_900_000 + (ring * 1e6).round() as i64;
     press(&mut console, impact);
     let mut now = impact + 20_000;
@@ -376,9 +376,9 @@ fn a_seeded_drop_continues_from_the_given_rest() {
     now += 20_000;
     console.handle(Command::new(now, Input::Skip)).unwrap();
     let after = console.view(now);
-    assert_eq!(after.phase, Phase::Address);
+    assert_eq!(after.stroke.phase, Phase::Address);
     assert_eq!(
-        [after.ball_position.x, after.ball_position.z],
+        [after.stroke.ball_position.x, after.stroke.ball_position.z],
         [rest.x, rest.z],
         "the ball is played from the seeded rest"
     );

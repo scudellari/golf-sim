@@ -47,8 +47,9 @@ pub struct AddressView {
     pub slope_across_rad: Real,
 }
 
+/// What a screen draws of the stroke loop, the same in both modes.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ConsoleView {
+pub struct LoopView {
     pub phase: Phase,
     pub address: AddressView,
     pub aim: Vec3,
@@ -57,13 +58,11 @@ pub struct ConsoleView {
     pub target: Vec3,
     pub ball_position: Vec3,
     pub footprint: StanceFootprint,
-    /// Whether the caddie's plan is on its way.
-    pub planning: bool,
     /// The meter, at address none, and from the swing key until the watch of its stroke ends.
     pub meter: Option<SwingView>,
     pub hud: HudView,
-    pub hole: HoleView,
-    /// The shot being played back, and a holed ball's last frame once the hole is done.
+    /// The shot being played back, and at the hole a holed ball's last frame once the hole is
+    /// done.
     pub playback: Option<PlaybackView>,
     /// The last stroke's readout. None before the first stroke.
     pub report: Option<ShotReport>,
@@ -71,6 +70,15 @@ pub struct ConsoleView {
     /// all of it at rest.
     pub report_landed: bool,
     pub report_final: bool,
+}
+
+/// The hole's view: the stroke loop's, the caddie's plan on its way, and the hole's numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConsoleView {
+    pub stroke: LoopView,
+    /// Whether the caddie's plan is on its way.
+    pub planning: bool,
+    pub hole: HoleView,
 }
 
 /// Easy shows no plays-like distance within this much of the distance itself.
@@ -173,12 +181,35 @@ pub struct HoleView {
 }
 
 impl StrokeLoop {
+    /// The loop's view at `now_usec` in its mode's world. With `held`, the last stroke's last
+    /// frame shows after its watch.
+    pub(crate) fn view(&self, now_usec: i64, held: bool, world: &impl AddressWorld) -> LoopView {
+        let address = &self.address;
+        let setup = &address.setup;
+        let playback = self.playback(now_usec, held);
+        LoopView {
+            phase: self.phase(),
+            address: self.address_view(world),
+            aim: address.aim(),
+            aim_point: address.aim_point,
+            target: address.situation.target,
+            ball_position: address.situation.ball.spot,
+            footprint: setup.address.footprint(setup.club),
+            meter: self.meter(now_usec),
+            hud: self.hud(now_usec, world),
+            report: self.report().cloned(),
+            report_landed: playback.as_ref().is_none_or(|playback| playback.landed),
+            report_final: playback.as_ref().is_none_or(|playback| playback.at_rest),
+            playback,
+        }
+    }
+
     /// The HUD for the address in hand, read in its mode's world and from the ball of that
     /// address.
-    pub(crate) fn hud(&self, now_usec: i64, world: &impl AddressWorld) -> HudView {
+    fn hud(&self, now_usec: i64, world: &impl AddressWorld) -> HudView {
         let mode = world.level();
-        world.read(self.address.situation.clock_s, |air| {
-            self.hud_in(now_usec, mode, air)
+        world.read(self.address.situation.clock_s, |world| {
+            self.hud_in(now_usec, mode, world)
         })
     }
 
