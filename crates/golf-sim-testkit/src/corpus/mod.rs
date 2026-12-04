@@ -16,6 +16,7 @@ mod case_fields;
 mod console;
 mod course;
 mod courses;
+mod days;
 mod foundation;
 pub mod hole;
 pub mod physics;
@@ -85,6 +86,7 @@ enum Runner {
     HoleObserve,
     TracesHole,
     TracesRange,
+    DaysExported,
 }
 
 impl Runner {
@@ -102,6 +104,7 @@ impl Runner {
                 | Self::HoleObserve
                 | Self::TracesHole
                 | Self::TracesRange
+                | Self::DaysExported
         )
     }
 
@@ -132,6 +135,7 @@ impl Runner {
             "hole/observe" => Self::HoleObserve,
             "traces/hole" => Self::TracesHole,
             "traces/range" => Self::TracesRange,
+            "days/exported" => Self::DaysExported,
             _ => return Err(format!("no corpus runner for fixture key {key:?}").into()),
         })
     }
@@ -375,6 +379,7 @@ impl FixtureRun {
             }
             Runner::TracesHole => (console::traces(self, replay)?, Some("console")),
             Runner::TracesRange => (range::traces(replay)?, None),
+            Runner::DaysExported => (days::exported(replay)?, None),
             _ => return Err("runner uses unprojected output".into()),
         };
         let departures = if self.runner == Runner::RulesRelief {
@@ -640,7 +645,8 @@ impl FixtureRun {
             | Runner::HoleAdvice
             | Runner::HoleObserve
             | Runner::TracesHole
-            | Runner::TracesRange => {
+            | Runner::TracesRange
+            | Runner::DaysExported => {
                 return Err("runner uses projected output".into());
             }
         }

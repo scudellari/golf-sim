@@ -358,3 +358,11 @@ discrete_share = 0.01
 abs = 0.0
 rel = 1e-4
 discrete_share = 0.01
+
+# An exported day is held to its own hashes, and its analysis to its bytes. The wind shares are
+# worked out again from single-precision rasters at single-precision positions.
+["days/exported"]
+abs = 0.0
+rel = 0.0
+f32_steps = 8
+discrete_share = 0.0
