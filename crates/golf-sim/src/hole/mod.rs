@@ -173,7 +173,8 @@ impl Hole {
     /// The caddie's plan for the stroke at address: at Easy and Caddie, to the cup as the golfer
     /// arrives, or to the point last passed to [`Hole::plan_to`]. A stroke played again from the
     /// spot of the last one keeps the plan made there, though the golfer holds the club and setup
-    /// he played. None at Tour and away from address.
+    /// he played. None away from address, and at Tour unless the ball is played again from a spot
+    /// where a caddie level planned.
     pub fn plan(&self) -> Option<&ShotPlan> {
         self.plan_line().map(|(plan, _, _)| plan)
     }
