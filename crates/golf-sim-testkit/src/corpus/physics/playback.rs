@@ -562,6 +562,49 @@ pub(crate) fn verify_response(
     step_scale: Real,
     replay: impl Fn(IntegrationCheckpoint) -> Result<Variant, String>,
 ) -> Result<Option<VerifiedResponse>, String> {
+    verify_resumed(expected, computed, limits, step_scale, replay, false)
+}
+
+/// Proves an obstacle contact at the first event whose outgoing state leaves its row. The flight
+/// to the contact and the contact's response, replayed with the core's operations, must give the
+/// core's first event exactly in double precision and the recorded one at the reference's
+/// precision (ADR 0011). The shot is then replayed on from the recorded contact, and every
+/// checkpoint must lie within its row.
+pub(crate) fn verify_first_contact(
+    expected: &Variant,
+    computed: &Variant,
+    raw: &Variant,
+    limits: &Layer,
+    step_scale: Real,
+    first: impl Fn(Precision) -> Result<FirstEvent, String>,
+    replay: impl Fn(IntegrationCheckpoint) -> Result<Variant, String>,
+) -> Result<VerifiedResponse, String> {
+    let first_event = |value: &Variant| -> Result<Variant, String> {
+        let events = array(shot_fields(value)?, "events").unwrap_or_default();
+        events
+            .get(1)
+            .cloned()
+            .ok_or_else(|| "no events[1]".to_owned())
+    };
+    reproduce_first_event(&first_event(expected)?, &first_event(raw)?, &first)?;
+    let proof = verify_resumed(expected, computed, limits, step_scale, replay, true)?
+        .ok_or_else(|| "no checkpoint leaves its row".to_owned())?;
+    Ok(VerifiedResponse {
+        threshold: "first contact",
+        ..proof
+    })
+}
+
+/// With `from_first_contact`, a failure at a first event that is an obstacle contact resumes from
+/// the recorded contact itself; otherwise from the last checkpoint before the failure.
+fn verify_resumed(
+    expected: &Variant,
+    computed: &Variant,
+    limits: &Layer,
+    step_scale: Real,
+    replay: impl Fn(IntegrationCheckpoint) -> Result<Variant, String>,
+    from_first_contact: bool,
+) -> Result<Option<VerifiedResponse>, String> {
     let reference = shot_fields(expected)?;
     let actual = shot_fields(computed)?;
     let prefix = if expected
@@ -593,7 +636,12 @@ pub(crate) fn verify_response(
     let Some(threshold) = failure.response else {
         return Err(failure.message);
     };
-    let Some(checkpoint) = incoming_checkpoint(reference, actual, prefix, limits, &failure) else {
+    let checkpoint = if from_first_contact {
+        first_contact(reference, &failure)
+    } else {
+        incoming_checkpoint(reference, actual, prefix, limits, &failure)
+    };
+    let Some(checkpoint) = checkpoint else {
         return Err(failure.message);
     };
     let resumed = replay(checkpoint).map_err(|error| {
@@ -829,13 +877,6 @@ fn incoming_checkpoint(
 ) -> Option<IntegrationCheckpoint> {
     let reference = array(reference, "events")?;
     let actual = array(actual, "events")?;
-    let vector = |fields: &Dict, key| {
-        let Variant::Vector3(point) = fields.get(key)? else {
-            return None;
-        };
-        let [x, y, z] = point.values;
-        Some(Vec3::new(x, y, z))
-    };
     reference
         .iter()
         .zip(actual)
@@ -865,15 +906,40 @@ fn incoming_checkpoint(
             {
                 return None;
             }
-            Some(IntegrationCheckpoint {
-                event_index,
-                kind,
-                time_s,
-                position: vector(fields, "position")?,
-                velocity: vector(fields, "velocity")?,
-                spin: vector(fields, "spin")?,
-            })
+            recorded_checkpoint(fields, event_index, kind)
         })
+}
+
+/// The recorded first event as a checkpoint, when it is an obstacle contact and the failure.
+fn first_contact(reference: &Dict, failure: &Failure) -> Option<IntegrationCheckpoint> {
+    if failure.path != "events[1]" {
+        return None;
+    }
+    let fields = array(reference, "events")?.get(1)?.as_dict()?;
+    (code(fields, "kind") == Some(EventKind::Obstacle as i64)).then_some(())?;
+    recorded_checkpoint(fields, 1, EventKind::Obstacle)
+}
+
+fn recorded_checkpoint(
+    fields: &Dict,
+    event_index: usize,
+    kind: EventKind,
+) -> Option<IntegrationCheckpoint> {
+    let vector = |key| {
+        let Variant::Vector3(point) = fields.get(key)? else {
+            return None;
+        };
+        let [x, y, z] = point.values;
+        Some(Vec3::new(x, y, z))
+    };
+    Some(IntegrationCheckpoint {
+        event_index,
+        kind,
+        time_s: time(fields)?,
+        position: vector("position")?,
+        velocity: vector("velocity")?,
+        spin: vector("spin")?,
+    })
 }
 
 fn align_outputs(
@@ -1036,6 +1102,102 @@ mod tests {
             .unwrap();
         assert!(first.rounding_difference().is_some());
         assert!(align_tick(&reference, &core, 0.5).is_err());
+    }
+
+    /// A shot whose first event is an obstacle contact leaving at `speed`, then a rest.
+    fn contact_shot(speed: Real, later: Real) -> Variant {
+        let vector = |x: Real| vector_variant([x, 0.0, 0.0]);
+        let event = |kind: EventKind, time_s: Real, velocity: Real| {
+            object([
+                ("kind", (kind as i64).into()),
+                ("time_s", time_s.into()),
+                ("position", vector(time_s)),
+                ("velocity", vector(velocity)),
+                ("spin", vector(0.0)),
+                ("zone", 0_i64.into()),
+                ("surface", (Surface::Fairway as i64).into()),
+            ])
+        };
+        object([
+            ("launch", event(EventKind::Impact, 0.0, 30.0)),
+            (
+                "events",
+                Variant::Array(Array::new(vec![
+                    event(EventKind::Impact, 0.0, 30.0),
+                    event(EventKind::Obstacle, 0.5, speed),
+                    event(EventKind::Rest, 2.0, 0.0),
+                ])),
+            ),
+            ("touchdowns", Variant::Array(Array::new(Vec::new()))),
+            ("times", Variant::PackedFloat64Array(vec![0.0, 0.5, 2.0])),
+            (
+                "positions",
+                Variant::PackedVector3Array(Components {
+                    values: vec![[0.0; 3], [0.5, 0.0, 0.0], [later, 0.0, 0.0]],
+                    width: FloatWidth::Double,
+                }),
+            ),
+            ("rest_surface", (Surface::Fairway as i64).into()),
+        ])
+    }
+
+    #[test]
+    fn a_first_contact_is_proved_by_its_replay_and_the_shot_from_it() {
+        let limits = Layer::for_fixture(std::path::Path::new(""), "physics/strokes").unwrap();
+        let (reference, core) = (contact_shot(4.49, 2.0), contact_shot(4.48, 2.0));
+        assert!(verify_response(&reference, &core, &limits, 1.0, |_| Err("none".into())).is_err());
+        let contact = |speed: Real| FirstEvent {
+            kind: EventKind::Obstacle,
+            time_s: 0.5,
+            position: Vec3::new(0.5, 0.0, 0.0),
+            velocity: Vec3::new(speed, 0.0, 0.0),
+            spin: Vec3::ZERO,
+        };
+        let replays = |reference_speed: Real| {
+            move |precision| {
+                Ok(contact(match precision {
+                    Precision::Double => 4.48,
+                    Precision::Reference => reference_speed,
+                }))
+            }
+        };
+        let resumed = |checkpoint: IntegrationCheckpoint| {
+            assert_eq!((checkpoint.event_index, checkpoint.velocity.x), (1, 4.49));
+            Ok(contact_shot(4.49, 2.0))
+        };
+        let proof = verify_first_contact(
+            &reference,
+            &core,
+            &core,
+            &limits,
+            1.0,
+            replays(4.49),
+            resumed,
+        )
+        .unwrap();
+        assert_eq!(proof.threshold, "first contact");
+        let error = verify_first_contact(
+            &reference,
+            &core,
+            &core,
+            &limits,
+            1.0,
+            replays(4.5),
+            resumed,
+        )
+        .unwrap_err();
+        assert!(error.contains("differs from the reference"), "{error}");
+        let error = verify_first_contact(
+            &reference,
+            &core,
+            &core,
+            &limits,
+            1.0,
+            replays(4.49),
+            |_| Ok(contact_shot(4.49, 2.5)),
+        )
+        .unwrap_err();
+        assert!(error.contains("positions"), "{error}");
     }
 
     #[test]

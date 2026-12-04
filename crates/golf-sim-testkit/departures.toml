@@ -28,6 +28,18 @@ ids_sha256 = [
 [[precision_departure]]
 fixture = "physics/facade"
 call = "golf_sim.simulate_launch"
+threshold = "first contact"
+ids_sha256 = [
+    "0385a3cfc8a58366db4b0fb60f658f4cbb754cc3742aed17ac208500bc7af64a",
+    "1f266748974652528985764e222aeb95b88b9dfcc84a31fa72199209e318f344",
+    "9992efe9e727be09fc062512d005cb904d965bf4b47b8a25a27f51c9edf71887",
+    "aa57b3f9c5f35c61a144569b8653c3af4538e48158a8828eadc80120ab179a9b",
+    "d1a394f9cc0ecb0e83ea51dc237790742a19e176271cfb3f35564a2e0f152ec7",
+]
+
+[[precision_departure]]
+fixture = "physics/facade"
+call = "golf_sim.simulate_launch"
 threshold = "obstacle contact"
 ids_sha256 = [
     "d88c98bc347862fbf768bea2b4290dd751e61162bfcda492cb95808723412516",
@@ -261,6 +273,15 @@ ids_sha256 = [
 [[precision_departure]]
 fixture = "physics/facade"
 call = "golf_sim.simulate_shot"
+threshold = "recorded launch, first contact"
+ids_sha256 = [
+    "00c278b972b13ad93f8f6404207a2426b54e70c1ca9167b4aab801c8f07278f4",
+    "3e03be09c070cef11055595a6da2173cbfababf33460e9c5a35c1f2cfa50f60b",
+]
+
+[[precision_departure]]
+fixture = "physics/facade"
+call = "golf_sim.simulate_shot"
 threshold = "recorded launch, rolling stop"
 ids_sha256 = [
     "0192fc33f673caf1ff2883536360ebdcae9614f4c2f59f5cfdc8e1dd97d66448",
@@ -305,6 +326,18 @@ call = "shot_integrator.run"
 threshold = "bounce"
 ids_sha256 = [
     "e607aee3407500d52bfc7199ccfccbd9be6724540ce08a0dc9e64d520538a3d7",
+]
+
+[[precision_departure]]
+fixture = "physics/strokes"
+call = "shot_integrator.run"
+threshold = "first contact"
+ids_sha256 = [
+    "2f2d4c2849e3db0cd8c0ee1b956d4ba79b31366783999257a2bf9c62b46d3a99",
+    "33c7136c12b96b5f52288a38b647c93e2faf719d19b1a7eda7760f78e3b89be1",
+    "356e8c6a157dce3d1c16b604b3d074f7bb99b3801296247f3d1783d0e9b5bfff",
+    "4a8bb004293eb55e49b58557b4837a44333a46e544504b497ac4e11613e4860f",
+    "b187a1578bd6cd6eacef2f81763789d647cf2558a02a8f91671483a5433961c5",
 ]
 
 [[precision_departure]]

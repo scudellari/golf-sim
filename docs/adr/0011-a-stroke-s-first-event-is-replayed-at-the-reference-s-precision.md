@@ -33,3 +33,11 @@ The reference holds vectors in single precision and scalars in double precision.
 ## Amendment (2026-11-30): the reference's ball height
 
 The reference now keeps the ball's position in double precision, height included, and rounds it to a vector only for an air, canopy or obstacle query and for a reported position. The replay does the same, so a step's height no longer gathers rounding. Recorded again, every key on the consumer's real course checks as before or better: physics/facade fails 129 strokes where it failed 148, and physics/strokes 78 where it failed 92. No stroke needs the height rounding proof any more, and it is removed.
+
+## Amendment (2026-12-03): a first trunk contact that leaves its row
+
+A trunk contact amplifies the rounding of the flight before it: a glancing contact turns a difference of a few single-precision steps in the incoming state into an outgoing velocity that leaves its row. On a consumer's real course, five strokes in `physics/strokes` failed only that way, with the contact as the first event, and in `physics/facade` five launches and two delivered shots. The replay of each flight to the contact gives the recorded contact to the bit at the reference's precision and the core's exactly in double precision.
+
+- When a stroke's rows first fail at `events[1]` and that event is an obstacle contact, the proof replays the flight to it at both precisions as above. When both replays match, the shot is replayed on from the recorded contact, and every later checkpoint must lie within its row. The ledger names these strokes `first contact`.
+- An obstacle contact after a bounce or during a roll is not covered. Its flight does not start at the launch, and the replay starts only there.
+

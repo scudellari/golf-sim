@@ -733,20 +733,35 @@ impl FixtureRun {
             |checkpoint| physics::replay_checkpoint(case, course, None, checkpoint),
         ) {
             Ok(proof) => proof,
-            Err(failure) => {
-                physics::playback::verify_stop(
+            Err(failure) => Some(
+                physics::playback::verify_first_contact(
                     expected,
                     &actual,
                     &raw,
                     limits,
-                    |start, precision| physics::replay_roll(case, course, start, precision),
+                    step_scale,
+                    |precision| physics::replay_first_event(case, course, None, precision),
+                    |checkpoint| physics::replay_checkpoint(case, course, None, checkpoint),
                 )
-                .map_err(|stop| format!("replay from recorded launch: {failure}; stop: {stop}"))?;
-                Some(physics::playback::VerifiedResponse {
-                    threshold: "rolling stop",
-                    first_over_bound: failure,
-                })
-            }
+                .or_else(|contact| {
+                    physics::playback::verify_stop(
+                        expected,
+                        &actual,
+                        &raw,
+                        limits,
+                        |start, precision| physics::replay_roll(case, course, start, precision),
+                    )
+                    .map(|()| physics::playback::VerifiedResponse {
+                        threshold: "rolling stop",
+                        first_over_bound: failure.clone(),
+                    })
+                    .map_err(|stop| {
+                        format!(
+                            "replay from recorded launch: {failure}; first contact: {contact}; stop: {stop}"
+                        )
+                    })
+                })?,
+            ),
         };
         let Some(proof) = proof else {
             return Ok(None);
@@ -807,15 +822,34 @@ impl FixtureRun {
             Ok(_) => "recorded launch",
             Err(failure) if self.runner == Runner::PhysicsFacade => {
                 let raw = physics::facade_with_launch(case, course, true, Some(&launch))?;
-                physics::playback::verify_stop(
+                match physics::playback::verify_first_contact(
                     expected,
                     &replayed,
                     &raw,
                     limits,
-                    |start, precision| physics::replay_roll(case, course, start, precision),
-                )
-                .map_err(|stop| format!("replay from recorded launch: {failure}; stop: {stop}"))?;
-                "recorded launch, rolling stop"
+                    1.0,
+                    |precision| physics::replay_first_event(case, course, Some(&launch), precision),
+                    |checkpoint| replay(Some(checkpoint)),
+                ) {
+                    Ok(_) => "recorded launch, first contact",
+                    Err(contact) => {
+                        physics::playback::verify_stop(
+                            expected,
+                            &replayed,
+                            &raw,
+                            limits,
+                            |start, precision| {
+                                physics::replay_roll(case, course, start, precision)
+                            },
+                        )
+                        .map_err(|stop| {
+                            format!(
+                                "replay from recorded launch: {failure}; first contact: {contact}; stop: {stop}"
+                            )
+                        })?;
+                        "recorded launch, rolling stop"
+                    }
+                }
             }
             Err(failure) => return Err(format!("replay from recorded launch: {failure}").into()),
         };
