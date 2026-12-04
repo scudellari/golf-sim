@@ -24,6 +24,7 @@ mod precision;
 mod projection;
 mod range;
 mod read;
+mod round;
 pub mod rules;
 pub mod stroke;
 pub mod swing;
@@ -88,6 +89,7 @@ enum Runner {
     TracesHole,
     TracesRange,
     DaysExported,
+    WorldRound,
 }
 
 impl Runner {
@@ -106,6 +108,7 @@ impl Runner {
                 | Self::TracesHole
                 | Self::TracesRange
                 | Self::DaysExported
+                | Self::WorldRound
         )
     }
 
@@ -137,6 +140,7 @@ impl Runner {
             "traces/hole" => Self::TracesHole,
             "traces/range" => Self::TracesRange,
             "days/exported" => Self::DaysExported,
+            "world/round" => Self::WorldRound,
             _ => return Err(format!("no corpus runner for fixture key {key:?}").into()),
         })
     }
@@ -378,6 +382,7 @@ impl FixtureRun {
             Runner::TracesHole => (console::traces(self, replay)?, Some("console")),
             Runner::TracesRange => (range::traces(replay)?, None),
             Runner::DaysExported => (days::exported(self, replay)?, None),
+            Runner::WorldRound => (round::worlds(self, replay)?, None),
             _ => return Err("runner uses unprojected output".into()),
         };
         let departures = if self.runner == Runner::RulesRelief {
@@ -653,7 +658,8 @@ impl FixtureRun {
             | Runner::HoleObserve
             | Runner::TracesHole
             | Runner::TracesRange
-            | Runner::DaysExported => {
+            | Runner::DaysExported
+            | Runner::WorldRound => {
                 return Err("runner uses projected output".into());
             }
         }

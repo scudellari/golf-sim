@@ -308,7 +308,7 @@ pub(super) fn ball_lie(value: Option<&Variant>) -> Read<BallLie> {
     })
 }
 
-fn ball_snapshot(ball: BallLie) -> Variant {
+pub(super) fn ball_snapshot(ball: BallLie) -> Variant {
     record! {
         spot: vector(ball.spot),
         surface: ball.surface as i64,

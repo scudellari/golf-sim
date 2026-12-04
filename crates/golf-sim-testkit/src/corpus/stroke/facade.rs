@@ -12,7 +12,6 @@ use golf_sim_course::course::Course;
 use golf_sim_physics::{
     facade as sim,
     integrator::{self, Checkpoint, Options},
-    plane::ConstantAir,
     samplers::{AirSample, AirSampler, GroundSampler},
     values::{Launch, ShotRequest, ShotResult},
 };
@@ -585,7 +584,7 @@ impl DerivedChecks<'_> {
 }
 
 struct FlightHeightRounding<'a> {
-    air: &'a ConstantAir,
+    air: &'a dyn AirSampler,
     previous_height: Cell<Option<Real>>,
     step_error: Cell<Real>,
     height_error: Cell<Real>,

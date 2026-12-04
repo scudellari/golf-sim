@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::round_ground::RoundGround;
 use golf_sim_base::{Real, Surface, Vec2, Vec3};
 use golf_sim_course::{course::Course, legal::LegalMap, obstacles::ObstacleIndex, zones::ZoneMap};
 use golf_sim_physics::{
@@ -48,6 +49,10 @@ impl<'a> CourseGround<'a> {
 
     pub fn legal(&self) -> &LegalMap<'a> {
         &self.legal
+    }
+
+    pub fn course(&self) -> &'a Course {
+        self.course
     }
 }
 
@@ -227,10 +232,11 @@ impl GroundSampler for PracticeGround {
     }
 }
 
-/// The native grounds a constant-day world can expose to physics.
+/// The native grounds a world can expose to physics.
 #[derive(Debug)]
 pub enum Ground<'a> {
     Course(Box<CourseGround<'a>>),
+    Round(Box<RoundGround<'a>>),
     Practice(PracticeGround),
     Plane(PlaneGround),
 }
@@ -240,6 +246,7 @@ impl Ground<'_> {
     pub fn material_name_at(&self, spot: Vec3) -> Option<&str> {
         match self {
             Self::Course(ground) => ground.course.material_name_at(spot),
+            Self::Round(ground) => ground.course().material_name_at(spot),
             _ => None,
         }
     }
@@ -261,6 +268,7 @@ impl GroundSampler for Ground<'_> {
     fn sample_ground(&self, x: Real, z: Real) -> GroundSample {
         match self {
             Self::Course(ground) => ground.sample_ground(x, z),
+            Self::Round(ground) => ground.sample_ground(x, z),
             Self::Practice(ground) => ground.sample_ground(x, z),
             Self::Plane(ground) => ground.sample_ground(x, z),
         }
@@ -269,6 +277,7 @@ impl GroundSampler for Ground<'_> {
     fn sample_strike_ground(&self, x: Real, z: Real, lie_surface: Surface) -> GroundSample {
         match self {
             Self::Course(ground) => ground.sample_strike_ground(x, z, lie_surface),
+            Self::Round(ground) => ground.sample_strike_ground(x, z, lie_surface),
             _ => self.sample_ground(x, z),
         }
     }
@@ -276,6 +285,7 @@ impl GroundSampler for Ground<'_> {
     fn obstacle_hit(&self, from: Vec3, to: Vec3, radius_m: Real) -> Option<ObstacleHit> {
         match self {
             Self::Course(ground) => ground.obstacle_hit(from, to, radius_m),
+            Self::Round(ground) => ground.obstacle_hit(from, to, radius_m),
             Self::Practice(ground) => ground.obstacle_hit(from, to, radius_m),
             Self::Plane(ground) => ground.obstacle_hit(from, to, radius_m),
         }
@@ -284,6 +294,7 @@ impl GroundSampler for Ground<'_> {
     fn canopy_density(&self, position: Vec3) -> Real {
         match self {
             Self::Course(ground) => ground.canopy_density(position),
+            Self::Round(ground) => ground.canopy_density(position),
             Self::Practice(ground) => ground.canopy_density(position),
             Self::Plane(ground) => ground.canopy_density(position),
         }
@@ -292,6 +303,7 @@ impl GroundSampler for Ground<'_> {
     fn has_zones(&self) -> bool {
         match self {
             Self::Course(ground) => ground.has_zones(),
+            Self::Round(ground) => ground.has_zones(),
             Self::Practice(ground) => ground.has_zones(),
             Self::Plane(ground) => ground.has_zones(),
         }
@@ -300,6 +312,7 @@ impl GroundSampler for Ground<'_> {
     fn zone_at(&self, position: Vec3) -> Zone {
         match self {
             Self::Course(ground) => ground.zone_at(position),
+            Self::Round(ground) => ground.zone_at(position),
             Self::Practice(ground) => ground.zone_at(position),
             Self::Plane(ground) => ground.zone_at(position),
         }
@@ -308,6 +321,7 @@ impl GroundSampler for Ground<'_> {
     fn crossings(&self, from: Vec3, to: Vec3, from_zone: Zone, out: &mut Vec<ZoneCrossing>) {
         match self {
             Self::Course(ground) => ground.crossings(from, to, from_zone, out),
+            Self::Round(ground) => ground.crossings(from, to, from_zone, out),
             Self::Practice(ground) => ground.crossings(from, to, from_zone, out),
             Self::Plane(ground) => ground.crossings(from, to, from_zone, out),
         }
@@ -316,6 +330,7 @@ impl GroundSampler for Ground<'_> {
     fn is_planar(&self) -> bool {
         match self {
             Self::Course(ground) => ground.is_planar(),
+            Self::Round(ground) => ground.is_planar(),
             Self::Practice(ground) => ground.is_planar(),
             Self::Plane(ground) => ground.is_planar(),
         }
@@ -324,6 +339,7 @@ impl GroundSampler for Ground<'_> {
     fn is_uniform_flat(&self) -> bool {
         match self {
             Self::Course(ground) => ground.is_uniform_flat(),
+            Self::Round(ground) => ground.is_uniform_flat(),
             Self::Practice(ground) => ground.is_uniform_flat(),
             Self::Plane(ground) => ground.is_uniform_flat(),
         }
@@ -332,6 +348,7 @@ impl GroundSampler for Ground<'_> {
     fn maximum_grade(&self) -> Real {
         match self {
             Self::Course(ground) => ground.maximum_grade(),
+            Self::Round(ground) => ground.maximum_grade(),
             Self::Practice(ground) => ground.maximum_grade(),
             Self::Plane(ground) => ground.maximum_grade(),
         }

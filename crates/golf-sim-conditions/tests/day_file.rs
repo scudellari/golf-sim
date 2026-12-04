@@ -335,6 +335,23 @@ fn the_round_info_matches_the_reference() {
 }
 
 #[test]
+fn a_plan_refuses_turf_frost_short_of_its_hours() {
+    let (_, plan) = first_day();
+    let mut round = plan.round().clone();
+    round.turf_frost.truncate(plan.hours().len() - 1);
+    let error = RoundPlan::new(
+        plan.request(),
+        plan.identity().clone(),
+        plan.retries().to_vec(),
+        plan.defaulted().to_vec(),
+        round,
+        plan.hours().to_vec(),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("of turf frost"), "{error}");
+}
+
+#[test]
 fn a_frost_delay_moves_the_outlook_and_the_report() {
     let (_, plan) = first_day();
     let mut round = plan.round().clone();

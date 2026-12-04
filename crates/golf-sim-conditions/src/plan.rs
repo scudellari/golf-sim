@@ -63,7 +63,7 @@ pub struct RoundPlan {
 
 impl RoundPlan {
     /// A plan of these layers, with an hour of layers for each hour 0 to the calendar's last,
-    /// each the same shape. `request`'s fingerprint is not kept: the plan's request carries its
+    /// each the same shape, and the weather and turf frost of each of those hours. `request`'s fingerprint is not kept: the plan's request carries its
     /// own.
     pub fn new(
         mut request: RoundRequest,
@@ -86,10 +86,13 @@ impl RoundPlan {
             || calendar.first_hour < 0
             || calendar.first_hour > calendar.last_hour
             || round.timeline.len() < hours.len()
+            || round.turf_frost.len() < hours.len()
         {
             return Err(malformed(format!(
-                "{} hours of layers for a calendar from {} to {}",
+                "{} hours of layers, {} of weather and {} of turf frost for a calendar from {} to {}",
                 hours.len(),
+                round.timeline.len(),
+                round.turf_frost.len(),
                 calendar.first_hour,
                 calendar.last_hour
             )));
