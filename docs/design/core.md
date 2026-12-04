@@ -305,7 +305,8 @@ The earlier implementation computes vectors in single precision and takes its tr
 - a difference of two results: the rounding of both operands;
 - a normal from a point at course scale: the point's magnitude;
 - a march with a fixed refinement: its resolution;
-- a grazing intersection: the along-ray distance within the bound divided by the sine of the grazing angle.
+- a grazing intersection: the along-ray distance within the bound divided by the sine of the grazing angle;
+- the turn of a covering ellipse: compared modulo a half turn, and not at all when its two radii differ by at most 8 single-precision steps of its centre's coordinates ([ADR 0020](../adr/0020-a-round-patch-s-turn-is-not-compared.md)).
 
 These are starting values. A unit may tighten its layer's row when its drift report shows room. Widening a row needs a drift report that shows the difference comes from precision, posted with the change.
 
@@ -383,7 +384,7 @@ The generator runs a pass table into a round's layers and holds them to a check 
 
 ### The passes
 
-Each pass module gives its table row (`pass()`): its id, whether it runs once or by the hour, the layers it reads and writes, its run and its safe defaults. The calendar, weather pattern, history and timeline come first, and the timeline also writes the turf frost, the actual calendar and the gusts. The maintenance setup, the rough, the hourly moisture, firmness and green speed, and the wear follow; they read the course analysis's zones and landing zones, and the passes' runner takes each course's analysis from the `generator/analysis` fixture beside it. `engine::run_pass` runs one pass on given layers as the engine does, so the passes' keys check each recorded run on the layers it read, on its stream and at its hour, and hold its writes and violations to the generator's tolerance.
+Each pass module gives its table row (`pass()`): its id, whether it runs once or by the hour, the layers it reads and writes, its run and its safe defaults. The calendar, weather pattern, history and timeline come first, and the timeline also writes the turf frost, the actual calendar and the gusts. The maintenance setup, the rough, the hourly moisture, firmness and green speed, the temporary water, the ground under repair, the bunker sand, the pins and tees, and the wear follow; they read the course analysis's zones, low spots, seeps, greens and landing zones, and the passes' runner takes each course's analysis from the `generator/analysis` fixture beside it. `engine::run_pass` runs one pass on given layers as the engine does, so the passes' keys check each recorded run on the layers it read, on its stream and at its hour, and hold its writes and violations to the generator's tolerance.
 
 ### Terrain analysis
 

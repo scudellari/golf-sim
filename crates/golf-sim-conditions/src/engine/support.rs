@@ -196,7 +196,10 @@ pub mod climate {
 pub mod ground {
     use std::collections::BTreeSet;
 
-    use golf_sim_base::{Real, Surface, Vec2, fm};
+    use golf_sim_base::{
+        Real, Surface, Vec2, fm,
+        variant::{single, single_sin_cos},
+    };
     use golf_sim_course::course::{Course, GroundMaterial};
 
     use crate::analysis::value::CourseAnalysis;
@@ -254,21 +257,29 @@ pub mod ground {
         best
     }
 
-    /// A closed outline of `points` plan points around an ellipse.
+    /// A closed outline of `points` plan points around an ellipse, formed in single precision as
+    /// the reference's vectors form it: each point on the unturned ellipse, turned by the
+    /// single-precision sine and cosine of the turn, and moved to the centre.
     pub fn ellipse(centre: Vec2, radii: Vec2, turn_rad: Real, points: usize) -> Vec<Vec2> {
+        let (sine, cosine) = single_sin_cos(turn_rad);
         (0..points)
             .map(|k| {
                 let a = std::f64::consts::TAU * k as Real / points as Real;
-                plus(
-                    centre,
-                    Vec2::new(fm::cos(a) * radii.x, fm::sin(a) * radii.y).rotated(turn_rad),
-                )
+                let (x, y) = (single(fm::cos(a) * radii.x), single(fm::sin(a) * radii.y));
+                let turned_x = single(single(x * cosine) - single(y * sine));
+                let turned_y = single(single(x * sine) + single(y * cosine));
+                Vec2::new(single(centre.x + turned_x), single(centre.y + turned_y))
             })
             .collect()
     }
 
     /// The ellipse that best covers a set of plan points of spacing `cell_m`: its centre, its
     /// radii and its turn. A lone point gives a circle around its cell.
+    ///
+    /// The centre and the moments are summed in double precision, where the reference sums the
+    /// centre in a single-precision vector. The turn of a nearly round patch rests on that
+    /// rounding, so it is not held to the reference's (ADR 0020). The radii are padded
+    /// in single precision, as the reference's vector is.
     pub fn covering_ellipse(points: &[Vec2], cell_m: Real) -> (Vec2, Vec2, Real) {
         let n = points.len() as Real;
         let mut centre = Vec2::default();
@@ -287,10 +298,10 @@ pub mod ground {
         let turn = 0.5 * fm::atan2(2.0 * xz, xx - zz);
         // A filled ellipse of radius r has variance r * r / 4 along that axis. Half a cell pads
         // each side.
-        let pad = 0.5 * cell_m;
+        let padded = |r: Real| single(single(r) + single(0.5 * single(cell_m)));
         let radii = Vec2::new(
-            2.0 * fm::sqrt(mean + spread) + pad,
-            2.0 * fm::sqrt((mean - spread).max(0.0)) + pad,
+            padded(2.0 * fm::sqrt(mean + spread)),
+            padded(2.0 * fm::sqrt((mean - spread).max(0.0))),
         );
         (centre, radii, turn)
     }
@@ -416,9 +427,11 @@ pub mod ground {
                     area += 0.5
                         * (corner.0 as Real * after.1 as Real - after.0 as Real * corner.1 as Real);
                     if sub(corner, before) != sub(after, corner) {
-                        let offset =
-                            Vec2::new(corner.0 as Real - 0.5, corner.1 as Real - 0.5) * cell_m;
-                        polygon.push(plus(origin, offset));
+                        // In single precision, as the reference's vectors form it.
+                        let at = |base: Real, k: i32| {
+                            single(single(base) + single((k as Real - 0.5) * single(cell_m)))
+                        };
+                        polygon.push(Vec2::new(at(origin.x, corner.0), at(origin.y, corner.1)));
                     }
                 }
                 // The outer edge turns one way, and the edge of a hole the other.

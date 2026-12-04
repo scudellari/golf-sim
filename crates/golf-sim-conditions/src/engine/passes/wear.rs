@@ -107,7 +107,7 @@ fn zone_point(zone: &LandingZone, offset: Vec2) -> Vec2 {
 
 /// The ground's height as the reference's course reads it: its datum and offset in single
 /// precision, summed in single precision.
-fn height(ctx: &Context<'_, '_>, spot: Vec3) -> Real {
+pub(crate) fn height(ctx: &Context<'_, '_>, spot: Vec3) -> Real {
     let split = ctx.course.ground_split_at(Vec2::new(spot.x, spot.z));
     add(single(split.datum_m), single(split.offset_m))
 }
@@ -239,7 +239,7 @@ fn first_zone<'a>(zones: &'a [LandingZone], marker: &TeeMarker) -> Option<&'a La
 
 /// Where the day's markers may stand: `along` the aim and `across` it to the right, each from -1
 /// to 1 of the room the pad leaves them, at the height of the tee's own point.
-fn marker_spot(tee: &Tee, along: Real, across: Real) -> Vec3 {
+pub(crate) fn marker_spot(tee: &Tee, along: Real, across: Real) -> Vec3 {
     let line = normalized(tee.aim.x, tee.aim.z);
     let room = (
         add(mul(single(tee.pad_m.x), 0.5), -single(MARKER_EDGE_M.0)).max(0.0),

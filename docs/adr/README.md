@@ -25,6 +25,7 @@ An ADR records one decision that shapes the core. It says what was decided, why,
 | [0017](0017-a-recorded-drop-is-checked-from-its-recorded-rest.md) | A recorded drop is checked from its recorded rest | Accepted | 2026-12-02 |
 | [0018](0018-a-rolling-stop-is-replayed-at-the-reference-s-precision.md) | A rolling stop is replayed at the reference's precision | Accepted | 2026-12-03 |
 | [0019](0019-a-world-serves-constant-or-round-air.md) | A world serves constant or round air | Accepted | 2026-12-04 |
+| [0020](0020-a-round-patch-s-turn-is-not-compared.md) | A round patch's turn is not compared | Accepted | 2026-12-04 |
 
 ## When to write one
 

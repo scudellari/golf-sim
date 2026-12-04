@@ -431,6 +431,14 @@ rel = 1e-12
 discrete_share = 0.0
 fields = { "writes.wear.divots[*].position.y" = { rel = 1e-12, f32_steps = 2 } }
 
+# The temporary water, ground under repair, bunker sand, and pins and tees, which follow the
+# reference's single-precision steps.
+["generator/passes-c"]
+abs = 0.0
+rel = 0.0
+discrete_share = 0.0
+fields = { "writes.ground_under_repair[*].centre" = { f32_steps = 8 }, "writes.ground_under_repair[*].outline_points" = { abs = 2e-3 }, "writes.ground_under_repair[*].outline_axis" = { abs = 2e-3 } }
+
 [analysis]
 abs = 0.0
 rel = 1e-4

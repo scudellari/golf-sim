@@ -240,6 +240,13 @@ pub fn single(value: Real) -> Real {
     Real::from(value as f32)
 }
 
+/// The sine and cosine of `angle` taken in single precision, as the engine's vectors turn: the
+/// angle rounded to single precision, and each result the single-precision libm's.
+pub fn single_sin_cos(angle: Real) -> (Real, Real) {
+    let angle = angle as f32;
+    (Real::from(libm::sinf(angle)), Real::from(libm::cosf(angle)))
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Variant, Error> {
     let mut reader = Reader { bytes, offset: 0 };
     let value = reader.value(0)?;

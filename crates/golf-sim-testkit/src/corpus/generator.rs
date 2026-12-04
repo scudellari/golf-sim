@@ -720,8 +720,8 @@ fn analyses(fixture: &Variant) -> Result<BTreeMap<(String, String), CourseAnalys
 
 fn ported(id: &str) -> Option<Pass> {
     use golf_sim_conditions::engine::passes::{
-        calendar, firmness, green_speed, history, maintenance, moisture, rough, timeline, wear,
-        weather_pattern,
+        bunker_sand, calendar, firmness, green_speed, history, maintenance, moisture,
+        pins_and_tees, repair, rough, temporary_water, timeline, wear, weather_pattern,
     };
     Some(match id {
         calendar::ID => calendar::pass(),
@@ -734,6 +734,10 @@ fn ported(id: &str) -> Option<Pass> {
         moisture::ID => moisture::pass(),
         firmness::ID => firmness::pass(),
         green_speed::ID => green_speed::pass(),
+        temporary_water::ID => temporary_water::pass(),
+        repair::ID => repair::pass(),
+        bunker_sand::ID => bunker_sand::pass(),
+        pins_and_tees::ID => pins_and_tees::pass(),
         _ => return None,
     })
 }
@@ -770,8 +774,16 @@ fn pass_pair(
         flag(case, "safe")?,
     );
     let violations = |names: Vec<String>| Variant::PackedStringArray(names);
+    let actual_writes = Variant::Dict(Dict::new(
+        staged
+            .writes
+            .into_iter()
+            .map(|(layer, value)| (Variant::String(layer), value))
+            .collect(),
+    ));
+    let (expected_writes, actual_writes) = repair_shapes(field(case, "writes")?, &actual_writes);
     let expected = object([
-        ("writes", field(case, "writes")?.clone()),
+        ("writes", expected_writes),
         (
             "violations",
             violations(match field(case, "violations")? {
@@ -781,19 +793,104 @@ fn pass_pair(
         ),
     ]);
     let actual = object([
-        (
-            "writes",
-            Variant::Dict(Dict::new(
-                staged
-                    .writes
-                    .into_iter()
-                    .map(|(layer, value)| (Variant::String(layer), value))
-                    .collect(),
-            )),
-        ),
+        ("writes", actual_writes),
         ("violations", violations(staged.violations)),
     ]);
     Ok((expected, actual))
+}
+
+/// Two radii of a marked area closer than this many single-precision steps of its centre's
+/// coordinates make a round patch, whose turn carries no meaning (ADR 0020).
+const ROUND_WITHIN_STEPS: Real = 8.0;
+
+/// Both runs' writes, with the outline of each marked area of ground under repair replaced by its
+/// shape: the outline's points turned back by the turn of its first point, so that a half turn,
+/// which leaves an ellipse as it was, changes nothing, and the turn itself as the direction of
+/// twice its angle. A round patch, as the reference's area says, gives no turn.
+fn repair_shapes(expected: &Variant, actual: &Variant) -> (Variant, Variant) {
+    const LAYER: &str = "ground_under_repair";
+    let areas = |writes: &Variant| match writes.as_dict().and_then(|dict| dict.get(LAYER)) {
+        Some(Variant::Array(areas)) => areas.items.clone(),
+        _ => Vec::new(),
+    };
+    let round: Vec<bool> = areas(expected)
+        .iter()
+        .map(|area| ellipse_of(area).is_some_and(|(round, _, _)| round))
+        .collect();
+    let shaped = |writes: &Variant| {
+        let Some(dict) = writes.as_dict() else {
+            return writes.clone();
+        };
+        let entries = dict.entries().iter().map(|(key, value)| {
+            if key.as_str() != Some(LAYER) {
+                return (key.clone(), value.clone());
+            }
+            let items = areas(writes)
+                .iter()
+                .enumerate()
+                .map(|(k, area)| shape(area, round.get(k).copied().unwrap_or(false)))
+                .collect();
+            (key.clone(), Variant::Array(Array::new(items)))
+        });
+        Variant::Dict(Dict::new(entries.collect()))
+    };
+    (shaped(expected), shaped(actual))
+}
+
+/// Whether a marked area's outline is round, its points turned back by the turn of its first
+/// point, and the direction of twice that turn.
+fn ellipse_of(area: &Variant) -> Option<(bool, Vec<Real>, Vec<Real>)> {
+    let dict = area.as_dict()?;
+    let (Some(Variant::Vector2(centre)), Some(Variant::PackedVector2Array(outline))) =
+        (dict.get("centre"), dict.get("outline"))
+    else {
+        return None;
+    };
+    let [cx, cy] = centre.values;
+    let offsets: Vec<Vec2> = outline
+        .values
+        .iter()
+        .map(|[x, y]| Vec2::new(x - cx, y - cy))
+        .collect();
+    let (first, quarter) = (*offsets.first()?, *offsets.get(offsets.len() / 4)?);
+    let step = cx.abs().max(cy.abs()).max(1.0) * Real::from(f32::EPSILON);
+    let round = (first.length() - quarter.length()).abs() <= ROUND_WITHIN_STEPS * step;
+    let turn = golf_sim_base::fm::atan2(first.y, first.x);
+    let points = offsets
+        .iter()
+        .flat_map(|p| {
+            let back = p.rotated(-turn);
+            [back.x, back.y]
+        })
+        .collect();
+    let axis = vec![
+        golf_sim_base::fm::cos(2.0 * turn),
+        golf_sim_base::fm::sin(2.0 * turn),
+    ];
+    Some((round, points, axis))
+}
+
+fn shape(area: &Variant, round: bool) -> Variant {
+    let (Some(dict), Some((_, points, axis))) = (area.as_dict(), ellipse_of(area)) else {
+        return area.clone();
+    };
+    let entries = dict.entries().iter().flat_map(|(key, value)| {
+        if key.as_str() != Some("outline") {
+            return vec![(key.clone(), value.clone())];
+        }
+        let mut shape = vec![(
+            Variant::String("outline_points".into()),
+            Variant::PackedFloat64Array(points.clone()),
+        )];
+        if !round {
+            shape.push((
+                Variant::String("outline_axis".into()),
+                Variant::PackedFloat64Array(axis.clone()),
+            ));
+        }
+        shape
+    });
+    Variant::Dict(Dict::new(entries.collect()))
 }
 
 /// `generator/analysis`: each course's analysis bytes, decoded and encoded again to the same
@@ -840,4 +937,106 @@ pub(super) fn analysis(header: &Dict) -> Vec<Projected> {
             )))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use golf_sim_base::{Real, Vec2, variant::Variant};
+    use golf_sim_conditions::{
+        engine::support::ground,
+        layers::{Field, Outline, RepairArea},
+    };
+
+    use super::{object, repair_shapes};
+
+    fn writes(radii: (Real, Real), turn: Real) -> Variant {
+        let centre = Vec2::new(1500.0, -800.0);
+        let area = RepairArea {
+            hole: 3,
+            centre,
+            outline: Outline(ground::ellipse(
+                centre,
+                Vec2::new(radii.0, radii.1),
+                turn,
+                16,
+            )),
+            reason: "wet hollow".into(),
+        };
+        object([("ground_under_repair", vec![area].write())])
+    }
+
+    fn shape(writes: &Variant, key: &str) -> Option<Vec<Real>> {
+        let Some(Variant::Array(areas)) = writes.as_dict()?.get("ground_under_repair") else {
+            return None;
+        };
+        match areas.items[0].as_dict()?.get(key)? {
+            Variant::PackedFloat64Array(values) => Some(values.clone()),
+            _ => None,
+        }
+    }
+
+    fn apart(a: &[Real], b: &[Real]) -> Real {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, Real::max)
+    }
+
+    #[test]
+    fn a_half_turn_leaves_a_marked_area_as_it_was() {
+        let (a, b) = repair_shapes(
+            &writes((6.0, 3.0), 0.4),
+            &writes((6.0, 3.0), 0.4 + std::f64::consts::PI),
+        );
+        assert!(
+            apart(
+                &shape(&a, "outline_points").unwrap(),
+                &shape(&b, "outline_points").unwrap()
+            ) < 1e-3
+        );
+        assert!(
+            apart(
+                &shape(&a, "outline_axis").unwrap(),
+                &shape(&b, "outline_axis").unwrap()
+            ) < 1e-3
+        );
+        assert!(
+            shape(&a, "outline").is_none(),
+            "the outline is replaced by its shape"
+        );
+    }
+
+    #[test]
+    fn a_marked_area_that_turns_differs() {
+        let (a, b) = repair_shapes(&writes((6.0, 3.0), 0.4), &writes((6.0, 3.0), 0.5));
+        assert!(
+            apart(
+                &shape(&a, "outline_axis").unwrap(),
+                &shape(&b, "outline_axis").unwrap()
+            ) > 0.1
+        );
+        let (a, b) = repair_shapes(&writes((6.0, 3.0), 0.4), &writes((6.1, 3.0), 0.4));
+        assert!(
+            apart(
+                &shape(&a, "outline_points").unwrap(),
+                &shape(&b, "outline_points").unwrap()
+            ) > 0.05
+        );
+    }
+
+    #[test]
+    fn a_round_area_is_compared_without_its_turn() {
+        let (a, b) = repair_shapes(&writes((4.0, 4.0), 0.1), &writes((4.0, 4.0), 1.3));
+        assert!(
+            apart(
+                &shape(&a, "outline_points").unwrap(),
+                &shape(&b, "outline_points").unwrap()
+            ) < 1e-3
+        );
+        assert!(shape(&a, "outline_axis").is_none() && shape(&b, "outline_axis").is_none());
+        // At 1.5 km a single-precision step is 1.2e-4 m, so radii a centimetre apart are told
+        // apart, and then the turn is compared.
+        let (a, _) = repair_shapes(&writes((4.01, 4.0), 0.1), &writes((4.01, 4.0), 1.3));
+        assert!(shape(&a, "outline_axis").is_some());
+    }
 }
