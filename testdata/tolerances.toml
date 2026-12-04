@@ -359,10 +359,21 @@ abs = 0.0
 rel = 1e-4
 discrete_share = 0.01
 
-# An exported day is held to its own hashes, and its analysis to its bytes. The wind shares are
-# worked out again from single-precision rasters at single-precision positions.
+# An exported day is held to its own hashes, its analysis to its bytes, and its forecast,
+# summary and greens report exactly, but for three kinds of number. The wind shares are worked
+# out again from single-precision rasters at single-precision positions, within a step. The
+# reference rounds each hour's green speed to single precision before it averages them, so a
+# mean speed moves by a step. The pin sheet's distances are dot products of single-precision
+# plan points at course coordinates of up to a few kilometres, where one step is 2.4e-4 m; the
+# largest difference measured is 2e-4 m.
 ["days/exported"]
 abs = 0.0
 rel = 0.0
-f32_steps = 8
 discrete_share = 0.0
+
+["days/exported".fields]
+"wind_shares" = { f32_steps = 1 }
+"summary.green_speed_m" = { f32_steps = 1 }
+"greens_report.green_speed_m" = { f32_steps = 1 }
+"greens_report.pins[*].from_front_m" = { abs = 1e-3, rel = 0.0 }
+"greens_report.pins[*].from_side_m" = { abs = 1e-3, rel = 0.0 }

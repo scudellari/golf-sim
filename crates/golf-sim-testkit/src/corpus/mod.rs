@@ -379,7 +379,7 @@ impl FixtureRun {
             }
             Runner::TracesHole => (console::traces(self, replay)?, Some("console")),
             Runner::TracesRange => (range::traces(replay)?, None),
-            Runner::DaysExported => (days::exported(replay)?, None),
+            Runner::DaysExported => (days::exported(self, replay)?, None),
             _ => return Err("runner uses unprojected output".into()),
         };
         let departures = if self.runner == Runner::RulesRelief {
@@ -457,22 +457,31 @@ impl FixtureRun {
         };
         let (id, revision) =
             course_key(identity).map_err(|error| Box::new(NoCourse::Malformed(error.into())))?;
-        let refused = |outcome| Box::new(NoCourse::Outcome(outcome));
-        if let Some(course) = self
-            .courses
-            .open(id, revision)
-            .map_err(|reason| refused(CaseOutcome::Refused(reason)))?
-        {
-            return Ok(Some(course));
-        }
-        Err(refused(if self.courses.is_modified_copy(id, revision) {
-            CaseOutcome::ModifiedCourse {
-                course: id.to_owned(),
-                revision: revision.to_owned(),
+        let (id, revision) = (id.to_owned(), revision.to_owned());
+        self.open_course(&id, &revision)
+            .map(Some)
+            .map_err(|outcome| Box::new(NoCourse::Outcome(*outcome)))
+    }
+
+    /// A course by its identity, or the outcome of a case on a course the check cannot open: a
+    /// refusal, or a modified copy of a course it has.
+    fn open_course(
+        &mut self,
+        id: &str,
+        revision: &str,
+    ) -> std::result::Result<Arc<Course>, Box<CaseOutcome>> {
+        let outcome = match self.courses.open(id, revision) {
+            Ok(Some(course)) => return Ok(course),
+            Ok(None) if self.courses.is_modified_copy(id, revision) => {
+                CaseOutcome::ModifiedCourse {
+                    course: id.to_owned(),
+                    revision: revision.to_owned(),
+                }
             }
-        } else {
-            CaseOutcome::Refused(missing_course(id, revision))
-        }))
+            Ok(None) => CaseOutcome::Refused(missing_course(id, revision)),
+            Err(reason) => CaseOutcome::Refused(reason),
+        };
+        Err(Box::new(outcome))
     }
 
     fn primary_course(&mut self, header: &Dict) -> Option<Arc<Course>> {
