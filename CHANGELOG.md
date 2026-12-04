@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0 (2026-12-04)
+
+golf-sim plays a whole round on a day that the earlier implementation generated and exported, for an agent and on the console.
+
+- **Exported days.** `day_file` reads an exported day as a `RoundPlan`, and the course analysis value and its bytes are ported. A plan refuses another course revision or analysis, layers whose shapes do not fit the course, and turf frost that does not reach each of its hours.
+- **The round's world.** `RoundDay`, `RoundMoment`, `RoundGround` and `RoundAir` read a generated day at a hole and a clock: the hourly numbers, the pin and green speed, puddles and repair areas, the day's rough, sand and divots, and gusts that overlap and are held to the strongest. `World::at` builds a hole's world from them and the wear (ADR 0019).
+- **A hole in a round.** A hole can name its round. It tees at the day's marker, plays each world as `World::at`, takes each stroke's marks into its wear, and the caddie plans in the round's world.
+- **`Round`.** It plays the course's holes in order on one day: the seed of each hole, the walk between them on the round clock, the card, and the pick-up rule, by hand or by itself at the cap. The round record, format 3, resumes where it leaves off.
+- **The console's round.** `RoundConsole` plays a round for a person on one hole console at a time. A hole opens on the day's briefing, the pick-up key asks first and picks up at the second press, the walk card waits for the continue key or the swing key, and the final card ends the round. The view holds the card's columns with their sums, the offer, the walk and the end.
+- **CLI.** `golf replay` and `golf explain` read round records, a round's hole records and round bundles, with `--day <days/exported fixture>` until the core generates days, and `--hole` for a round's hole.
+- **`golf corpus`.** It gains `days/exported`, `world/round`, `records/rounds` and `traces/round`. A check without `--course-dir` reads the fixture's, the workspace's and the local data root's course folders, never one relative to the working directory. A `[[trace_departure]]` can list a `traces/round` case, and a `records/rounds` case compared up to a listed hole. One real-course round is listed: one single-precision step of an 8-iron's start moves its rest further than its difference.
+- **Public API changes.**
+  - `World::air_at_impact` and `World::air_mean` return `world::Air`, either constant or round air.
+  - `Ground` has a `Round` case.
+  - `HoleSetup` has `round`, the round's request and generator.
+  - `Hole` has `start_in`, `resume_in`, `act_recorded` and `round`.
+  - `records::hole::Refusal` has a `Round` case.
+  - `ReproBundle` has a `Round` case.
+  - `ConsoleView` has `round: Option<RoundView>`. `RoundView` and `CardColumn` are new.
+  - `Console` has `in_round` and `phase`.
+  - `console::round::RoundConsole` is new.
+
 ## 0.3.3 (2026-12-04)
 
 The hole's caddie plans from the player's profile.
