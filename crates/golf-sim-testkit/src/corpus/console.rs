@@ -13,27 +13,29 @@ use std::sync::Arc;
 
 use golf_sim::{
     console::{
-        Console, Event, EventKind, PreviewJob,
+        Console, Event, EventKind, PreviewJob, StrokeJob,
         command::Command,
-        view::{ConsoleView, HudView, LoopView, Phase, ReliefView},
+        round::RoundConsole,
+        view::{ConsoleView, HudView, LoopView, Phase, ReliefView, RoundView},
         watch::PlaybackView,
     },
-    hole::Hole,
+    hole::{Hole, prompt::ActionRefusal},
     observe::{ShotCause, ShotReport},
+    records::hole::HoleRecord,
     setup::{HoleSetup, Mode, Profile},
 };
 use golf_sim_base::{
     Real, Vec3,
-    digest::sha256_hex,
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
 use golf_sim_swing::session::SwingView;
 
 use super::{
     FixtureRun, Result,
+    hole::{ExportedDays, RoundAsked},
     projection::{Pair, Projected, id, rows},
 };
-use crate::tolerance::{CaseOutcome, Departures};
+use crate::tolerance::Departures;
 
 pub(super) const VIEW_PHASES: [Phase; 8] = [
     Phase::Address,
@@ -48,23 +50,58 @@ pub(super) const VIEW_PHASES: [Phase; 8] = [
 
 pub(super) fn traces(fixture: &mut FixtureRun, header: &Dict) -> Result<Vec<Projected>> {
     let departures = Departures::load(&fixture.testdata)?;
-    let listed = departures.traces_for(&fixture.key)?;
+    let listed = departures.listed(&fixture.key)?;
     let cases: Vec<Dict> = rows(header).cloned().collect();
     Ok(cases
         .iter()
         .map(|case| {
             let (expected, actual) = run_case(fixture, case)?;
-            let outcome = match listed.get(sha256_hex(id(case).as_bytes()).as_str()) {
-                Some(rule) => CaseOutcome::CallDeparture {
-                    actual,
-                    call: rule.call,
-                    change: rule.change.clone(),
-                },
-                None => actual.into(),
-            };
-            Ok((expected, outcome))
+            Ok((expected, listed.outcome(id(case), actual)))
         })
         .collect())
+}
+
+/// `traces/round`: a played round's session trace, run through the round's console call by call
+/// as `traces/hole` runs a hole's, with the round's card and stage compared in every view. Each
+/// case names its day in `days/exported`, beside it, and a case whose course the check cannot
+/// open is refused.
+pub(super) fn round_traces(fixture: &mut FixtureRun, header: &Dict) -> Result<Vec<Projected>> {
+    let days = ExportedDays::beside(fixture)?;
+    let departures = Departures::load(&fixture.testdata)?;
+    let listed = departures.listed(&fixture.key)?;
+    let mut out = Vec::new();
+    for case in rows(header) {
+        let asked = match RoundAsked::read(case) {
+            Ok(asked) => asked,
+            Err(error) => {
+                out.push(Err(error));
+                continue;
+            }
+        };
+        let course = match fixture.open_course(&asked.course_id, &asked.revision) {
+            Ok(course) => course,
+            Err(outcome) => {
+                out.push(Ok((Variant::Nil, *outcome)));
+                continue;
+            }
+        };
+        out.push((|| {
+            let (plan, analysis) = days.day(&asked.day)?;
+            let input = dict(case, "input")?;
+            let mut round = RoundConsole::start(
+                course,
+                Arc::clone(plan),
+                Arc::clone(analysis),
+                &asked.tee_set,
+                asked.pick_up,
+                Profile::from_dict(dict(input, "profile")?),
+                HoleRecord::agent_driver("corpus"),
+            )?;
+            let (expected, actual) = play(&mut round, input, dict(case, "output")?)?;
+            Ok((expected, listed.outcome(id(case), actual)))
+        })());
+    }
+    Ok(out)
 }
 
 fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
@@ -85,6 +122,104 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
     );
     let setup = HoleSetup::from_dict(&setup, course.revision().into(), settings)?;
     let mut console = Console::new(Hole::start(Arc::clone(&course), setup)?, profile);
+    play(&mut console, input, output)
+}
+
+/// What a trace plays on, call by call: a hole's console, or a round's.
+pub(super) trait Played {
+    fn defer_strokes(&mut self, on: bool);
+    fn defer_previews(&mut self, on: bool);
+    fn hold_rest(&mut self, seconds: Real);
+    fn seed_drops(&mut self, rests: Vec<Option<Vec3>>);
+    fn take_seeded_drop(&mut self) -> Option<(Vec3, Vec3)>;
+    fn handle(&mut self, command: Command) -> std::result::Result<Vec<Event>, ActionRefusal>;
+    fn advance(&mut self, now_usec: i64) -> std::result::Result<Vec<Event>, ActionRefusal>;
+    fn view(&self, now_usec: i64) -> ConsoleView;
+    fn pending_previews(&self) -> Vec<PreviewJob>;
+    fn finish_preview(&mut self, job: PreviewJob);
+    fn take_stroke(&mut self) -> Option<StrokeJob>;
+    fn finish_stroke(&mut self, job: StrokeJob) -> std::result::Result<Vec<Event>, ActionRefusal>;
+    fn finish_stroke_from(
+        &mut self,
+        job: StrokeJob,
+        rest: Vec3,
+    ) -> std::result::Result<Vec<Event>, ActionRefusal>;
+    fn last_rest(&self) -> Option<Vec3>;
+    /// Whether the hole, or the round, has been played out.
+    fn finished(&self) -> bool;
+}
+
+macro_rules! played {
+    ($type:ty, $finished:expr) => {
+        impl Played for $type {
+            fn defer_strokes(&mut self, on: bool) {
+                <$type>::defer_strokes(self, on);
+            }
+            fn defer_previews(&mut self, on: bool) {
+                <$type>::defer_previews(self, on);
+            }
+            fn hold_rest(&mut self, seconds: Real) {
+                <$type>::hold_rest(self, seconds);
+            }
+            fn seed_drops(&mut self, rests: Vec<Option<Vec3>>) {
+                <$type>::seed_drops(self, rests);
+            }
+            fn take_seeded_drop(&mut self) -> Option<(Vec3, Vec3)> {
+                <$type>::take_seeded_drop(self)
+            }
+            fn handle(
+                &mut self,
+                command: Command,
+            ) -> std::result::Result<Vec<Event>, ActionRefusal> {
+                <$type>::handle(self, command)
+            }
+            fn advance(&mut self, now_usec: i64) -> std::result::Result<Vec<Event>, ActionRefusal> {
+                <$type>::advance(self, now_usec)
+            }
+            fn view(&self, now_usec: i64) -> ConsoleView {
+                <$type>::view(self, now_usec)
+            }
+            fn pending_previews(&self) -> Vec<PreviewJob> {
+                <$type>::pending_previews(self)
+            }
+            fn finish_preview(&mut self, job: PreviewJob) {
+                <$type>::finish_preview(self, job);
+            }
+            fn take_stroke(&mut self) -> Option<StrokeJob> {
+                <$type>::take_stroke(self)
+            }
+            fn finish_stroke(
+                &mut self,
+                job: StrokeJob,
+            ) -> std::result::Result<Vec<Event>, ActionRefusal> {
+                <$type>::finish_stroke(self, job)
+            }
+            fn finish_stroke_from(
+                &mut self,
+                job: StrokeJob,
+                rest: Vec3,
+            ) -> std::result::Result<Vec<Event>, ActionRefusal> {
+                <$type>::finish_stroke_from(self, job, rest)
+            }
+            fn last_rest(&self) -> Option<Vec3> {
+                <$type>::last_result(self).map(|result| result.playback.rest_position)
+            }
+            fn finished(&self) -> bool {
+                let finished: fn(&$type) -> bool = $finished;
+                finished(self)
+            }
+        }
+    };
+}
+
+played!(Console, |console| console.hole().prompt().kind
+    == golf_sim_base::PromptKind::Done);
+played!(RoundConsole, |round| round
+    .record()
+    .is_ok_and(|record| record.finished()));
+
+/// Plays the trace of `output` on `console`, and pairs the reference's answers with its own.
+pub(super) fn play(console: &mut impl Played, input: &Dict, output: &Dict) -> Result<Pair> {
     console.defer_strokes(true);
     let defers = matches!(input.get("defers"), Some(Variant::Bool(true)));
     let calls = match output.get("calls") {
@@ -135,7 +270,7 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
                 };
                 let mut rests = console.take_seeded_drop();
                 if let Some(job) = job {
-                    let (more, rest) = finish(&mut console, job, &seeds, &mut strokes)?;
+                    let (more, rest) = finish(console, job, &seeds, &mut strokes)?;
                     events.extend(more);
                     rests = rest;
                 }
@@ -192,7 +327,7 @@ fn run_case(fixture: &mut FixtureRun, case: &Dict) -> Result<Pair> {
         actual.push(step(name, stamp, ours));
     }
     let finished = matches!(output.get("finished"), Some(Variant::Bool(true)));
-    let done = console.hole().prompt().kind == golf_sim_base::PromptKind::Done;
+    let done = console.finished();
     Ok((
         object([
             ("calls", Variant::Array(Array::new(expected))),
@@ -212,8 +347,8 @@ type SeededRest = (Vec3, Vec3);
 /// when no address follows. With a seed it also returns the seed and the simulated rest, which
 /// are compared as a whole stroke's rest.
 fn finish(
-    console: &mut Console,
-    job: golf_sim::console::StrokeJob,
+    console: &mut impl Played,
+    job: StrokeJob,
     seeds: &[Option<Vec3>],
     strokes: &mut usize,
 ) -> Result<(Vec<Event>, Option<SeededRest>)> {
@@ -223,11 +358,7 @@ fn finish(
         return Ok((console.finish_stroke(job)?, None));
     };
     let events = console.finish_stroke_from(job, seed)?;
-    let simulated = console
-        .last_result()
-        .ok_or("a played stroke has a result")?
-        .playback
-        .rest_position;
+    let simulated = console.last_rest().ok_or("a played stroke has a result")?;
     Ok((events, Some((seed, simulated))))
 }
 
@@ -293,11 +424,19 @@ fn rests_after_strokes(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
         let impact = matches!(result, Variant::Array(events) if events.items.iter().any(|event| {
             event.as_dict().and_then(|event| event.get("kind")) == Some(&Variant::from(1_i64))
         }));
+        let holed = matches!(result, Variant::Array(events) if events.items.iter().any(|event| {
+            event.as_dict().and_then(|event| event.get("kind"))
+                == Some(&Variant::from(EventKind::HoleDone as i64))
+        }));
         if impact {
             if waiting {
                 rests.push(None);
             }
             waiting = true;
+        } else if waiting && holed {
+            // A holed ball shows the cup, not a rest the trace goes on from.
+            rests.push(None);
+            waiting = false;
         } else if waiting
             && name == "view"
             && let Some(view) = result.as_dict()
@@ -310,6 +449,11 @@ fn rests_after_strokes(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
                 || (phase == Some(&Variant::from(3_i64)) && flag("relief_menu"))
             {
                 // An address, and the relief menu opened there, show the ground under the ball.
+                let radius = real(view, "ball_radius_m", "view")?;
+                rests.push(Some(ball? + Vec3::new(0.0, radius, 0.0)));
+                waiting = false;
+            } else if phase == Some(&Variant::from(4_i64)) {
+                // A hole picked up as the ball came to rest shows the ball where it lies.
                 let radius = real(view, "ball_radius_m", "view")?;
                 rests.push(Some(ball? + Vec3::new(0.0, radius, 0.0)));
                 waiting = false;
@@ -732,6 +876,7 @@ fn reference_common_fields(view: &Dict, path: &str) -> Result<Vec<(&'static str,
     };
     Ok(vec![
         ("phase", view.get("phase").cloned().unwrap_or(Variant::Nil)),
+        ("round", reference_round(view, path)?),
         ("ball_position", wide(view.get("ball_position"))?),
         ("hole", Variant::Dict(object_dict(counts))),
         ("playback", playback),
@@ -789,6 +934,10 @@ fn common_fields(view: &ConsoleView) -> Vec<(&'static str, Variant)> {
     let stroke = &view.stroke;
     vec![
         ("phase", (stroke.phase as i64).into()),
+        (
+            "round",
+            view.round.as_ref().map_or(Variant::Nil, round_value),
+        ),
         ("ball_position", vec3(stroke.ball_position)),
         ("hole", Variant::Dict(object_dict(counts))),
         ("playback", playback_value(stroke.playback)),
@@ -799,6 +948,87 @@ fn common_fields(view: &ConsoleView) -> Vec<(&'static str, Variant)> {
         ("report_landed", Variant::Bool(stroke.report_landed)),
         ("report_final", Variant::Bool(stroke.report_final)),
     ]
+}
+
+const COLUMN_COUNTS: [&str; 5] = ["par", "yards", "strokes", "putts", "penalties"];
+
+const COLUMN_FLAGS: [&str; 4] = ["picked_up", "ended", "is_sum", "current"];
+
+/// What a round shows beside the hole: the card's numbers, whether pick-up is on, whether the
+/// walk card is up, and whether the round is over. None outside a round.
+fn reference_round(view: &Dict, path: &str) -> Result<Variant> {
+    let Some(Variant::Dict(round)) = view.get("round_view") else {
+        return Ok(Variant::Nil);
+    };
+    let Some(Variant::Array(columns)) = round.get("columns") else {
+        return Err(format!("{path}.round_view.columns: expected array").into());
+    };
+    let columns = columns
+        .items
+        .iter()
+        .map(|column| {
+            let column = column
+                .as_dict()
+                .ok_or(format!("{path}.round_view.columns: expected a column"))?;
+            let mut fields = Vec::new();
+            for key in COLUMN_COUNTS {
+                fields.push((key, Variant::Int(integer(column, key)?.into())));
+            }
+            for key in COLUMN_FLAGS {
+                fields.push((key, column.get(key).cloned().unwrap_or(Variant::Nil)));
+            }
+            Ok(Variant::Dict(object_dict(fields)))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(object([
+        ("columns", Variant::Array(Array::new(columns))),
+        (
+            "pick_up_enabled",
+            round
+                .get("pick_up_enabled")
+                .cloned()
+                .unwrap_or(Variant::Nil),
+        ),
+        (
+            "walk",
+            Variant::Bool(matches!(round.get("walk"), Some(Variant::Dict(_)))),
+        ),
+        ("done", round.get("done").cloned().unwrap_or(Variant::Nil)),
+    ]))
+}
+
+fn round_value(round: &RoundView) -> Variant {
+    let columns = round
+        .columns
+        .iter()
+        .map(|column| {
+            let counts = [
+                column.par,
+                column.yards,
+                column.strokes,
+                column.putts,
+                column.penalties,
+            ];
+            let flags = [
+                column.picked_up,
+                column.ended,
+                column.hole.is_none(),
+                column.current,
+            ];
+            Variant::Dict(object_dict(
+                COLUMN_COUNTS
+                    .into_iter()
+                    .zip(counts.map(Variant::from))
+                    .chain(COLUMN_FLAGS.into_iter().zip(flags.map(Variant::Bool))),
+            ))
+        })
+        .collect();
+    object([
+        ("columns", Variant::Array(Array::new(columns))),
+        ("pick_up_enabled", Variant::Bool(round.pick_up_enabled)),
+        ("walk", Variant::Bool(round.walk.is_some())),
+        ("done", Variant::Bool(round.done)),
+    ])
 }
 
 pub(super) fn reference_playback(view: &Dict, path: &str) -> Result<Variant> {

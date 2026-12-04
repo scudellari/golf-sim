@@ -1753,7 +1753,7 @@ fn a_listed_trace_matches_up_to_its_listed_call_and_differs_there() {
     );
     let past = check(Some(1_000_000)).unwrap_err();
     assert!(
-        past.contains("listed call 1000000 is not in the trace"),
+        past.contains("listed calls[1000000] is not in the output"),
         "{past}"
     );
     let late = check(Some(at + 1)).unwrap_err();

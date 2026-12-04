@@ -33,65 +33,117 @@ use super::{
     super::{
         FixtureRun, Result,
         console::object,
-        projection::{Projected, compared, id, rows},
+        projection::{Projected, id, rows},
         read,
     },
     records::lie_difference,
     replay_action,
 };
-use crate::reference_records::{ReferenceEntry, ReferenceRoundRecord, decode_hole, decode_round};
+use crate::{
+    reference_records::{ReferenceEntry, ReferenceRoundRecord, decode_hole, decode_round},
+    tolerance::Departures,
+};
 
 type AnalysisKey = (String, String, String);
 
-pub(in crate::corpus) fn rounds(run: &mut FixtureRun, header: &Dict) -> Result<Vec<Projected>> {
-    let days = run.companion("days/exported")?;
-    let days = days
-        .as_dict()
-        .ok_or("days/exported: expected a fixture dictionary")?;
-    let mut plans = BTreeMap::<String, Arc<RoundPlan>>::new();
-    let mut analyses = BTreeMap::<AnalysisKey, Arc<CourseAnalysis>>::new();
-    for case in rows(days) {
-        let Ok(read) = read_case(&Variant::Dict(case.clone()), id(case)) else {
-            continue;
-        };
-        match read.value {
-            Exported::Day(plan) => {
-                plans.insert(read.id, Arc::new(*plan));
+/// The days and analyses of `days/exported`, beside a fixture of rounds, by day id and by the
+/// analysis's stamps.
+pub(in crate::corpus) struct ExportedDays {
+    plans: BTreeMap<String, Arc<RoundPlan>>,
+    analyses: BTreeMap<AnalysisKey, Arc<CourseAnalysis>>,
+}
+
+impl ExportedDays {
+    pub(in crate::corpus) fn beside(run: &FixtureRun) -> Result<Self> {
+        let days = run.companion("days/exported")?;
+        let days = days
+            .as_dict()
+            .ok_or("days/exported: expected a fixture dictionary")?;
+        let mut plans = BTreeMap::new();
+        let mut analyses = BTreeMap::new();
+        for case in rows(days) {
+            let Ok(read) = read_case(&Variant::Dict(case.clone()), id(case)) else {
+                continue;
+            };
+            match read.value {
+                Exported::Day(plan) => {
+                    plans.insert(read.id, Arc::new(*plan));
+                }
+                Exported::Analysis(analysis) => {
+                    let stamps = &analysis.stamps;
+                    let key = (
+                        stamps.course_revision.clone(),
+                        stamps.version.clone(),
+                        stamps.sim_version.clone(),
+                    );
+                    analyses.insert(key, Arc::new(*analysis));
+                }
+                Exported::Refused { .. } => {}
             }
-            Exported::Analysis(analysis) => {
-                let stamps = &analysis.stamps;
-                let key = (
-                    stamps.course_revision.clone(),
-                    stamps.version.clone(),
-                    stamps.sim_version.clone(),
-                );
-                analyses.insert(key, Arc::new(*analysis));
-            }
-            Exported::Refused { .. } => {}
         }
+        Ok(Self { plans, analyses })
     }
+
+    /// The plan of the day `day` and the analysis it was generated on.
+    pub(in crate::corpus) fn day(
+        &self,
+        day: &str,
+    ) -> Result<(&Arc<RoundPlan>, &Arc<CourseAnalysis>)> {
+        let plan = self
+            .plans
+            .get(day)
+            .ok_or_else(|| format!("days/exported has no readable day {day}"))?;
+        let stamps = &plan.identity().stamps;
+        let analysis = self
+            .analyses
+            .get(&(
+                stamps.course_revision.clone(),
+                stamps.version.clone(),
+                stamps.sim_version.clone(),
+            ))
+            .ok_or_else(|| format!("days/exported has no analysis for {day}"))?;
+        Ok((plan, analysis))
+    }
+}
+
+/// What a round case asks for: its day, its course, its tee set and its pick-up rule.
+pub(in crate::corpus) struct RoundAsked {
+    pub day: String,
+    pub course_id: String,
+    pub revision: String,
+    pub tee_set: String,
+    pub pick_up: PickUpRule,
+}
+
+impl RoundAsked {
+    pub(in crate::corpus) fn read(case: &Dict) -> Result<Self> {
+        let input = read::dict_at(case, "input").map_err(|e| e.within("input"))?;
+        let day = read::dict_at(input, "day").map_err(|e| e.within("input.day"))?;
+        let course = read::dict_at(day, "course").map_err(|e| e.within("input.day.course"))?;
+        Ok(Self {
+            day: read::text_at(day, "id")?.to_owned(),
+            course_id: read::text_at(course, "id")?.to_owned(),
+            revision: read::text_at(course, "revision")?.to_owned(),
+            tee_set: read::text_at(input, "tee_set")?.to_owned(),
+            pick_up: PickUpRule::from_variant(read::field(input, "pick_up")?, "input.pick_up")?,
+        })
+    }
+}
+
+pub(in crate::corpus) fn rounds(run: &mut FixtureRun, header: &Dict) -> Result<Vec<Projected>> {
+    let days = ExportedDays::beside(run)?;
+    let departures = Departures::load(&run.testdata)?;
+    let listed = departures.listed(&run.key)?;
     let mut out = Vec::new();
     for case in rows(header) {
-        let asked = || -> Result<_> {
-            let input = read::dict_at(case, "input").map_err(|e| e.within("input"))?;
-            let day = read::dict_at(input, "day").map_err(|e| e.within("input.day"))?;
-            let course = read::dict_at(day, "course").map_err(|e| e.within("input.day.course"))?;
-            Ok((
-                read::text_at(day, "id")?.to_owned(),
-                read::text_at(course, "id")?.to_owned(),
-                read::text_at(course, "revision")?.to_owned(),
-                read::text_at(input, "tee_set")?.to_owned(),
-                PickUpRule::from_variant(read::field(input, "pick_up")?, "input.pick_up")?,
-            ))
-        };
-        let (day, course_id, revision, tee_set, pick_up) = match asked() {
+        let asked = match RoundAsked::read(case) {
             Ok(asked) => asked,
             Err(error) => {
                 out.push(Err(error));
                 continue;
             }
         };
-        let course = match run.open_course(&course_id, &revision) {
+        let course = match run.open_course(&asked.course_id, &asked.revision) {
             Ok(course) => course,
             Err(outcome) => {
                 out.push(Ok((Variant::Nil, *outcome)));
@@ -99,18 +151,10 @@ pub(in crate::corpus) fn rounds(run: &mut FixtureRun, header: &Dict) -> Result<V
             }
         };
         out.push((|| {
-            let plan = plans
-                .get(&day)
-                .ok_or_else(|| format!("days/exported has no readable day {day}"))?;
-            let stamps = &plan.identity().stamps;
-            let analysis = analyses
-                .get(&(
-                    stamps.course_revision.clone(),
-                    stamps.version.clone(),
-                    stamps.sim_version.clone(),
-                ))
-                .ok_or_else(|| format!("days/exported has no analysis for {day}"))?;
-            round(case, &course, plan, analysis, &tee_set, pick_up).map(compared)
+            let (plan, analysis) = days.day(&asked.day)?;
+            let (expected, actual) =
+                round(case, &course, plan, analysis, &asked.tee_set, asked.pick_up)?;
+            Ok((expected, listed.outcome(id(case), actual)))
         })());
     }
     Ok(out)

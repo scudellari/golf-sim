@@ -30,7 +30,7 @@ mod rounds;
 pub use observe::check_last_stroke;
 pub use records::check_replay;
 pub(super) use records::project as records;
-pub(super) use rounds::rounds;
+pub(super) use rounds::{ExportedDays, RoundAsked, rounds};
 
 struct AddressCase<'a> {
     index: usize,

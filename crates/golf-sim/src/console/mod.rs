@@ -123,6 +123,9 @@ pub struct Console {
     drop_rests: VecDeque<Option<Vec3>>,
     /// The last seeded drop's seed and its simulated rest, until a check takes them.
     seeded_drop: Option<(Vec3, Vec3)>,
+    /// True while the hole of a generated round shows the day's briefing, before its play
+    /// begins. Nothing moves then, and the caddie is not asked yet.
+    briefing: bool,
 }
 
 impl AddressWorld for Hole {
@@ -157,6 +160,18 @@ impl Console {
     /// profile's settings pace the playback, set the HUD's level and decide whether the caddie is
     /// asked, and the caddie plans from the profile's level, Stock and shot setups.
     pub fn new(hole: Hole, profile: Profile) -> Self {
+        Self::opening(hole, profile, false)
+    }
+
+    /// A console at the first address of a hole of a generated round, which opens on the day's
+    /// briefing. The continue key closes it, and play begins at its stamp: the first address
+    /// starts then, and the caddie is asked then, because the wind chooses his plan and the
+    /// player may yet change the level.
+    pub fn in_round(hole: Hole, profile: Profile) -> Self {
+        Self::opening(hole, profile, true)
+    }
+
+    fn opening(hole: Hole, profile: Profile, briefing: bool) -> Self {
         let placeholder = Situation {
             ball: BallLie::on(Surface::Tee, Sit::Normal, Vec3::ZERO),
             clock_s: 0.0,
@@ -172,6 +187,7 @@ impl Console {
             decide: hole::Decide::default(),
             drop_rests: VecDeque::new(),
             seeded_drop: None,
+            briefing,
         };
         console.begin(NOT_STARTED, true);
         console
@@ -290,6 +306,9 @@ impl Console {
 
     /// Applies one command at its stamp, after whatever falls due without a command up to it.
     pub fn handle(&mut self, command: Command) -> Result<Vec<Event>, ActionRefusal> {
+        if self.briefing {
+            return self.handle_briefing(command);
+        }
         let now = command.time_usec;
         let mut events = self.advance(now)?;
         if self.strokes.at_address() {
@@ -317,7 +336,38 @@ impl Console {
     /// swing that ends and its stroke, and a watch that ends at its hold, with whatever the next
     /// address has due by then.
     pub fn advance(&mut self, now_usec: i64) -> Result<Vec<Event>, ActionRefusal> {
+        if self.briefing {
+            return Ok(Vec::new());
+        }
         self.advance_to(now_usec)
+    }
+
+    /// The phase the console shows: the loop's, or the briefing before play begins.
+    pub fn phase(&self) -> Phase {
+        if self.briefing {
+            Phase::Briefing
+        } else {
+            self.strokes.phase()
+        }
+    }
+
+    /// At the briefing a play setting still changes, and the continue key begins play at its
+    /// stamp.
+    fn handle_briefing(&mut self, command: Command) -> Result<Vec<Event>, ActionRefusal> {
+        let now = command.time_usec;
+        match command.input {
+            Input::PlaySetting { key, value } => Ok(self.strokes.change_setting(key, value, now)),
+            Input::Skip => {
+                self.briefing = false;
+                self.hole.arrive_with(&self.strokes.profile);
+                let cup = self.strokes.address.situation.target;
+                self.hand_club(cup, now.max(0));
+                let mut events = vec![Event::phase(Phase::Address, now)];
+                events.extend(self.advance(now)?);
+                Ok(events)
+            }
+            _ => Ok(Vec::new()),
+        }
     }
 
     pub fn view(&self, now_usec: i64) -> ConsoleView {
@@ -340,10 +390,15 @@ impl Console {
         if phase == Phase::Address {
             hole.landing = self.landing(&stroke.hud, stroke.ball_position);
         }
+        if self.briefing {
+            stroke.phase = Phase::Briefing;
+            stroke.meter = None;
+        }
         ConsoleView {
             stroke,
             planning: self.plan.is_some(),
             hole,
+            round: None,
         }
     }
 
@@ -430,7 +485,9 @@ impl Console {
             self.strokes.select_club(handed);
             self.refresh(now_usec);
         }
-        self.plan_to(cup, now_usec, true);
+        if !self.briefing {
+            self.plan_to(cup, now_usec, true);
+        }
     }
 
     /// Asks for the caddie's plan to `target`, from the profile as it is now. The hole takes it up

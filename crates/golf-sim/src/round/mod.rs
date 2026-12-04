@@ -19,7 +19,7 @@ use crate::{
         hole::{Refusal, StrokeFacts},
         round::{Ending, PickUpMode, PickUpRule, RoundHole, RoundRecord},
     },
-    setup::HoleSetup,
+    setup::{HoleSetup, PlaySettings},
 };
 
 /// A golfer's walking pace with a bag, on the flat.
@@ -69,7 +69,8 @@ pub(crate) struct RoundState {
 }
 
 impl RoundState {
-    /// Starts a round as `Round::start` does, with its first hole.
+    /// Starts a round as `Round::start` does, with its first hole, which judges its swings by
+    /// `settings`.
     pub(crate) fn start(
         course: Arc<Course>,
         plan: Arc<RoundPlan>,
@@ -77,6 +78,7 @@ impl RoundState {
         tees: &str,
         pick_up: PickUpRule,
         driver: Dict,
+        settings: PlaySettings,
     ) -> Result<(Self, Hole), Refusal> {
         if pick_up.over_par < 1 {
             return Err(Refusal::Round(
@@ -105,7 +107,9 @@ impl RoundState {
             .first()
             .ok_or_else(|| Refusal::Round(format!("{} has no hole to play", data.name)))?;
         let tee_time_s = plan.round().calendar.tee_time_s;
-        let hole = begin_hole(&course, &plan, &analysis, &record, first, tee_time_s)?;
+        let hole = begin_hole(
+            &course, &plan, &analysis, &record, first, tee_time_s, settings,
+        )?;
         let mut state = Self {
             course,
             plan,
@@ -170,8 +174,12 @@ impl RoundState {
     }
 
     /// Leaves an ended hole as `Round::leave_hole` does, and returns the next hole once it has
-    /// begun.
-    pub(crate) fn leave_hole(&mut self, hole: &Hole) -> Result<Option<Hole>, Refusal> {
+    /// begun. It judges its swings by `settings`.
+    pub(crate) fn leave_hole(
+        &mut self,
+        hole: &Hole,
+        settings: PlaySettings,
+    ) -> Result<Option<Hole>, Refusal> {
         if self.stage != Stage::Ended {
             return Ok(None);
         }
@@ -190,6 +198,7 @@ impl RoundState {
             &self.record,
             next,
             clock_s,
+            settings,
         )?;
         self.walk = Some(walk);
         self.add_entry(&next);
@@ -299,7 +308,15 @@ impl Round {
         pick_up: PickUpRule,
         driver: Dict,
     ) -> Result<Self, Refusal> {
-        let (state, hole) = RoundState::start(course, plan, analysis, tees, pick_up, driver)?;
+        let (state, hole) = RoundState::start(
+            course,
+            plan,
+            analysis,
+            tees,
+            pick_up,
+            driver,
+            PlaySettings::default(),
+        )?;
         Ok(Self { state, hole })
     }
 
@@ -462,7 +479,7 @@ impl Round {
     /// Leaves an ended hole: begins the next one, in the record too, and starts the walk to its
     /// tee, or ends the round after the last hole.
     pub fn leave_hole(&mut self) -> Result<Stage, Refusal> {
-        if let Some(next) = self.state.leave_hole(&self.hole)? {
+        if let Some(next) = self.state.leave_hole(&self.hole, PlaySettings::default())? {
             self.hole = next;
         }
         Ok(self.state.stage)
@@ -559,9 +576,11 @@ fn begin_hole(
     record: &RoundRecord,
     hole: &CourseHole,
     clock_s: Real,
+    settings: PlaySettings,
 ) -> Result<Hole, Refusal> {
     let mut setup = HoleSetup::in_round(course, plan, hole.number, &tee_on(hole, &record.tees));
     setup.tee_time_s = clock_s;
+    setup.settings = settings;
     setup.seed = hole_seed(plan, hole.number);
     Hole::start_in(
         course.clone(),

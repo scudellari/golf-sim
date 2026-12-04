@@ -259,6 +259,53 @@ discrete_share = 0.0
 "calls[*].value.hud.aim_distance_m" = { abs = 1e-3 }
 "calls[*].value.hole.landing" = { abs = 0.1 }
 
+["traces/round"]
+abs = 0.0
+rel = 0.0
+f32_steps = 8
+discrete_share = 0.0
+
+# A round's holes are played as traces/hole plays a hole, under its bounds. A stroke the console
+# plays is a whole stroke, compared at its rest as physics/strokes compares it, before the trace
+# goes on from the reference's rest.
+["traces/round".fields]
+"calls[*].value.rest" = { abs = 0.05, rel = 0.0 }
+# A stroke's report and its playback read that whole stroke, under physics/strokes's bounds: the
+# launch to 1e-4 relative or absolute, the lengths to 0.05 m and the carry to 0.1 m, the air time
+# and the landing to 1e-3, and the playback's times to its sample times' 0.01 s. A putt's spin axis
+# is near zero, and 1e-4 rad is under a hundredth of a degree.
+"calls[*].value.events[*].report.launch" = { abs = 1e-4, rel = 1e-4 }
+"calls[*].value.events[*].report.flight" = { abs = 0.05 }
+"calls[*].value.events[*].report.flight.carry_m" = { abs = 0.1 }
+"calls[*].value.events[*].report.landing" = { abs = 1e-3 }
+"calls[*].value.report.launch" = { abs = 1e-4, rel = 1e-4 }
+"calls[*].value.report.flight" = { abs = 0.05 }
+"calls[*].value.report.flight.carry_m" = { abs = 0.1 }
+"calls[*].value.report.landing" = { abs = 1e-3 }
+"calls[*].value.playback.ball" = { abs = 0.05 }
+"calls[*].value.playback.time_s" = { abs = 0.01 }
+"calls[*].value.playback.rest_s" = { abs = 0.01 }
+# The card's rests are the rests the trace goes on from, except the last stroke's, which no address
+# follows: that is the core's own rest, under physics/strokes's rest bound.
+"calls[*].value.hole.card[*].from" = { abs = 0.05 }
+"calls[*].value.hole.card[*].rest" = { abs = 0.05 }
+"calls[*].value.hole.card[*].distance_m" = { abs = 0.05 }
+# The HUD's distances read whole nominal strokes, under hole/observe's bounds.
+"calls[*].value.hud.plays_like_m" = { abs = 0.1 }
+"calls[*].value.hud.range_plays_like_m" = { abs = 0.1 }
+"calls[*].value.hud.nominal_carry_m" = { abs = 0.1 }
+"calls[*].value.hud.stock_carry_m" = { abs = 0.1 }
+"calls[*].value.hud.nominal_roll_m" = { abs = 0.05 }
+"calls[*].value.hud.putt_line" = { abs = 0.05 }
+# The reference measures the clicked point's distance in a single-precision Vector2.
+"calls[*].value.hud.aim_distance_m" = { abs = 1e-3 }
+"calls[*].value.hole.landing" = { abs = 0.1 }
+# The reference reads a round's air in single precision, through its hours' blend, its gusts and
+# the shelter, so the HUD's winds in a round lie up to about 9 single-precision steps from the
+# core's, near 1e-6 m/s, past the layer's 8.
+"calls[*].value.hud.felt_wind_mps" = { abs = 1e-5 }
+"calls[*].value.hud.flag_wind_mps" = { abs = 1e-5 }
+
 ["traces/range"]
 abs = 0.0
 rel = 0.0

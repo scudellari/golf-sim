@@ -87,6 +87,7 @@ enum Runner {
     HoleAdvice,
     HoleObserve,
     TracesHole,
+    TracesRound,
     TracesRange,
     DaysExported,
     WorldRound,
@@ -107,6 +108,7 @@ impl Runner {
                 | Self::HoleAdvice
                 | Self::HoleObserve
                 | Self::TracesHole
+                | Self::TracesRound
                 | Self::TracesRange
                 | Self::DaysExported
                 | Self::WorldRound
@@ -140,6 +142,7 @@ impl Runner {
             "hole/advice" => Self::HoleAdvice,
             "hole/observe" => Self::HoleObserve,
             "traces/hole" => Self::TracesHole,
+            "traces/round" => Self::TracesRound,
             "traces/range" => Self::TracesRange,
             "days/exported" => Self::DaysExported,
             "world/round" => Self::WorldRound,
@@ -383,6 +386,7 @@ impl FixtureRun {
                 (hole::addresses(self, replay, drift)?, None)
             }
             Runner::TracesHole => (console::traces(self, replay)?, Some("console")),
+            Runner::TracesRound => (console::round_traces(self, replay)?, Some("console")),
             Runner::TracesRange => (range::traces(replay)?, None),
             Runner::DaysExported => (days::exported(self, replay)?, None),
             Runner::WorldRound => (round::worlds(self, replay)?, None),
@@ -661,6 +665,7 @@ impl FixtureRun {
             | Runner::HoleAdvice
             | Runner::HoleObserve
             | Runner::TracesHole
+            | Runner::TracesRound
             | Runner::TracesRange
             | Runner::DaysExported
             | Runner::WorldRound

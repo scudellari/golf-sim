@@ -72,13 +72,49 @@ pub struct LoopView {
     pub report_final: bool,
 }
 
-/// The hole's view: the stroke loop's, the caddie's plan on its way, and the hole's numbers.
+/// The hole's view: the stroke loop's, the caddie's plan on its way, and the hole's numbers. In
+/// a round, the round's card and stage beside them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConsoleView {
     pub stroke: LoopView,
     /// Whether the caddie's plan is on its way.
     pub planning: bool,
     pub hole: HoleView,
+    pub round: Option<RoundView>,
+}
+
+/// What a round shows beside the hole in play: the card, the walk to the next tee, the pick-up
+/// offer, and the end of the round.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoundView {
+    /// The holes in order, with Out after the ninth hole and In and Total at the end.
+    pub columns: Vec<CardColumn>,
+    pub pick_up_enabled: bool,
+    /// The cap the pick-up key offers to score, once it was pressed on this stroke.
+    pub pick_up_offer: Option<i64>,
+    /// The walk to the next tee, while the golfer walks it.
+    pub walk: Option<crate::round::Walk>,
+    /// True when the round is over, and the card is final.
+    pub done: bool,
+}
+
+/// One column of the card: a hole, or the Out, In or Total sum.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CardColumn {
+    /// The hole's number, or None for a sum.
+    pub hole: Option<i64>,
+    pub par: i64,
+    pub yards: i64,
+    /// Strokes with penalties. Zero for a hole that has not ended, and for a sum with none.
+    pub strokes: i64,
+    pub putts: i64,
+    pub penalties: i64,
+    /// Against par. None for a column with no hole ended.
+    pub to_par: Option<i64>,
+    pub picked_up: bool,
+    pub ended: bool,
+    /// True for the hole in play.
+    pub current: bool,
 }
 
 /// Easy shows no plays-like distance within this much of the distance itself.

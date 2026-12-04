@@ -927,22 +927,20 @@ fn listed_call(
     case: &Case<'_>,
     expected: &Variant,
     actual: &Variant,
-    call: usize,
+    (list, call): (&str, usize),
     limits: &Layer,
 ) -> CorpusResult<Option<String>> {
     let through_call = |output: &Variant| -> CorpusResult<Variant> {
-        match output.as_dict().and_then(|output| output.get("calls")) {
+        match output.as_dict().and_then(|output| output.get(list)) {
             Some(Variant::Array(calls)) => calls
                 .items
                 .get(..=call)
-                .map(|calls| {
-                    object([("calls", Variant::Array(variant::Array::new(calls.to_vec())))])
-                })
-                .ok_or_else(|| format!("listed call {call} is not in the trace").into()),
-            _ => Err(format!("listed call {call} is not in the trace").into()),
+                .map(|calls| object([(list, Variant::Array(variant::Array::new(calls.to_vec())))]))
+                .ok_or_else(|| format!("listed {list}[{call}] is not in the output").into()),
+            _ => Err(format!("listed {list}[{call}] is not in the output").into()),
         }
     };
-    let listed = case.output_path(&format!("calls[{call}]"));
+    let listed = case.output_path(&format!("{list}[{call}]"));
     let (difference, _) = compare_case(
         case,
         &through_call(expected)?,
@@ -1004,6 +1002,35 @@ pub(crate) struct PrecisionDepartureRule {
     pub threshold: String,
 }
 
+/// The fixtures a `trace_departure` lists cases of, with the array of their output it counts in:
+/// a trace's calls, or a round's holes.
+pub(crate) const LISTS: [(&str, &str); 3] = [
+    ("traces/hole", "calls"),
+    ("traces/round", "calls"),
+    ("records/rounds", "holes"),
+];
+
+/// The cases of one fixture that a `trace_departure` lists, by the SHA-256 of their ids.
+pub(crate) struct Listed<'a> {
+    list: &'static str,
+    rules: BTreeMap<&'a str, &'a TraceDepartureRule>,
+}
+
+impl Listed<'_> {
+    /// The case `id`'s outcome: compared up to its listed entry when it is listed, or whole.
+    pub(crate) fn outcome(&self, id: &str, actual: Variant) -> CaseOutcome {
+        match self.rules.get(sha256_hex(id.as_bytes()).as_str()) {
+            Some(rule) => CaseOutcome::CallDeparture {
+                actual,
+                list: self.list,
+                call: rule.call,
+                change: rule.change.clone(),
+            },
+            None => actual.into(),
+        }
+    }
+}
+
 /// A trace that is compared up to a listed call. The calls before it must match and the listed
 /// call must differ. The id is the case id's SHA-256, so a case from the local data root can be
 /// listed by a public file.
@@ -1034,15 +1061,16 @@ impl Departures {
     }
 
     /// The listed traces of a fixture, by the SHA-256 of their case ids.
-    pub(crate) fn traces_for(
-        &self,
-        key: &str,
-    ) -> CorpusResult<BTreeMap<&str, &TraceDepartureRule>> {
+    fn traces_for(&self, key: &str) -> CorpusResult<BTreeMap<&str, &TraceDepartureRule>> {
         let mut rules = BTreeMap::new();
         for rule in &self.trace_departure {
             let hash = rule.id_sha256.as_str();
-            if rule.fixture != "traces/hole" {
-                return Err(format!("trace {hash}: only traces/hole lists traces").into());
+            if !LISTS.iter().any(|(key, _)| *key == rule.fixture) {
+                return Err(format!(
+                    "trace {hash}: only {} list traces",
+                    LISTS.map(|(key, _)| key).join(", ")
+                )
+                .into());
             }
             if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
                 return Err(format!("trace {hash:?}: expected a lowercase SHA-256").into());
@@ -1052,6 +1080,18 @@ impl Departures {
             }
         }
         Ok(rules)
+    }
+
+    /// The cases of the fixture `key` that a `trace_departure` lists.
+    pub(crate) fn listed(&self, key: &str) -> CorpusResult<Listed<'_>> {
+        let list = LISTS
+            .iter()
+            .find(|(fixture, _)| *fixture == key)
+            .map_or("calls", |(_, list)| list);
+        Ok(Listed {
+            list,
+            rules: self.traces_for(key)?,
+        })
     }
 
     pub(crate) fn cases_for(&self, key: &str) -> BTreeMap<&str, &Departure> {
@@ -1104,9 +1144,11 @@ pub(crate) enum CaseOutcome {
         actual: Variant,
         change: String,
     },
-    /// A trace listed in `trace_departure`, compared up to its listed call.
+    /// A trace listed in `trace_departure`, compared up to its listed call: the entry `call` of
+    /// the output's array `list`, the trace's calls or the round's holes.
     CallDeparture {
         actual: Variant,
+        list: &'static str,
         call: usize,
         change: String,
     },
@@ -1387,18 +1429,21 @@ impl Fixture {
                 }
                 CaseOutcome::CallDeparture {
                     actual,
+                    list,
                     call,
                     change,
                 } => {
                     let listed = case
                         .expected()
                         .map_err(|error| error.to_string().into())
-                        .and_then(|expected| listed_call(&case, &expected, &actual, call, &limits));
+                        .and_then(|expected| {
+                            listed_call(&case, &expected, &actual, (list, call), &limits)
+                        });
                     match listed {
                         Ok(None) => report.skipped.push(Departure {
                             id: case.id().into(),
                             layer: layer.into(),
-                            change: format!("{change}, compared up to calls[{call}]"),
+                            change: format!("{change}, compared up to {list}[{call}]"),
                         }),
                         Ok(Some(failure)) => {
                             report.checked += 1;
@@ -1573,14 +1618,15 @@ impl Fixture {
                 }
                 Ok(CaseOutcome::CallDeparture {
                     actual,
+                    list,
                     call,
                     change,
                 }) => {
-                    match listed_call(&case, &expected, &actual, call, &limits) {
+                    match listed_call(&case, &expected, &actual, (list, call), &limits) {
                         Ok(None) => report.skipped.push(Departure {
                             id: case.id().into(),
                             layer: layer.into(),
-                            change: format!("{change}, compared up to calls[{call}]"),
+                            change: format!("{change}, compared up to {list}[{call}]"),
                         }),
                         Ok(Some(failure)) => report.failures.push(failure),
                         Err(error) => report.failures.push(case.run_error(error)),
