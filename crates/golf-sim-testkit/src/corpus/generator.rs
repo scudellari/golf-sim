@@ -1,0 +1,523 @@
+//! `generator/engine`: the reference engine's runs, played again by golf-sim's engine.
+//!
+//! The passes and the checks are not golf-sim's own yet, so each case runs the engine on stand-in
+//! tables: the reference's pass and check rows from the course's table case, with passes that
+//! write placeholders (the recorded calendar where a row writes it, since the engine reads the
+//! hours from it) and checks that give each recorded verdict at its iteration and hour. A forced
+//! case adds its forced check. Every run's pass, try, hour and safe flag, its stream seed, each
+//! try seed, the retries, the safe defaults, the log and the error must be the reference's
+//! exactly. A table case is held to having no table problems.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+};
+
+use golf_sim_base::{
+    Seed,
+    seed::SeedStream,
+    variant::{Array, Dict, Variant},
+};
+use golf_sim_conditions::{
+    analysis::value::{CourseAnalysis, Stamps},
+    engine::{
+        context::Layers,
+        engine::{self as generator, Check, Pass, Step},
+    },
+    layers::Scope,
+    request::RoundRequest,
+};
+
+use super::{
+    FixtureRun, Result,
+    console::object,
+    projection::{Projected, compared, id, rows},
+};
+
+const FORCED_CHECK: &str = "forced";
+
+struct Row {
+    id: String,
+    scope: Scope,
+    reads: Vec<String>,
+    writes: Vec<String>,
+    safe: bool,
+}
+
+struct CheckRow {
+    id: String,
+    family: String,
+    scope: Scope,
+    blames: String,
+    blame_of: bool,
+}
+
+struct Table {
+    passes: Vec<Row>,
+    checks: Vec<CheckRow>,
+}
+
+struct Failure {
+    check: String,
+    hour: i64,
+    message: String,
+    blames: String,
+}
+
+struct Iteration {
+    calendar: Variant,
+    failures: Vec<Failure>,
+}
+
+/// What the stand-ins share: the recorded iterations, the iteration the checks are on, and what
+/// the passes saw.
+struct Replay {
+    seed: i64,
+    iterations: Vec<Iteration>,
+    current: Cell<usize>,
+    started: Cell<bool>,
+    fresh: Cell<bool>,
+    runs: RefCell<Vec<i32>>,
+    streams: RefCell<Vec<i64>>,
+    try_seeds: RefCell<Vec<(String, i64)>>,
+}
+
+pub(super) fn engine(run: &mut FixtureRun, header: &Dict) -> Result<Vec<Projected>> {
+    let mut tables = BTreeMap::new();
+    for case in rows(header) {
+        if id(case).ends_with("/table") {
+            tables.insert(course_id(case)?, table(case)?);
+        }
+    }
+    Ok(rows(header)
+        .map(|case| {
+            let course = course_id(case)?;
+            let table = tables
+                .get(&course)
+                .ok_or_else(|| format!("no table case for course {course}"))?;
+            if id(case).ends_with("/table") {
+                let problems =
+                    generator::table_problems(&passes(table, None), &checks(table, None, None));
+                let projected = |problems: Vec<String>| object([("problems", strings(problems))]);
+                return Ok(compared((projected(Vec::new()), projected(problems))));
+            }
+            let revision = field(case, "course")?
+                .as_dict()
+                .and_then(|course| course.get("revision"))
+                .and_then(Variant::as_str)
+                .ok_or("course.revision: expected a string")?
+                .to_owned();
+            match run.open_course(&course, &revision) {
+                Ok(opened) => replay(case, table, &opened).map(compared),
+                Err(outcome) => Ok((Variant::Nil, *outcome)),
+            }
+        })
+        .collect())
+}
+
+fn replay(
+    case: &Dict,
+    table: &Table,
+    course: &golf_sim_course::course::Course,
+) -> Result<(Variant, Variant)> {
+    let request = RoundRequest::from_variant(field(case, "request")?, "request")?;
+    let forced = match field(case, "forced")?.as_dict() {
+        Some(forced) if !forced.entries().is_empty() => Some(
+            forced
+                .get("blames")
+                .and_then(Variant::as_str)
+                .ok_or("forced.blames: expected a string")?
+                .to_owned(),
+        ),
+        _ => None,
+    };
+    let state = Rc::new(Replay {
+        seed: request.seed,
+        iterations: iterations(field(case, "iterations")?)?,
+        current: Cell::new(0),
+        started: Cell::new(false),
+        fresh: Cell::new(false),
+        runs: RefCell::default(),
+        streams: RefCell::default(),
+        try_seeds: RefCell::default(),
+    });
+    let analysis = CourseAnalysis {
+        stamps: Stamps {
+            course_revision: String::new(),
+            version: String::new(),
+            sim_version: String::new(),
+        },
+        material_count: 0,
+        areas: Vec::new(),
+        landing_zones: Vec::new(),
+        greens: Vec::new(),
+    };
+    let ran = generator::run(
+        course,
+        &analysis,
+        &request,
+        &passes(table, Some(&state)),
+        &checks(table, Some(&state), forced.as_deref()),
+    );
+    let expected = object([
+        ("passes", field(case, "passes")?.clone()),
+        ("runs", field(case, "runs")?.clone()),
+        ("streams", field(case, "streams")?.clone()),
+        ("try_seeds", field(case, "try_seeds")?.clone()),
+        ("retries", field(case, "retries")?.clone()),
+        ("defaulted", field(case, "defaulted")?.clone()),
+        ("log", field(case, "log")?.clone()),
+        ("error", field(case, "error")?.clone()),
+        ("usage_writes", recorded_writes(field(case, "usage")?)?),
+    ]);
+    let actual = object([
+        (
+            "passes",
+            Variant::PackedStringArray(table.passes.iter().map(|row| row.id.clone()).collect()),
+        ),
+        (
+            "runs",
+            Variant::PackedInt32Array(state.runs.borrow().clone()),
+        ),
+        (
+            "streams",
+            Variant::PackedInt64Array(state.streams.borrow().clone()),
+        ),
+        ("try_seeds", dict(state.try_seeds.borrow().iter().cloned())),
+        ("retries", dict(ran.retries.iter().cloned())),
+        (
+            "defaulted",
+            Variant::PackedStringArray(ran.defaulted.clone()),
+        ),
+        ("log", Variant::PackedStringArray(ran.log.clone())),
+        ("error", Variant::String(ran.error.clone())),
+        (
+            "usage_writes",
+            Variant::Dict(Dict::new(
+                ran.usage
+                    .iter()
+                    .map(|usage| {
+                        (
+                            Variant::String(usage.pass.clone()),
+                            Variant::PackedStringArray(usage.writes.clone()),
+                        )
+                    })
+                    .collect(),
+            )),
+        ),
+    ]);
+    Ok((expected, actual))
+}
+
+/// The table's passes. With `state` they record each run and write placeholders; without it
+/// they do nothing, for a check of the table alone.
+fn passes(table: &Table, state: Option<&Rc<Replay>>) -> Vec<Pass> {
+    table
+        .passes
+        .iter()
+        .enumerate()
+        .map(|(index, row)| Pass {
+            id: row.id.clone(),
+            scope: row.scope,
+            reads: row.reads.clone(),
+            writes: row.writes.clone(),
+            run: stand_in(index, row, state, false),
+            safe: row.safe.then(|| stand_in(index, row, state, true)),
+        })
+        .collect()
+}
+
+fn stand_in(index: usize, row: &Row, state: Option<&Rc<Replay>>, safe: bool) -> Step {
+    let Some(state) = state.cloned() else {
+        return Box::new(|_| {});
+    };
+    let (id, writes) = (row.id.clone(), row.writes.clone());
+    Box::new(move |ctx| {
+        state.fresh.set(true);
+        let tried = try_of(&id, state.seed, ctx.try_seed());
+        state
+            .runs
+            .borrow_mut()
+            .extend([index as i32, tried, ctx.hour() as i32, i32::from(safe)]);
+        // The seed is recorded only when the pass's stream draws as a stream of that seed does.
+        let drawn = ctx.stream.next_int();
+        let seeded = SeedStream::new(ctx.stream_seed()).next_int();
+        let seed = if drawn == seeded {
+            ctx.stream_seed().0
+        } else {
+            0
+        };
+        state.streams.borrow_mut().push(seed);
+        let key = format!("{id}/{tried}");
+        let mut try_seeds = state.try_seeds.borrow_mut();
+        match try_seeds.iter_mut().find(|(at, _)| *at == key) {
+            Some(entry) => entry.1 = ctx.try_seed().0,
+            None => try_seeds.push((key, ctx.try_seed().0)),
+        }
+        // The checks of the iteration these passes run for come next.
+        let next = if state.started.get() {
+            state.current.get() + 1
+        } else {
+            0
+        };
+        for layer in &writes {
+            let value = match (layer.as_str(), state.iterations.get(next)) {
+                ("calendar", Some(iteration)) => iteration.calendar.clone(),
+                _ => Variant::Nil,
+            };
+            ctx.write_value(layer, value);
+        }
+    })
+}
+
+/// The table's checks, and the forced check when one is named. With `state` each gives its
+/// recorded verdict; without it each passes.
+fn checks(table: &Table, state: Option<&Rc<Replay>>, forced: Option<&str>) -> Vec<Check> {
+    let forced = forced.map(|blames| CheckRow {
+        id: FORCED_CHECK.into(),
+        family: "playability".into(),
+        scope: Scope::Round,
+        blames: blames.into(),
+        blame_of: false,
+    });
+    table
+        .checks
+        .iter()
+        .chain(forced.as_ref())
+        .map(|row| {
+            let verdict = state.cloned().map(|state| recorded(state, row.id.clone()));
+            Check {
+                id: row.id.clone(),
+                family: row.family.clone(),
+                scope: row.scope,
+                blames: row.blames.clone(),
+                test: match verdict {
+                    Some(verdict) => Box::new(move |_, hour| verdict(hour).0),
+                    None => Box::new(|_, _| String::new()),
+                },
+                blame_of: state.filter(|_| row.blame_of).cloned().map(|state| {
+                    let verdict = recorded(state, row.id.clone());
+                    Box::new(move |_: &Layers<'_>, hour| verdict(hour).1) as generator::BlameOf
+                }),
+            }
+        })
+        .collect()
+}
+
+/// A check's recorded verdict at an hour of the current iteration: its message and the pass it
+/// blamed. The first call after a pass has run starts the next iteration.
+fn recorded(state: Rc<Replay>, check: String) -> impl Fn(i64) -> (String, String) {
+    move |hour| {
+        if state.fresh.replace(false) && state.started.replace(true) {
+            state.current.set(state.current.get() + 1);
+        }
+        state
+            .iterations
+            .get(state.current.get())
+            .and_then(|iteration| {
+                iteration
+                    .failures
+                    .iter()
+                    .find(|failure| failure.check == check && failure.hour == hour)
+            })
+            .map_or_else(Default::default, |failure| {
+                (failure.message.clone(), failure.blames.clone())
+            })
+    }
+}
+
+/// The try of a pass's stream: 0 for its first stream, n for the stream of its n-th retry.
+fn try_of(pass: &str, round_seed: i64, try_seed: Seed) -> i32 {
+    let first = Seed(round_seed).derive(&format!("conditions/{pass}"));
+    (0..=generator::MAX_RETRIES as i32)
+        .find(|n| {
+            let seed = if *n == 0 {
+                first
+            } else {
+                first.derive(&format!("try/{n}"))
+            };
+            seed == try_seed
+        })
+        .unwrap_or(-1)
+}
+
+fn table(case: &Dict) -> Result<Table> {
+    let rows_of = |key: &str| -> Result<Vec<&Dict>> {
+        match field(case, key)? {
+            Variant::Array(rows) => rows
+                .items
+                .iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    row.as_dict()
+                        .ok_or_else(|| format!("{key}[{i}]: expected a dictionary").into())
+                })
+                .collect(),
+            _ => Err(format!("{key}: expected an array").into()),
+        }
+    };
+    let passes = rows_of("passes")?
+        .into_iter()
+        .map(|row| {
+            Ok(Row {
+                id: text(row, "id")?,
+                scope: scope(row)?,
+                reads: names(row, "reads")?,
+                writes: names(row, "writes")?,
+                safe: flag(row, "safe")?,
+            })
+        })
+        .collect::<Result<_>>()?;
+    let checks = rows_of("checks")?
+        .into_iter()
+        .map(|row| {
+            Ok(CheckRow {
+                id: text(row, "id")?,
+                family: text(row, "family")?,
+                scope: scope(row)?,
+                blames: text(row, "blames")?,
+                blame_of: flag(row, "blame_of")?,
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(Table { passes, checks })
+}
+
+fn iterations(value: &Variant) -> Result<Vec<Iteration>> {
+    let Variant::Array(items) = value else {
+        return Err("iterations: expected an array".into());
+    };
+    items
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let item = item
+                .as_dict()
+                .ok_or_else(|| format!("iterations[{i}]: expected a dictionary"))?;
+            let Some(Variant::Array(failures)) = item.get("failures") else {
+                return Err(format!("iterations[{i}].failures: expected an array").into());
+            };
+            let failures = failures
+                .items
+                .iter()
+                .map(|failure| {
+                    let failure = failure.as_dict().ok_or_else(|| {
+                        format!("iterations[{i}].failures: expected dictionaries")
+                    })?;
+                    Ok(Failure {
+                        check: text(failure, "check")?,
+                        hour: int(failure, "hour")?,
+                        message: text(failure, "message")?,
+                        blames: text(failure, "blames")?,
+                    })
+                })
+                .collect::<Result<_>>()?;
+            Ok(Iteration {
+                calendar: item.get("calendar").cloned().unwrap_or(Variant::Nil),
+                failures,
+            })
+        })
+        .collect()
+}
+
+/// The layers each pass wrote, from the reference's usage: {pass: {reads, writes}} with each
+/// layer a key.
+fn recorded_writes(usage: &Variant) -> Result<Variant> {
+    let usage = usage.as_dict().ok_or("usage: expected a dictionary")?;
+    let entries = usage
+        .entries()
+        .iter()
+        .map(|(pass, used)| {
+            let writes = used
+                .as_dict()
+                .and_then(|used| used.get("writes"))
+                .and_then(Variant::as_dict)
+                .ok_or("usage: expected {reads, writes} dictionaries")?;
+            let names = writes
+                .entries()
+                .iter()
+                .map(|(layer, _)| {
+                    layer
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or("usage: expected layer names")
+                })
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            Ok((pass.clone(), Variant::PackedStringArray(names)))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Variant::Dict(Dict::new(entries)))
+}
+
+fn field<'a>(case: &'a Dict, key: &str) -> Result<&'a Variant> {
+    case.get(key)
+        .ok_or_else(|| format!("{key}: missing").into())
+}
+
+fn course_id(case: &Dict) -> Result<String> {
+    field(case, "course")?
+        .as_dict()
+        .and_then(|course| course.get("id"))
+        .and_then(Variant::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| "course.id: expected a string".into())
+}
+
+fn text(row: &Dict, key: &str) -> Result<String> {
+    row.get(key)
+        .and_then(Variant::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{key}: expected a string").into())
+}
+
+fn int(row: &Dict, key: &str) -> Result<i64> {
+    match row.get(key) {
+        Some(Variant::Int(value)) => Ok(value.value()),
+        _ => Err(format!("{key}: expected an integer").into()),
+    }
+}
+
+fn flag(row: &Dict, key: &str) -> Result<bool> {
+    match row.get(key) {
+        Some(Variant::Bool(value)) => Ok(*value),
+        _ => Err(format!("{key}: expected a bool").into()),
+    }
+}
+
+fn names(row: &Dict, key: &str) -> Result<Vec<String>> {
+    match row.get(key) {
+        Some(Variant::PackedStringArray(names)) => Ok(names.clone()),
+        Some(Variant::Array(names)) => names
+            .items
+            .iter()
+            .map(|name| {
+                name.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("{key}: expected names").into())
+            })
+            .collect(),
+        _ => Err(format!("{key}: expected names").into()),
+    }
+}
+
+fn scope(row: &Dict) -> Result<Scope> {
+    match text(row, "scope")?.as_str() {
+        "round" => Ok(Scope::Round),
+        "hour" => Ok(Scope::Hour),
+        other => Err(format!("scope: unknown scope {other:?}").into()),
+    }
+}
+
+fn strings(names: Vec<String>) -> Variant {
+    Variant::Array(Array::new(names.into_iter().map(Variant::String).collect()))
+}
+
+fn dict(entries: impl Iterator<Item = (String, i64)>) -> Variant {
+    Variant::Dict(Dict::new(
+        entries
+            .map(|(key, value)| (Variant::String(key), Variant::from(value)))
+            .collect(),
+    ))
+}

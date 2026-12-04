@@ -401,6 +401,13 @@ abs = 0.0
 rel = 1e-4
 discrete_share = 0.01
 
+# The engine's runs, streams, retries, safe defaults, log and error are integers and text that
+# its stand-in passes and checks give, so they match exactly.
+["generator/engine"]
+abs = 0.0
+rel = 0.0
+discrete_share = 0.0
+
 [analysis]
 abs = 0.0
 rel = 1e-4

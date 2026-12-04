@@ -377,6 +377,10 @@ A reader keeps keys it does not know in `driver` and `swing`, so a later field, 
 
 A digest is the SHA-256 of a value's Variant bytes, where an object becomes a dictionary of its fields in declaration order. A round plan's fingerprint is the digest of its layers. Its digest adds the request, the generator version, the course revision, and the analysis and physics versions. A request that carries a fingerprint generates that round or an error.
 
+### The generator's engine
+
+The generator runs a pass table into a round's layers and holds them to a check table, as the earlier implementation does. A pass runs once or for each hour from midnight to the calendar's last hour, and draws from the stream of `conditions/<pass>`, then `try/<n>` on its n-th retry, then `hour/<h>` in an hourly pass. It reads copies of the layers its row names, in their snapshot form, and stages its writes, so a read or a write outside its row, a read of an hour not yet computed, or a declared layer it leaves unwritten ends the generation with an error. A failed check names the pass it blames. The engine runs again from the earliest blamed pass, on its next stream, and after four retries the pass's safe defaults stand in. A check that still fails then ends the generation. `generator/engine` checks the engine on the reference's own runs with stand-in passes and checks that give the recorded verdicts, and requires every run, stream, retry, default, log line and error to match exactly.
+
 ## Build and release
 
 ### Building

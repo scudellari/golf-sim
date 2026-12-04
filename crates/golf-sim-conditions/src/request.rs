@@ -5,7 +5,10 @@
 use golf_sim_base::{Error, Real, variant::Variant};
 use golf_sim_course::course::{Course, Season};
 
-use crate::layers::{Field, dict_of, indexed, object, read_key};
+use crate::{
+    engine::support::dates,
+    layers::{Field, dict_of, indexed, object, read_key},
+};
 
 indexed! {
     pub enum SetupChoice { Any, Everyday, Tournament, }
@@ -164,41 +167,5 @@ mod tests {
         assert_eq!(summer.closed(Some(&season("04-15", "11-15"))), None);
         assert_eq!(spring.closed(Some(&season("spring", "11-15"))), None);
         assert_eq!(spring.closed(None), None);
-    }
-}
-
-/// Dates of the proleptic Gregorian calendar, as the reference counts them.
-mod dates {
-    const MONTH_DAYS: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-
-    fn is_leap(year: i64) -> bool {
-        (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-    }
-
-    fn days_in_month(year: i64, month: i64) -> i64 {
-        if month == 2 && is_leap(year) {
-            29
-        } else {
-            usize::try_from(month - 1)
-                .ok()
-                .and_then(|index| MONTH_DAYS.get(index))
-                .copied()
-                .unwrap_or(0)
-        }
-    }
-
-    pub(super) fn is_date(year: i64, month: i64, day: i64) -> bool {
-        year >= 1 && (1..=12).contains(&month) && day >= 1 && day <= days_in_month(year, month)
-    }
-
-    pub(super) fn day_of_year(year: i64, month: i64, day: i64) -> i64 {
-        day + (1..month).map(|m| days_in_month(year, m)).sum::<i64>()
-    }
-
-    /// The day of the year of a "MM-DD" text in `year`, or None when it is not a date.
-    pub(super) fn day_of_text(year: i64, text: &str) -> Option<i64> {
-        let (month, day) = text.split_once('-')?;
-        let (month, day) = (month.parse().ok()?, day.parse().ok()?);
-        is_date(year, month, day).then(|| day_of_year(year, month, day))
     }
 }

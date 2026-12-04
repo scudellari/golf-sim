@@ -18,6 +18,7 @@ mod course;
 mod courses;
 mod days;
 mod foundation;
+mod generator;
 pub mod hole;
 pub mod physics;
 mod precision;
@@ -92,6 +93,7 @@ enum Runner {
     DaysExported,
     WorldRound,
     RecordsRounds,
+    GeneratorEngine,
 }
 
 impl Runner {
@@ -113,6 +115,7 @@ impl Runner {
                 | Self::DaysExported
                 | Self::WorldRound
                 | Self::RecordsRounds
+                | Self::GeneratorEngine
         )
     }
 
@@ -147,6 +150,7 @@ impl Runner {
             "days/exported" => Self::DaysExported,
             "world/round" => Self::WorldRound,
             "records/rounds" => Self::RecordsRounds,
+            "generator/engine" => Self::GeneratorEngine,
             _ => return Err(format!("no corpus runner for fixture key {key:?}").into()),
         })
     }
@@ -391,6 +395,7 @@ impl FixtureRun {
             Runner::DaysExported => (days::exported(self, replay)?, None),
             Runner::WorldRound => (round::worlds(self, replay)?, None),
             Runner::RecordsRounds => (hole::rounds(self, replay)?, None),
+            Runner::GeneratorEngine => (generator::engine(self, replay)?, None),
             _ => return Err("runner uses unprojected output".into()),
         };
         let departures = if self.runner == Runner::RulesRelief {
@@ -669,7 +674,8 @@ impl FixtureRun {
             | Runner::TracesRange
             | Runner::DaysExported
             | Runner::WorldRound
-            | Runner::RecordsRounds => {
+            | Runner::RecordsRounds
+            | Runner::GeneratorEngine => {
                 return Err("runner uses projected output".into());
             }
         }
