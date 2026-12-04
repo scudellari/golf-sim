@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.2 (2026-12-04)
+
+The console and the range share one stroke loop with its HUD, its view and the player's profile.
+
+- **The player's profile in the stroke loop.** A club comes with the player's Stock, and the slots after Stock give the shot types' setups and the player's own presets. The loop saves, updates, deletes and renames presets, retunes Stock, loads the four starter presets, and changes a play setting at address and while the ball flies. The profile's settings pace the playback, set the HUD's level and judge the range's swings. The hole judges its swings by its record's settings (ADR 0015).
+- **The range's HUD.** The range tells at Easy at every level and reads its preview, its stock carry, the wind and the rangefinder from the shared loop. The preview carries over while the ball, the target and the world stay.
+- **The meter in the watch.** The swing meter stays in view while the ball flies, until the watch of its stroke ends.
+- **`golf corpus`.** `traces/range` compares the HUD and has a case that keeps a profile. A rolling stop is proven by its roll at the earlier implementation's precision (ADR 0018), and a first trunk contact by its replay and the shot from the recorded contact (ADR 0011). The model probe is deleted, because every fixture is now recorded after the earlier implementation took the responses it covered.
+- **Public API changes.**
+  - `ConsoleView` and `RangeSessionView` hold the loop's view as `stroke: LoopView`, in place of their own copies of its fields.
+  - `Situation` has a `revision` beside its clock.
+  - `Console::new` takes the player's `Profile`, and `Console::profile` gives it back.
+  - `Input` has the preset and play-setting commands and is no longer `Copy`, and neither is `Command`.
+  - `Profile` has `shots`, `slots_for`, `slot_address`, `shot_for`, `slot_of` and `shot_named`, and `presets_for` is gone.
+  - `PlaySettings` has Tour's `assist_slope` and `assist_lie`, written only while on, and `apply_key`, which sets a setting by the earlier implementation's key. `PlaySetting` has `AssistSlope`, `AssistLie` and `from_key`.
+  - `plan::shot_address` is replaced by `plan::shot_setup`, which takes the player's Stock, and `plan::shot_slots`. `Preset::starters` returns the four starter presets.
+  - `ShotKind` has `ALL` and `label`.
+
 ## 0.3.1 (2026-12-03)
 
 The earlier implementation took golf-sim's flagstick response and capture on a slope, so the two run one physics.
