@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0 (2026-12-04)
+
+golf-sim generates the day's conditions on any seed and analyses a course itself.
+
+- **The generator.** The engine runs the passes and checks of conditions stage v1a: the calendar, weather pattern, history and timeline; the maintenance setup, rough, wear, moisture, firmness and green speed; the temporary water, ground under repair, bunker sand, and pins and tees. `engine::checks::table()` gives the 14 checks and `engine::table::table()` the pass table.
+- **The course analysis.** `analysis::builder::build` makes a course's analysis: terrain, low spots and seeps, wind exposure, landing zones and green surfaces, with each cup's holding speed found by bisection over test putts.
+- **Generation.** `generate::analyze` and `generate::generate` give a round's plan, or an error that names the request's problem, a stale analysis, or the check that still failed. golf-sim's fingerprints and digests are its own (ADR 0021).
+- **CLI.** `golf day`, `golf days`, `golf digests` and `golf golden` generate days. `golf play`, `golf batch` and `golf sweep` take a generated day's seed with `--day`, and `--days FIRST-LAST` for a sweep.
+- **`golf corpus`.** It gains `generator/engine`, `generator/passes-a`, `-b` and `-c`, `generator/checks`, `generator/terrain`, `generator/analysis` and `generator/rounds`. A rounds check compares each seed's outcome, and the layers of sampled days and of days that mark a wet hollow field by field. A covering ellipse's turn is compared only away from round (ADR 0020).
+- **Public API changes.**
+  - `generate` is new: `analyze`, `generate`, `RoundOutcome`, `GENERATOR_VERSION` and `GOLDEN_SEEDS`.
+  - `analysis::builder` and `analysis::greens` are new, with `builder::VERSION` and `builder::stamps`.
+  - The engine's modules are new: `engine::engine`, `engine::context`, `engine::support`, `engine::passes`, `engine::checks` and `engine::table`.
+  - `variant::single_length` and `variant::single_distance` are new.
+  - `SurfaceGrid::materials` is new.
+
 ## 0.4.1 (2026-12-04)
 
 golf-sim builds with its minimum Rust, 1.94, again, so this release has the binaries 0.4.0 lacks.
