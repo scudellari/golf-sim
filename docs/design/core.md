@@ -381,6 +381,10 @@ A digest is the SHA-256 of a value's Variant bytes, where an object becomes a di
 
 The generator runs a pass table into a round's layers and holds them to a check table, as the earlier implementation does. A pass runs once or for each hour from midnight to the calendar's last hour, and draws from the stream of `conditions/<pass>`, then `try/<n>` on its n-th retry, then `hour/<h>` in an hourly pass. It reads copies of the layers its row names, in their snapshot form, and stages its writes, so a read or a write outside its row, a read of an hour not yet computed, or a declared layer it leaves unwritten ends the generation with an error. A failed check names the pass it blames. The engine runs again from the earliest blamed pass, on its next stream, and after four retries the pass's safe defaults stand in. A check that still fails then ends the generation. `generator/engine` checks the engine on the reference's own runs with stand-in passes and checks that give the recorded verdicts, and requires every run, stream, retry, default, log line and error to match exactly.
 
+### Terrain analysis
+
+The course analysis reads each tile's ground as a height grid and works out its slope, where water flows by priority flood, how much ground drains through each node, the wetness index, the closed low spots, and the share of the wind that reaches each node from 16 directions. Its rasters keep the single-precision values the reference stores, through `variant::single`, so a flood whose keys tie, a sort of equal depths, or a threshold reads the same numbers. The heap gives equal keys up in node order. `generator/terrain` works out each tile again from the grids the reference analysed and holds every raster, flow direction and low spot to it exactly.
+
 ## Build and release
 
 ### Building

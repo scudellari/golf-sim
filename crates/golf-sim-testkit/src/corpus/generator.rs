@@ -1,4 +1,5 @@
-//! `generator/engine`: the reference engine's runs, played again by golf-sim's engine.
+//! `generator/engine`: the reference engine's runs, played again by golf-sim's engine. And
+//! `generator/terrain`, below.
 //!
 //! The passes and the checks are not golf-sim's own yet, so each case runs the engine on stand-in
 //! tables: the reference's pass and check rows from the course's table case, with passes that
@@ -15,17 +16,21 @@ use std::{
 };
 
 use golf_sim_base::{
-    Seed,
+    Real, Seed, Vec2,
     seed::SeedStream,
     variant::{Array, Dict, Variant},
 };
 use golf_sim_conditions::{
-    analysis::value::{CourseAnalysis, Stamps},
+    analysis::{
+        raster::Raster,
+        terrain::{self, Grid},
+        value::{CourseAnalysis, Stamps},
+    },
     engine::{
         context::Layers,
         engine::{self as generator, Check, Pass, Step},
     },
-    layers::Scope,
+    layers::{Field, Scope},
     request::RoundRequest,
 };
 
@@ -520,4 +525,146 @@ fn dict(entries: impl Iterator<Item = (String, i64)>) -> Variant {
             .map(|(key, value)| (Variant::String(key), Variant::from(value)))
             .collect(),
     ))
+}
+
+/// `generator/terrain`: each tile's terrain analysis worked out again from the grids the
+/// reference analysed, and held to its rasters, flow directions and low spots.
+pub(super) fn terrain(header: &Dict) -> Vec<Projected> {
+    rows(header)
+        .map(|case| terrain_pair(case).map(compared))
+        .collect()
+}
+
+fn terrain_pair(case: &Dict) -> Result<(Variant, Variant)> {
+    let flow_in = as_dict(field(case, "flow")?, "flow")?;
+    let exposure_in = as_dict(field(case, "exposure")?, "exposure")?;
+    let fine = grid_of(as_dict(field(flow_in, "grid")?, "flow.grid")?)?;
+    let coarse = grid_of(as_dict(field(exposure_in, "grid")?, "exposure.grid")?)?;
+    let cover = reals(field(exposure_in, "cover")?, "exposure.cover")?;
+    let reach_m = real(field(exposure_in, "reach_m")?, "exposure.reach_m")?;
+    let Variant::Rect2i(inner) = field(exposure_in, "inner")? else {
+        return Err("exposure.inner: expected a Rect2i".into());
+    };
+    let water = terrain::flow(&fine);
+    let slope = terrain::slope(&fine);
+    let wetness = terrain::wetness(&fine, &water);
+    let spots = terrain::low_spots(&water, terrain::LOW_SPOT_MIN_DEPTH_M, 2);
+    let exposure = terrain::wind_exposure(&coarse, &cover, reach_m, Some(*inner));
+    let recorded = as_dict(field(flow_in, "flow")?, "flow.flow")?;
+    let expected = object([
+        ("slope", values(field(flow_in, "slope")?)?),
+        ("area_m2", values(field(recorded, "area_m2")?)?),
+        ("depth_m", values(field(recorded, "depth_m")?)?),
+        ("receiver", field(recorded, "receiver")?.clone()),
+        ("wetness", values(field(flow_in, "wetness")?)?),
+        ("low_spots", field(flow_in, "low_spots")?.clone()),
+        ("ground_m", values(field(exposure_in, "ground_m")?)?),
+        ("open", layers(field(exposure_in, "open")?)?),
+        ("sheltered", layers(field(exposure_in, "sheltered")?)?),
+    ]);
+    let raster = |raster: &Raster| {
+        object([
+            ("origin", raster.origin.write()),
+            ("cell_m", raster.cell_m.into()),
+            ("size", Variant::Vector2i(raster.size)),
+            ("values", Variant::PackedFloat32Array(raster.values.clone())),
+        ])
+    };
+    let actual = object([
+        ("slope", raster(&slope)),
+        ("area_m2", raster(&water.area_m2)),
+        ("depth_m", raster(&water.depth_m)),
+        (
+            "receiver",
+            Variant::PackedInt32Array(water.receiver.clone()),
+        ),
+        ("wetness", raster(&wetness)),
+        (
+            "low_spots",
+            Variant::Array(Array::new(
+                spots
+                    .iter()
+                    .map(|spot| {
+                        object([
+                            ("nodes", Variant::PackedInt32Array(spot.nodes.clone())),
+                            (
+                                "depths_m",
+                                Variant::PackedFloat32Array(spot.depths_m.clone()),
+                            ),
+                            ("centre", vector2(spot.centre)),
+                            ("max_depth_m", spot.max_depth_m.into()),
+                            ("area_m2", spot.area_m2.into()),
+                            ("catchment_m2", spot.catchment_m2.into()),
+                        ])
+                    })
+                    .collect(),
+            )),
+        ),
+        ("ground_m", raster(&exposure.ground_m)),
+        (
+            "open",
+            Variant::Array(Array::new(exposure.open.iter().map(raster).collect())),
+        ),
+        (
+            "sheltered",
+            Variant::Array(Array::new(exposure.sheltered.iter().map(raster).collect())),
+        ),
+    ]);
+    Ok((expected, actual))
+}
+
+fn as_dict<'a>(value: &'a Variant, path: &str) -> Result<&'a Dict> {
+    value
+        .as_dict()
+        .ok_or_else(|| format!("{path}: expected a dictionary").into())
+}
+
+fn real(value: &Variant, path: &str) -> Result<Real> {
+    match value {
+        Variant::Float(value) => Ok(value.value()),
+        Variant::Int(value) => Ok(value.value() as Real),
+        _ => Err(format!("{path}: expected a number").into()),
+    }
+}
+
+fn reals(value: &Variant, path: &str) -> Result<Vec<Real>> {
+    match value {
+        Variant::PackedFloat32Array(values) | Variant::PackedFloat64Array(values) => {
+            Ok(values.clone())
+        }
+        _ => Err(format!("{path}: expected packed floats").into()),
+    }
+}
+
+fn vector2(p: Vec2) -> Variant {
+    p.write()
+}
+
+fn grid_of(value: &Dict) -> Result<Grid> {
+    let Some(Variant::Vector2(origin)) = value.get("origin") else {
+        return Err("grid.origin: expected a Vector2".into());
+    };
+    let Some(Variant::Vector2i(size)) = value.get("size") else {
+        return Err("grid.size: expected a Vector2i".into());
+    };
+    Ok(Grid {
+        origin: Vec2::new(origin.values[0], origin.values[1]),
+        cell_m: real(field(value, "cell_m")?, "grid.cell_m")?,
+        size: *size,
+        heights: reals(field(value, "heights")?, "grid.heights")?,
+    })
+}
+
+fn values(raster: &Variant) -> Result<Variant> {
+    as_dict(raster, "raster")?;
+    Ok(raster.clone())
+}
+
+fn layers(value: &Variant) -> Result<Variant> {
+    let Variant::Array(layers) = value else {
+        return Err("expected an array of rasters".into());
+    };
+    Ok(Variant::Array(Array::new(
+        layers.items.iter().map(values).collect::<Result<_>>()?,
+    )))
 }

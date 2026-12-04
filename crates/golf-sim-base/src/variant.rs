@@ -234,6 +234,12 @@ impl From<&str> for Variant {
     }
 }
 
+/// `value` as a single-precision slot of the engine holds it: a packed float array, a vector
+/// component or a raster node. The nearest single-precision number, widened again.
+pub fn single(value: Real) -> Real {
+    Real::from(value as f32)
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Variant, Error> {
     let mut reader = Reader { bytes, offset: 0 };
     let value = reader.value(0)?;

@@ -408,6 +408,11 @@ abs = 0.0
 rel = 0.0
 discrete_share = 0.0
 
+["generator/terrain"]
+abs = 0.0
+rel = 0.0
+discrete_share = 0.0
+
 [analysis]
 abs = 0.0
 rel = 1e-4

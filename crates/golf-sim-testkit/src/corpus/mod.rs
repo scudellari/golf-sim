@@ -94,6 +94,7 @@ enum Runner {
     WorldRound,
     RecordsRounds,
     GeneratorEngine,
+    GeneratorTerrain,
 }
 
 impl Runner {
@@ -116,6 +117,7 @@ impl Runner {
                 | Self::WorldRound
                 | Self::RecordsRounds
                 | Self::GeneratorEngine
+                | Self::GeneratorTerrain
         )
     }
 
@@ -151,6 +153,7 @@ impl Runner {
             "world/round" => Self::WorldRound,
             "records/rounds" => Self::RecordsRounds,
             "generator/engine" => Self::GeneratorEngine,
+            "generator/terrain" => Self::GeneratorTerrain,
             _ => return Err(format!("no corpus runner for fixture key {key:?}").into()),
         })
     }
@@ -396,6 +399,7 @@ impl FixtureRun {
             Runner::WorldRound => (round::worlds(self, replay)?, None),
             Runner::RecordsRounds => (hole::rounds(self, replay)?, None),
             Runner::GeneratorEngine => (generator::engine(self, replay)?, None),
+            Runner::GeneratorTerrain => (generator::terrain(replay), None),
             _ => return Err("runner uses unprojected output".into()),
         };
         let departures = if self.runner == Runner::RulesRelief {
@@ -675,7 +679,8 @@ impl FixtureRun {
             | Runner::DaysExported
             | Runner::WorldRound
             | Runner::RecordsRounds
-            | Runner::GeneratorEngine => {
+            | Runner::GeneratorEngine
+            | Runner::GeneratorTerrain => {
                 return Err("runner uses projected output".into());
             }
         }
