@@ -120,19 +120,22 @@ fn the_safe_defaults_are_not_the_run() {
 }
 
 #[test]
-fn each_ported_row_is_the_reference_table_s() {
+fn the_tables_are_the_reference_s() {
     use golf_sim_conditions::{
-        engine::passes::{
-            calendar, firmness, green_speed, history, maintenance, moisture, rough, timeline, wear,
-            weather_pattern,
-        },
+        engine::{checks, table},
         layers::Scope,
     };
     let mut engine =
         corpus::read(&workspace().join("testdata/generator/engine/fixture.bin")).unwrap();
-    let table = case(&mut engine, "engine/test-course/table");
-    let Some(Variant::Array(rows)) = table.get("passes") else {
-        panic!("expected the table's passes");
+    let recorded = case(&mut engine, "engine/test-course/table");
+    let rows = |key: &str| -> Vec<Dict> {
+        let Some(Variant::Array(rows)) = recorded.get(key) else {
+            panic!("expected the table's {key}");
+        };
+        rows.items
+            .iter()
+            .filter_map(|row| row.as_dict().cloned())
+            .collect()
     };
     let names = |value: Option<&Variant>| -> Vec<String> {
         match value {
@@ -145,32 +148,31 @@ fn each_ported_row_is_the_reference_table_s() {
             _ => panic!("expected names"),
         }
     };
-    for pass in [
-        calendar::pass(),
-        weather_pattern::pass(),
-        history::pass(),
-        timeline::pass(),
-        maintenance::pass(),
-        rough::pass(),
-        moisture::pass(),
-        firmness::pass(),
-        green_speed::pass(),
-        wear::pass(),
-    ] {
-        let row = rows
-            .items
-            .iter()
-            .filter_map(Variant::as_dict)
-            .find(|row| row.get("id").and_then(Variant::as_str) == Some(pass.id.as_str()))
-            .unwrap_or_else(|| panic!("no table row {}", pass.id));
-        let scope = if pass.scope == Scope::Round {
+    let scope_name = |scope: Scope| {
+        if scope == Scope::Round {
             "round"
         } else {
             "hour"
-        };
+        }
+    };
+    let text = |row: &Dict, key: &str| row.get(key).and_then(Variant::as_str).map(str::to_owned);
+    let passes = table::table();
+    let pass_rows = rows("passes");
+    assert_eq!(
+        passes
+            .iter()
+            .map(|pass| Some(pass.id.clone()))
+            .collect::<Vec<_>>(),
+        pass_rows
+            .iter()
+            .map(|row| text(row, "id"))
+            .collect::<Vec<_>>(),
+        "the passes, in the reference's order"
+    );
+    for (pass, row) in passes.iter().zip(&pass_rows) {
         assert_eq!(
-            row.get("scope").and_then(Variant::as_str),
-            Some(scope),
+            text(row, "scope").as_deref(),
+            Some(scope_name(pass.scope)),
             "{} scope",
             pass.id
         );
@@ -181,6 +183,45 @@ fn each_ported_row_is_the_reference_table_s() {
             Some(&Variant::Bool(pass.safe.is_some())),
             "{} safe",
             pass.id
+        );
+    }
+    let checks = checks::table();
+    let check_rows = rows("checks");
+    assert_eq!(
+        checks
+            .iter()
+            .map(|check| Some(check.id.clone()))
+            .collect::<Vec<_>>(),
+        check_rows
+            .iter()
+            .map(|row| text(row, "id"))
+            .collect::<Vec<_>>(),
+        "the checks, in the reference's order"
+    );
+    for (check, row) in checks.iter().zip(&check_rows) {
+        assert_eq!(
+            text(row, "family"),
+            Some(check.family.clone()),
+            "{} family",
+            check.id
+        );
+        assert_eq!(
+            text(row, "scope").as_deref(),
+            Some(scope_name(check.scope)),
+            "{} scope",
+            check.id
+        );
+        assert_eq!(
+            text(row, "blames"),
+            Some(check.blames.clone()),
+            "{} blames",
+            check.id
+        );
+        assert_eq!(
+            row.get("blame_of"),
+            Some(&Variant::Bool(check.blame_of.is_some())),
+            "{} blame_of",
+            check.id
         );
     }
 }

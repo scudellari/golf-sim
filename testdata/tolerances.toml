@@ -439,6 +439,12 @@ rel = 0.0
 discrete_share = 0.0
 fields = { "writes.ground_under_repair[*].centre" = { f32_steps = 8 }, "writes.ground_under_repair[*].outline_points" = { abs = 2e-3 }, "writes.ground_under_repair[*].outline_axis" = { abs = 2e-3 } }
 
+# Each check's verdict, message and blamed pass, called again on the layers it was called on.
+["generator/checks"]
+abs = 0.0
+rel = 0.0
+discrete_share = 0.0
+
 [analysis]
 abs = 0.0
 rel = 1e-4

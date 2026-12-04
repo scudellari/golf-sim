@@ -30,7 +30,7 @@ use golf_sim_conditions::{
         context::Layers,
         engine::{self as generator, Check, Pass, Step},
     },
-    layers::{Field, Scope},
+    layers::{Field, HourLayers, RoundLayers, Scope},
     request::RoundRequest,
 };
 
@@ -891,6 +891,84 @@ fn shape(area: &Variant, round: bool) -> Variant {
         shape
     });
     Variant::Dict(Dict::new(entries.collect()))
+}
+
+/// `generator/checks`: each check iteration of the reference's traced rounds, its layers put in
+/// as they were checked and every check called again at the recorded hour, in the recorded order.
+/// Each call is held to the reference's message and to the pass it blames.
+pub(super) fn check_runs(run: &mut FixtureRun, header: &Dict) -> Result<Vec<Projected>> {
+    let analyses = analyses(&run.companion("generator/analysis")?)?;
+    let table = golf_sim_conditions::engine::checks::table();
+    Ok(rows(header)
+        .map(|case| {
+            let course = course_id(case)?;
+            let revision = text(as_dict(field(case, "course")?, "course")?, "revision")?;
+            let analysis = analyses
+                .get(&(course.clone(), revision.clone()))
+                .ok_or_else(|| {
+                    format!("generator/analysis has no analysis of {course} at {revision}")
+                })?;
+            match run.open_course(&course, &revision) {
+                Ok(opened) => check_pair(case, &opened, analysis, &table).map(compared),
+                Err(outcome) => Ok((Variant::Nil, *outcome)),
+            }
+        })
+        .collect())
+}
+
+fn check_pair(
+    case: &Dict,
+    course: &golf_sim_course::course::Course,
+    analysis: &CourseAnalysis,
+    table: &[Check],
+) -> Result<(Variant, Variant)> {
+    let request = RoundRequest::from_variant(field(case, "request")?, "request")?;
+    let mut layers = Layers::new(course, analysis, &request);
+    let recorded = as_dict(field(case, "layers")?, "layers")?;
+    // A check reads a missing or malformed layer as empty and passes, so each one must read.
+    RoundLayers::read(field(recorded, "round")?, "layers.round")?;
+    for (layer, value) in as_dict(field(recorded, "round")?, "layers.round")?.entries() {
+        let layer = layer.as_str().ok_or("layers.round: expected layer names")?;
+        layers.insert(layer, 0, value.clone())?;
+    }
+    let Variant::Array(hours) = field(recorded, "hours")? else {
+        return Err("layers.hours: expected an array".into());
+    };
+    for (hour, values) in hours.items.iter().enumerate() {
+        HourLayers::read(values, &format!("layers.hours[{hour}]"))?;
+        for (layer, value) in as_dict(values, "layers.hours[*]")?.entries() {
+            let layer = layer.as_str().ok_or("layers.hours: expected layer names")?;
+            layers.insert(layer, hour as i64, value.clone())?;
+        }
+    }
+    let Variant::Array(calls) = field(case, "calls")? else {
+        return Err("calls: expected an array".into());
+    };
+    let mut actual = Vec::new();
+    for call in &calls.items {
+        let call = as_dict(call, "calls[*]")?;
+        let id = text(call, "check")?;
+        let hour = int(call, "hour")?;
+        let row = table
+            .iter()
+            .find(|row| row.id == id)
+            .ok_or_else(|| format!("check {id:?} has no port"))?;
+        let message = (row.test)(&layers, hour);
+        let blames = match &row.blame_of {
+            Some(blame_of) if !message.is_empty() => blame_of(&layers, hour),
+            _ => row.blames.clone(),
+        };
+        actual.push(object([
+            ("check", Variant::String(id)),
+            ("hour", hour.into()),
+            ("message", Variant::String(message)),
+            ("blames", Variant::String(blames)),
+        ]));
+    }
+    Ok((
+        Variant::Array(calls.clone()),
+        Variant::Array(Array::new(actual)),
+    ))
 }
 
 /// `generator/analysis`: each course's analysis bytes, decoded and encoded again to the same

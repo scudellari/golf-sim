@@ -247,6 +247,31 @@ pub fn single_sin_cos(angle: Real) -> (Real, Real) {
     (Real::from(libm::sinf(angle)), Real::from(libm::cosf(angle)))
 }
 
+/// `value`'s single-precision number as the engine prints a vector's component: a whole number
+/// with ".0", and otherwise six decimals less one for each digit past the first before the point,
+/// with trailing zeros dropped.
+pub fn single_text(value: Real) -> String {
+    let x = value as f32;
+    if !x.is_finite() {
+        return format!("{x}");
+    }
+    if x == x.trunc() {
+        return format!("{:.0}.0", Real::from(x));
+    }
+    let mut decimals: i32 = 6;
+    if x.abs() > 10.0 {
+        decimals -= libm::floorf(libm::log10f(x.abs())) as i32;
+    }
+    let decimals = usize::try_from(decimals).unwrap_or(0);
+    let mut text = format!("{:.*}", decimals, Real::from(x));
+    if decimals > 0 {
+        while text.ends_with('0') && !text.ends_with(".0") {
+            text.pop();
+        }
+    }
+    text
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Variant, Error> {
     let mut reader = Reader { bytes, offset: 0 };
     let value = reader.value(0)?;

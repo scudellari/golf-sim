@@ -2,7 +2,7 @@
 
 use golf_sim_base::{
     Error, Real, Vec2,
-    num::{clampf, lerpf},
+    num::{clampf, lerpf, roundi},
     variant::{Components, Dict, FloatWidth, Variant},
 };
 
@@ -19,6 +19,20 @@ pub struct Raster {
 }
 
 impl Raster {
+    /// The value of the node nearest `p`, held at the edges.
+    pub fn nearest(&self, p: Vec2) -> Real {
+        let [width, height] = self.size.map(i64::from);
+        if width < 1 || height < 1 {
+            return 0.0;
+        }
+        let i = roundi((p.x - self.origin.x) / self.cell_m).clamp(0, width - 1);
+        let j = roundi((p.y - self.origin.y) / self.cell_m).clamp(0, height - 1);
+        usize::try_from(j * width + i)
+            .ok()
+            .and_then(|at| self.values.get(at).copied())
+            .unwrap_or(0.0)
+    }
+
     /// The value at `p`, interpolated between the four nodes around it and held at the edges.
     pub fn sample(&self, p: Vec2) -> Real {
         let [width, height] = self.size.map(|n| usize::try_from(n).unwrap_or(0));
