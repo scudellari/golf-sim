@@ -11,7 +11,7 @@
 //! random stream, through every later pass and every check. After `MAX_RETRIES` streams the
 //! pass's safe defaults stand in. A check that still fails then ends the generation with an error.
 
-use golf_sim_base::Seed;
+use golf_sim_base::{Seed, variant::Variant};
 use golf_sim_course::course::Course;
 
 use crate::{analysis::value::CourseAnalysis, layers::Scope, request::RoundRequest};
@@ -278,6 +278,29 @@ fn run_passes(
         i = end + 1;
     }
     Ok(())
+}
+
+/// What one run of a pass staged, and what it did outside its row.
+pub struct Staged {
+    pub writes: Vec<(String, Variant)>,
+    pub violations: Vec<String>,
+}
+
+/// Runs one pass on `layers` as the engine runs it at `hour` on the stream of `try_seed`: its
+/// safe defaults when `safe` is set. For a check of a pass on the layers it read.
+pub fn run_pass(row: &Pass, layers: &Layers<'_>, try_seed: Seed, hour: i64, safe: bool) -> Staged {
+    let mut ctx = Context::new(row, layers, try_seed, hour);
+    match (&row.safe, safe) {
+        (Some(defaults), true) => defaults(&mut ctx),
+        (None, true) => ctx
+            .violations
+            .push(format!("pass '{}' has no safe defaults to run", row.id)),
+        (_, false) => (row.run)(&mut ctx),
+    }
+    Staged {
+        writes: ctx.staged,
+        violations: ctx.violations,
+    }
 }
 
 fn run_one(

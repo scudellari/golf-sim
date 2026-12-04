@@ -70,6 +70,13 @@ impl<'a> Layers<'a> {
         Calendar::read(self.of_round("calendar")?, "calendar").ok()
     }
 
+    /// Puts a layer's value in, for a round layer or at `hour` of an hourly one, as a check of
+    /// one pass on recorded layers needs.
+    pub fn insert(&mut self, layer: &str, hour: i64, value: Variant) -> Result<(), String> {
+        let scope = scope_of(layer).ok_or_else(|| format!("layer '{layer}' is not a layer"))?;
+        self.store(layer, scope, hour, value)
+    }
+
     /// Stores a value a pass of `scope` staged, for the round or for `hour`. Errs on an hour
     /// the day does not have.
     pub(crate) fn store(

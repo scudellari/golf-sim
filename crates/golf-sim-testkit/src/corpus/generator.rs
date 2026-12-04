@@ -1,5 +1,5 @@
 //! `generator/engine`: the reference engine's runs, played again by golf-sim's engine. And
-//! `generator/terrain`, below.
+//! `generator/terrain` and the passes' keys, below.
 //!
 //! The passes and the checks are not golf-sim's own yet, so each case runs the engine on stand-in
 //! tables: the reference's pass and check rows from the course's table case, with passes that
@@ -667,4 +667,101 @@ fn layers(value: &Variant) -> Result<Variant> {
     Ok(Variant::Array(Array::new(
         layers.items.iter().map(values).collect::<Result<_>>()?,
     )))
+}
+
+/// `generator/passes-a` and the keys of the other passes: each recorded run of a pass played
+/// again on the layers it read, on its stream, at its hour, and held to what it wrote and to the
+/// violations it made. A pass that golf-sim has not ported yet fails its case. The passes of
+/// passes-a read no course analysis, so its runs stand on an empty one.
+pub(super) fn pass_runs(run: &mut FixtureRun, header: &Dict) -> Vec<Projected> {
+    rows(header)
+        .map(|case| {
+            let course = course_id(case)?;
+            let revision = as_dict(field(case, "course")?, "course")?
+                .get("revision")
+                .and_then(Variant::as_str)
+                .ok_or("course.revision: expected a string")?
+                .to_owned();
+            match run.open_course(&course, &revision) {
+                Ok(opened) => pass_pair(case, &opened).map(compared),
+                Err(outcome) => Ok((Variant::Nil, *outcome)),
+            }
+        })
+        .collect()
+}
+
+fn ported(id: &str) -> Option<Pass> {
+    use golf_sim_conditions::engine::passes::{calendar, history, timeline, weather_pattern};
+    Some(match id {
+        calendar::ID => calendar::pass(),
+        weather_pattern::ID => weather_pattern::pass(),
+        history::ID => history::pass(),
+        timeline::ID => timeline::pass(),
+        _ => return None,
+    })
+}
+
+fn pass_pair(case: &Dict, course: &golf_sim_course::course::Course) -> Result<(Variant, Variant)> {
+    let id = text(case, "pass")?;
+    let row = ported(&id).ok_or_else(|| format!("pass {id:?} has no port"))?;
+    let request = RoundRequest::from_variant(field(case, "request")?, "request")?;
+    let analysis = CourseAnalysis {
+        stamps: Stamps {
+            course_revision: String::new(),
+            version: String::new(),
+            sim_version: String::new(),
+        },
+        material_count: 0,
+        areas: Vec::new(),
+        landing_zones: Vec::new(),
+        greens: Vec::new(),
+    };
+    let mut layers = Layers::new(course, &analysis, &request);
+    let Variant::Array(reads) = field(case, "reads")? else {
+        return Err("reads: expected an array".into());
+    };
+    for read in &reads.items {
+        let read = as_dict(read, "reads[*]")?;
+        let layer = text(read, "layer")?;
+        if !read
+            .get("value")
+            .is_some_and(|value| *value != Variant::Nil)
+        {
+            continue;
+        }
+        layers.insert(&layer, int(read, "hour")?, field(read, "value")?.clone())?;
+    }
+    let try_seed = Seed(int(case, "try_seed")?);
+    let staged = generator::run_pass(
+        &row,
+        &layers,
+        try_seed,
+        int(case, "hour")?,
+        flag(case, "safe")?,
+    );
+    let violations = |names: Vec<String>| Variant::PackedStringArray(names);
+    let expected = object([
+        ("writes", field(case, "writes")?.clone()),
+        (
+            "violations",
+            violations(match field(case, "violations")? {
+                Variant::PackedStringArray(names) => names.clone(),
+                _ => return Err("violations: expected names".into()),
+            }),
+        ),
+    ]);
+    let actual = object([
+        (
+            "writes",
+            Variant::Dict(Dict::new(
+                staged
+                    .writes
+                    .into_iter()
+                    .map(|(layer, value)| (Variant::String(layer), value))
+                    .collect(),
+            )),
+        ),
+        ("violations", violations(staged.violations)),
+    ]);
+    Ok((expected, actual))
 }

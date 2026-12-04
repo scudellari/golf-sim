@@ -1,0 +1,172 @@
+//! The passes runner plays each recorded run of the calendar, weather pattern, history and
+//! timeline passes again on the layers it read, and fails one whose writes are not the
+//! reference's.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use golf_sim_base::{
+    corpus,
+    variant::{self, Dict, Variant},
+};
+use golf_sim_testkit::corpus::FixtureRun;
+
+fn workspace() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn public() -> Variant {
+    corpus::read(&workspace().join("testdata/generator/passes-a/fixture.bin")).unwrap()
+}
+
+fn cases(fixture: &mut Variant) -> &mut Vec<Variant> {
+    let Variant::Dict(header) = fixture else {
+        panic!("expected a fixture header");
+    };
+    let Some(Variant::Array(cases)) = header.get_mut("cases") else {
+        panic!("expected cases");
+    };
+    &mut cases.items
+}
+
+fn check(fixture: &Variant, name: &str) -> Result<String, String> {
+    let dir = std::env::temp_dir().join(format!("golf-passes-a-{}-{name}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("fixture.bin");
+    let payload = variant::encode(fixture).unwrap();
+    let mut bytes = b"GSCORP01".to_vec();
+    bytes.extend(u32::try_from(payload.len()).unwrap().to_le_bytes());
+    bytes.extend(payload);
+    fs::write(&path, bytes).unwrap();
+    let run = FixtureRun::read(&path, None, &[workspace().join("testdata/courses")]).unwrap();
+    let report = run.check();
+    fs::remove_dir_all(&dir).unwrap();
+    report
+        .map(|report| report.to_string())
+        .map_err(|error| error.to_string())
+}
+
+#[test]
+fn the_public_runs_of_each_pass_pass() {
+    let mut fixture = public();
+    let n = cases(&mut fixture).len();
+    let passes: Vec<String> = cases(&mut fixture)
+        .iter()
+        .filter_map(|case| case.as_dict()?.get("pass")?.as_str().map(str::to_owned))
+        .collect();
+    for pass in ["calendar", "weather_pattern", "history", "timeline"] {
+        assert!(
+            passes.iter().any(|p| p == pass),
+            "the public cases run {pass}"
+        );
+    }
+    let report = check(&fixture, "public").unwrap();
+    assert!(report.contains(&format!("checked {n} cases")), "{report}");
+}
+
+fn first_of<'a>(fixture: &'a mut Variant, pass: &str, safe: bool) -> &'a mut Dict {
+    cases(fixture)
+        .iter_mut()
+        .find_map(|case| match case {
+            Variant::Dict(dict)
+                if dict.get("pass").and_then(Variant::as_str) == Some(pass)
+                    && dict.get("safe") == Some(&Variant::Bool(safe)) =>
+            {
+                Some(dict)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no {pass} case"))
+}
+
+#[test]
+fn a_run_on_another_stream_fails() {
+    let mut fixture = public();
+    let case = first_of(&mut fixture, "history", false);
+    let Some(Variant::Int(seed)) = case.get_mut("try_seed") else {
+        panic!("expected a try seed");
+    };
+    *seed = (seed.value() + 1).into();
+    let report = check(&fixture, "stream").unwrap_err();
+    assert!(report.contains("output.writes.history"), "{report}");
+}
+
+#[test]
+fn the_safe_defaults_are_not_the_run() {
+    let mut fixture = public();
+    let case = first_of(&mut fixture, "timeline", true);
+    *case.get_mut("safe").unwrap() = Variant::Bool(false);
+    let report = check(&fixture, "safe").unwrap_err();
+    assert!(report.contains("output.writes"), "{report}");
+}
+
+#[test]
+fn each_ported_row_is_the_reference_table_s() {
+    use golf_sim_conditions::{
+        engine::passes::{calendar, history, timeline, weather_pattern},
+        layers::Scope,
+    };
+    let mut engine =
+        corpus::read(&workspace().join("testdata/generator/engine/fixture.bin")).unwrap();
+    let table = case(&mut engine, "engine/test-course/table");
+    let Some(Variant::Array(rows)) = table.get("passes") else {
+        panic!("expected the table's passes");
+    };
+    let names = |value: Option<&Variant>| -> Vec<String> {
+        match value {
+            Some(Variant::Array(names)) => names
+                .items
+                .iter()
+                .map(|n| n.as_str().unwrap().to_owned())
+                .collect(),
+            Some(Variant::PackedStringArray(names)) => names.clone(),
+            _ => panic!("expected names"),
+        }
+    };
+    for pass in [
+        calendar::pass(),
+        weather_pattern::pass(),
+        history::pass(),
+        timeline::pass(),
+    ] {
+        let row = rows
+            .items
+            .iter()
+            .filter_map(Variant::as_dict)
+            .find(|row| row.get("id").and_then(Variant::as_str) == Some(pass.id.as_str()))
+            .unwrap_or_else(|| panic!("no table row {}", pass.id));
+        let scope = if pass.scope == Scope::Round {
+            "round"
+        } else {
+            "hour"
+        };
+        assert_eq!(
+            row.get("scope").and_then(Variant::as_str),
+            Some(scope),
+            "{} scope",
+            pass.id
+        );
+        assert_eq!(names(row.get("reads")), pass.reads, "{} reads", pass.id);
+        assert_eq!(names(row.get("writes")), pass.writes, "{} writes", pass.id);
+        assert_eq!(
+            row.get("safe"),
+            Some(&Variant::Bool(pass.safe.is_some())),
+            "{} safe",
+            pass.id
+        );
+    }
+}
+
+fn case<'a>(fixture: &'a mut Variant, id: &str) -> &'a mut Dict {
+    cases(fixture)
+        .iter_mut()
+        .find_map(|case| match case {
+            Variant::Dict(dict) if dict.get("id").and_then(Variant::as_str) == Some(id) => {
+                Some(dict)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no case {id}"))
+}
