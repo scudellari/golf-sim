@@ -181,7 +181,12 @@ pub fn putts_stop(
 ) -> bool {
     let dying = STIMPMETER_RELEASE_MPS * fm::sqrt(DYING_ROLL_M / green_speed_m);
     let tap = STIMPMETER_RELEASE_MPS * fm::sqrt(TAP_ROLL_M / green_speed_m);
-    let down = Vec3::new(fm::cos(downhill_rad), 0.0, fm::sin(downhill_rad));
+    // The reference forms the putts' points and directions in single-precision vectors.
+    let down = Vec3::new(
+        single(fm::cos(downhill_rad)),
+        0.0,
+        single(fm::sin(downhill_rad)),
+    );
     for b in 0..BEARINGS {
         let direction = turned(down, -TAU * b as Real / BEARINGS as Real);
         if runs_away(ground, spot, direction, dying, HOLD_RADIUS_M) {
@@ -189,8 +194,15 @@ pub fn putts_stop(
         }
     }
     for side in [-1.0, 1.0] {
-        let across = Vec3::new(-down.z, 0.0, down.x) * (side * MISS_BESIDE_M);
-        let beside = on(ground, spot + across);
+        let offset = single(side * MISS_BESIDE_M);
+        let beside = on(
+            ground,
+            Vec3::new(
+                single(spot.x + single(-down.z * offset)),
+                spot.y,
+                single(spot.z + single(down.x * offset)),
+            ),
+        );
         if runs_away(ground, beside, down, dying, HOLD_RADIUS_M) {
             return false;
         }
@@ -198,7 +210,14 @@ pub fn putts_stop(
     for distance in ABOVE_M {
         for turn in ABOVE_TURNS_RAD {
             let uphill = turned(down * -1.0, turn);
-            let above = on(ground, spot + uphill * distance);
+            let above = on(
+                ground,
+                Vec3::new(
+                    single(spot.x + single(uphill.x * distance)),
+                    spot.y,
+                    single(spot.z + single(uphill.z * distance)),
+                ),
+            );
             // No putt is played from off the green.
             if ground.sample_ground(above.x, above.z).surface == Surface::Green
                 && runs_away(ground, above, uphill * -1.0, tap, distance + HOLD_RADIUS_M)
@@ -236,19 +255,26 @@ fn runs_away(
     let roll = simulate_launch(&putt, &ball, 0.0, &air, ground, None, false, &mut NoProbe);
     roll.end_reason != EndReason::Rest
         || roll.rest_surface != Surface::Green
-        || Vec2::new(roll.rest_position.x - from.x, roll.rest_position.z - from.z).length()
-            > reach_m
+        || single_length(
+            single(single(roll.rest_position.x) - from.x),
+            single(single(roll.rest_position.z) - from.z),
+        ) > reach_m
 }
 
-/// `v` turned about the vertical by `angle`, as `Vector3.rotated(Vector3.UP, angle)` turns it.
+/// `v` turned about the vertical by `angle`, as `Vector3.rotated(Vector3.UP, angle)` turns it: a
+/// single-precision basis of the angle's single-precision sine and cosine.
 fn turned(v: Vec3, angle: Real) -> Vec3 {
-    let (sine, cosine) = (fm::sin(angle), fm::cos(angle));
-    Vec3::new(v.x * cosine + v.z * sine, v.y, v.z * cosine - v.x * sine)
+    let (sine, cosine) = single_sin_cos(angle);
+    Vec3::new(
+        single(single(cosine * v.x) + single(sine * v.z)),
+        v.y,
+        single(single(-sine * v.x) + single(cosine * v.z)),
+    )
 }
 
 /// `p` on the ground.
 fn on(ground: &dyn GroundSampler, p: Vec3) -> Vec3 {
-    Vec3::new(p.x, ground.sample_ground(p.x, p.z).height_m, p.z)
+    Vec3::new(p.x, single(ground.sample_ground(p.x, p.z).height_m), p.z)
 }
 
 /// The steepness of the ground at `p` as rise over run, from the single-precision slopes the

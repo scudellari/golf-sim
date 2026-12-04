@@ -451,15 +451,16 @@ rel = 0.0
 discrete_share = 0.0
 
 # The analysis built again from its course. A green's slope is the course's, which the reference
-# sums in single-precision vectors and golf-sim in double, so it is held as the course layer holds
-# the ground. The wetness of a node takes the log of a slope from those heights, so the one-step
-# height differences of a real course move it by up to 7e-6 relative; it keeps the analysis's own
-# 1e-4. The test putts give each cup's holding speed exactly.
+# sums in single-precision vectors and golf-sim in double: a node moves by up to 2.1 steps and a
+# cup's grade by 0.06 in the recorded courses. The wetness of a node takes the log of a slope from
+# the course's heights, and the one-step height differences of a real course move it by up to
+# 7.3e-6 relative. Every recorded cup holds at the fastest speed searched, so the bisection is not
+# reached yet.
 ["generator/analysis"]
 abs = 0.0
 rel = 0.0
 discrete_share = 0.0
-fields = { "greens[*].slope.values" = { f32_steps = 8 }, "greens[*].cups[*].grade" = { f32_steps = 8 }, "areas[*].wetness.values" = { rel = 1e-4 } }
+fields = { "greens[*].slope.values" = { f32_steps = 3 }, "greens[*].cups[*].grade" = { f32_steps = 0.25 }, "areas[*].wetness.values" = { rel = 1e-5 } }
 
 [analysis]
 abs = 0.0
