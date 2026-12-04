@@ -198,6 +198,46 @@ fn a_round_resumes_on_the_walk_and_refuses_a_score_it_does_not_replay() {
         "{refusal}"
     );
 
+    let mut other = walking.clone();
+    other.generator = "another".into();
+    let refusal = Round::resume(
+        course.clone(),
+        &other.to_bytes().unwrap(),
+        plan.clone(),
+        analysis.clone(),
+    )
+    .unwrap_err();
+    assert!(
+        refusal.to_string().contains("generator version another"),
+        "{refusal}"
+    );
+    let mut early = walking.clone();
+    early.holes[0].ending = Ending::Playing;
+    let refusal = Round::resume(
+        course.clone(),
+        &early.to_bytes().unwrap(),
+        plan.clone(),
+        analysis.clone(),
+    )
+    .unwrap_err();
+    assert!(
+        refusal.to_string().contains("in play before a later hole"),
+        "{refusal}"
+    );
+    let refusal = Round::start(
+        course.clone(),
+        plan.clone(),
+        analysis.clone(),
+        "middle",
+        PickUpRule::cap(0),
+        HoleRecord::agent_driver("test"),
+    )
+    .unwrap_err();
+    assert!(
+        refusal.to_string().contains("at least one over par"),
+        "{refusal}"
+    );
+
     let mut wrong = walking.clone();
     wrong.holes[0].strokes += 1;
     let refusal = Round::resume(

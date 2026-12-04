@@ -35,16 +35,21 @@ pub fn first_test_course_day() -> (Arc<RoundPlan>, Arc<CourseAnalysis>) {
     let Some(Variant::Array(cases)) = fixture.as_dict().unwrap().get("cases") else {
         panic!("expected day cases");
     };
-    let (mut plan, mut analysis) = (None, None);
+    let (mut plan, mut analyses) = (None::<RoundPlan>, Vec::new());
     for case in &cases.items {
         let id = case.as_dict().unwrap().get("id").unwrap().as_str().unwrap();
         match read_case(case, id).unwrap().value {
             Exported::Day(day) if plan.is_none() => plan = Some(*day),
-            Exported::Analysis(value) => analysis = Some(*value),
+            Exported::Analysis(value) => analyses.push(*value),
             _ => {}
         }
     }
-    (Arc::new(plan.unwrap()), Arc::new(analysis.unwrap()))
+    let plan = plan.unwrap();
+    let analysis = analyses
+        .into_iter()
+        .find(|analysis| plan.check_analysis(analysis).is_ok())
+        .unwrap();
+    (Arc::new(plan), Arc::new(analysis))
 }
 
 /// Plays the hole in play to its end, each stroke the caddie's plan with a scratch golfer's

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use golf_sim_base::{
-    Real, Seed, Surface, Vec2, log,
+    Real, Seed, Surface, Vec2, Vec3, log,
     variant::{Dict, Variant},
 };
 use golf_sim_conditions::{analysis::value::CourseAnalysis, plan::RoundPlan};
@@ -16,7 +16,7 @@ use crate::{
     action::Action,
     hole::{Hole, InRound, Step, prompt::ActionRefusal},
     records::{
-        hole::Refusal,
+        hole::{Refusal, StrokeFacts},
         round::{Ending, PickUpMode, PickUpRule, RoundHole, RoundRecord},
     },
     setup::HoleSetup,
@@ -260,6 +260,19 @@ impl Round {
         Ok(step)
     }
 
+    /// Plays a stroke recorded elsewhere on the hole in play, as `Hole::act_recorded` does, and
+    /// ends the hole as `act` would. A check plays another implementation's rounds this way.
+    #[doc(hidden)]
+    pub fn act_recorded(&mut self, facts: StrokeFacts, rest: Vec3) -> Result<Step, Refusal> {
+        if self.stage != Stage::Playing {
+            return Err(Refusal::Round("the round has no hole in play".into()));
+        }
+        let _span = log::round(Seed(self.record.request.seed)).entered();
+        let step = self.hole.act_recorded(facts, rest)?;
+        self.close_if_ended();
+        Ok(step)
+    }
+
     /// Picks up on the hole in play, which scores the cap. Only in `Cap` mode, at address or at a
     /// ruling. Returns whether the hole ended.
     pub fn pick_up(&mut self) -> bool {
@@ -390,18 +403,6 @@ impl Round {
 
 /// The hole's strokes with penalties, its putts, and its penalty strokes, as it ended. A
 /// picked-up hole scores the cap, and in `Cap` mode the cap also limits a holed ball's score.
-pub fn hole_score(
-    course: &Course,
-    hole: &Hole,
-    rule: PickUpRule,
-    ending: Ending,
-) -> (i64, i64, i64) {
-    let par = course
-        .hole(hole.record().setup.hole)
-        .map_or(0, |hole| hole.par);
-    score(course, hole, rule, par + rule.over_par, ending)
-}
-
 fn score(
     course: &Course,
     hole: &Hole,

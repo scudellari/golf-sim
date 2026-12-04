@@ -116,8 +116,6 @@ pub fn decode_hole(bytes: &[u8], course_id: &str) -> Result<ReferenceHoleRecord,
     })
 }
 
-/// The level a reference record or case was played at. A record from before Easy names the
-/// level `info_mode`, whose codes 0 and 1 are Caddie and Tour.
 /// A round record of the reference's format 2: its header, and each hole begun with the hole's
 /// own record bytes, in the reference's hole format, and how it ended.
 #[derive(Clone, Debug, PartialEq)]
@@ -214,6 +212,8 @@ fn round_hole(value: &Variant, path: &str) -> Result<RoundHole, Error> {
     })
 }
 
+/// The level a reference record or case was played at. A record from before Easy names the
+/// level `info_mode`, whose codes 0 and 1 are Caddie and Tour.
 pub(crate) fn info_level(fields: &Dict, path: &str) -> Result<Mode, Error> {
     let (name, choices): (_, &[_]) = if fields.get("info_level").is_some() {
         ("info_level", &Mode::LEVELS)

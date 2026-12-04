@@ -219,3 +219,70 @@ fn a_round_under_another_rule_than_its_case_fails() {
     .unwrap_err();
     assert!(report.contains("record.pick_up_rule"), "{report}");
 }
+
+/// Changes the setup of the first round's hole `k`, inside the hole's own record bytes.
+fn with_hole_setup(k: usize, change: impl FnOnce(&mut Dict)) -> Variant {
+    with_round(|record| {
+        let Some(Variant::Array(holes)) = record.get_mut("holes") else {
+            panic!("expected holes");
+        };
+        let Some(Variant::Dict(hole)) = holes.items.get_mut(k) else {
+            panic!("expected hole {k}");
+        };
+        let Some(Variant::PackedByteArray(bytes)) = hole.get_mut("record") else {
+            panic!("expected the hole's record");
+        };
+        let size = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        let Variant::Dict(mut inner) = variant::decode(&bytes[12..12 + size]).unwrap() else {
+            panic!("expected the hole record's dictionary");
+        };
+        change(child(&mut inner, "setup"));
+        let body = variant::encode(&Variant::Dict(inner)).unwrap();
+        let mut changed = b"LLHOLE01".to_vec();
+        changed.extend(u32::try_from(body.len()).unwrap().to_le_bytes());
+        changed.extend(body);
+        *bytes = changed;
+    })
+}
+
+fn check_rounds(rounds: &Variant, name: &str) -> String {
+    check_key(
+        "records/rounds",
+        rounds,
+        &public("days/exported"),
+        name,
+        &courses(),
+    )
+    .unwrap_err()
+}
+
+#[test]
+fn a_hole_that_starts_off_the_walk_fails() {
+    let rounds = with_hole_setup(1, |setup| {
+        let Some(Variant::Float(start)) = setup.get("tee_time_s") else {
+            panic!("expected the tee time");
+        };
+        let later = start.value() + 1e-3;
+        *setup.get_mut("tee_time_s").unwrap() = later.into();
+    });
+    let report = check_rounds(&rounds, "walk");
+    assert!(report.contains("holes[1].tee_time_s"), "{report}");
+}
+
+#[test]
+fn a_hole_with_another_seed_or_tee_fails() {
+    let rounds = with_hole_setup(0, |setup| {
+        let Some(Variant::Int(seed)) = setup.get("seed") else {
+            panic!("expected the seed");
+        };
+        let other = seed.value() + 1;
+        *setup.get_mut("seed").unwrap() = other.into();
+    });
+    let report = check_rounds(&rounds, "seed");
+    assert!(report.contains("holes[0].seed"), "{report}");
+    let rounds = with_hole_setup(0, |setup| {
+        *setup.get_mut("tee_id").unwrap() = "middle".into();
+    });
+    let report = check_rounds(&rounds, "tee");
+    assert!(report.contains("holes[0].tee_id"), "{report}");
+}

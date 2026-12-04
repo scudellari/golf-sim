@@ -479,8 +479,11 @@ impl Hole {
     }
 
     /// Play a stroke recorded elsewhere, with its own execution and gust time, and continue the
-    /// hole from `rest` as [`Hole::act_seeded`] does. A check plays another implementation's
-    /// recorded strokes this way, so a gust at its impact time is the one the recording met.
+    /// hole from `rest`. A check plays another implementation's recorded strokes this way, so a
+    /// gust at the recording's impact time is the one the recording met. The hole's record still
+    /// writes, but it does not resume: a replay swings the execution again and finds another
+    /// impact time.
+    #[doc(hidden)]
     pub fn act_recorded(&mut self, facts: StrokeFacts, rest: Vec3) -> Result<Step, Refusal> {
         let swing = StrokeEntry::swing_dict(Swing::Exact {
             power: facts.execution.power,
@@ -490,7 +493,7 @@ impl Hole {
         let entry = Entry::Stroke(Box::new(StrokeEntry {
             facts,
             swing,
-            address_usec: None,
+            address_usec: Some(0),
         }));
         self.apply(entry, Commit::Seeded { rest })
     }

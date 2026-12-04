@@ -1,25 +1,27 @@
 //! `records/rounds`: rounds the reference's scripted golfer played on exported days.
 //!
 //! Each case names its day in `days/exported`, beside it. The reference's round record is
-//! decoded, and its header must name the case's day, tee set and pick-up rule, and the course's
-//! holes in order. Each hole's record is decoded as a reference hole record and played again in
-//! the core on the round's day, stroke by stroke from each recorded rest, as `records/holes`
-//! plays a hole: its rests and lies must agree with the recording. Each hole must be the round's:
-//! its seed, its tee, and its start on the round clock, which is where the core's walk from the
-//! last hole brings the golfer. The core then scores each hole again. A case whose course the
-//! check cannot open is refused.
+//! decoded, and its header must name the case's day, tee set and pick-up rule on the course, and
+//! a finished round of the course's holes in order. The core then plays the round itself, from
+//! `Round::start` through each hole's end, the walk and the next hole, with the reference's
+//! strokes: each from its recorded rest, with the recorded execution and gust time. The
+//! comparison holds each hole's seed, tee, start on the round clock, stroke clocks and simulated
+//! rests, its ending and its score, and the round's totals. A recorded lie must have the
+//! simulated lie's surface and sit. A case whose course the check cannot open is refused.
 
 use std::{collections::BTreeMap, sync::Arc};
 
 use golf_sim::{
-    hole::{Hole, InRound},
     records::{
-        hole::Entry,
-        round::{Ending, PickUpRule},
+        hole::{Entry, HoleRecord},
+        round::{Ending, PickUpRule, RoundHole},
     },
-    round::{hole_score, hole_seed, tee_on, walk_to},
+    round::{Round, Stage},
 };
-use golf_sim_base::variant::{Array, Dict, Variant};
+use golf_sim_base::{
+    Vec3,
+    variant::{Array, Components, Dict, FloatWidth, Variant},
+};
 use golf_sim_conditions::{
     analysis::value::CourseAnalysis,
     day_file::{Exported, read_case},
@@ -34,7 +36,7 @@ use super::{
         projection::{Projected, compared, id, rows},
         read,
     },
-    records::{lie_difference, position_difference},
+    records::lie_difference,
     replay_action,
 };
 use crate::reference_records::{ReferenceEntry, ReferenceRoundRecord, decode_hole, decode_round};
@@ -128,52 +130,98 @@ fn round(
     };
     let reference = decode_round(bytes)?;
     check_header(&reference, course, plan, tee_set, pick_up)?;
-    let mut clock_s = plan.round().calendar.tee_time_s;
+    let mut round = Round::start(
+        course.clone(),
+        plan.clone(),
+        analysis.clone(),
+        &reference.tees,
+        reference.pick_up,
+        HoleRecord::agent_driver("corpus"),
+    )?;
     let (mut expected, mut actual) = (Vec::new(), Vec::new());
-    let (mut strokes, mut to_par) = (0, 0);
     for (k, entry) in reference.holes.iter().enumerate() {
         let at = format!("holes[{k}]");
-        let hole = replay(course, plan, analysis, &reference, k)
-            .map_err(|error| format!("{at}: {error}"))?;
-        let holed = hole.rules().holed();
-        let ending = match entry.ending {
-            Ending::Playing => Ending::Playing,
-            _ if holed => Ending::Holed,
-            _ => Ending::PickedUp,
-        };
-        let (hole_strokes, putts, penalties) = if ending == Ending::Playing {
-            (0, 0, 0)
-        } else {
-            hole_score(course, &hole, reference.pick_up, ending)
-        };
-        let par = course.hole(entry.number).map_or(0, |hole| hole.par);
-        let card = |ending: Ending, strokes: i64, putts: i64, penalties: i64, par: i64, tee_s| {
+        let recorded = decode_hole(&entry.record, &course.data().id)?;
+        if recorded.setup.round.as_ref().map(|terms| &terms.request) != Some(&plan.request()) {
+            return Err(format!("{at}: its record is not a hole of the case's day").into());
+        }
+        let setup = round.hole().record().setup.clone();
+        if recorded.setup.tee_id != setup.tee_id {
+            return Err(format!(
+                "{at}.tee_id: the record plays {}, and the round plays {}",
+                recorded.setup.tee_id, setup.tee_id
+            )
+            .into());
+        }
+        let (mut recorded_rests, mut rests) = (Vec::new(), Vec::new());
+        let (mut recorded_clocks, mut clocks) = (Vec::new(), Vec::new());
+        for (index, step) in recorded.entries.iter().enumerate() {
+            let at = format!("{at}.entries[{index}]");
+            match step {
+                ReferenceEntry::Stroke(facts) => {
+                    let stroke = round
+                        .act_recorded((**facts).clone(), facts.rest)
+                        .map_err(|error| format!("{at}: {error}"))?
+                        .stroke
+                        .ok_or_else(|| format!("{at}: missing stroke result"))?;
+                    let Some(Entry::Stroke(played)) = round.hole().record().entries.last() else {
+                        return Err(format!("{at}: missing stroke").into());
+                    };
+                    if let Some(difference) = lie_difference(facts.lie, played.facts.lie) {
+                        return Err(format!("{at}.{difference}").into());
+                    }
+                    recorded_rests.push(vector(facts.rest));
+                    rests.push(vector(stroke.outcome.rest));
+                    recorded_clocks.push(facts.clock_s);
+                    clocks.push(played.facts.clock_s);
+                }
+                // A decision is played as recorded. Its ruling is compared only through the
+                // strokes and the score after it; no reference round has one yet.
+                ReferenceEntry::Decision(_) => {
+                    round
+                        .act(replay_action(step.clone())?)
+                        .map_err(|error| format!("{at}: {error}"))?;
+                }
+            }
+        }
+        if entry.ending == Ending::PickedUp && round.stage() == Stage::Playing {
+            round.pick_up();
+        }
+        let played = round
+            .record()?
+            .holes
+            .get(k)
+            .cloned()
+            .ok_or_else(|| format!("{at}: the round has not begun it"))?;
+        let card = |hole: &RoundHole, seed: i64, tee_time_s: f64, rests, clocks| {
             object([
-                ("number", entry.number.into()),
-                ("ending", (ending as i64).into()),
-                ("strokes", strokes.into()),
-                ("putts", putts.into()),
-                ("penalties", penalties.into()),
-                ("par", par.into()),
-                ("tee_time_s", Variant::from(tee_s)),
+                ("number", hole.number.into()),
+                ("seed", seed.into()),
+                ("tee_time_s", tee_time_s.into()),
+                ("clocks", Variant::PackedFloat64Array(clocks)),
+                ("rests", Variant::Array(Array::new(rests))),
+                ("ending", (hole.ending as i64).into()),
+                ("strokes", hole.strokes.into()),
+                ("putts", hole.putts.into()),
+                ("penalties", hole.penalties.into()),
+                ("par", hole.par.into()),
             ])
         };
-        let recorded = decode_hole(&entry.record, &course.data().id)?;
+        let mine = &recorded.setup;
         expected.push(card(
-            entry.ending,
-            entry.strokes,
-            entry.putts,
-            entry.penalties,
-            entry.par,
-            recorded.setup.tee_time_s,
+            entry,
+            mine.seed.0,
+            mine.tee_time_s,
+            recorded_rests,
+            recorded_clocks,
         ));
-        actual.push(card(ending, hole_strokes, putts, penalties, par, clock_s));
-        if ending != Ending::Playing {
-            strokes += hole_strokes;
-            to_par += hole_strokes - par;
+        actual.push(card(&played, setup.seed.0, setup.tee_time_s, rests, clocks));
+        if k + 1 < reference.holes.len() {
+            round.leave_hole()?;
+            round.arrive();
         }
-        clock_s = hole.clock_s() + walk_to(course, plan, &reference.tees, k + 1).time_s;
     }
+    let (strokes, to_par) = round.record()?.totals();
     let card = |strokes: i64, to_par: i64, holes: Vec<Variant>| {
         object([
             ("strokes", strokes.into()),
@@ -191,6 +239,15 @@ fn round(
     ))
 }
 
+fn vector(point: Vec3) -> Variant {
+    Variant::Vector3(Components {
+        values: [point.x, point.y, point.z],
+        width: FloatWidth::Double,
+    })
+}
+
+/// The record's header must name the case's day, tee set and pick-up rule, on the course, and the
+/// round must be finished, as the reference's oracle records only finished rounds.
 fn check_header(
     reference: &ReferenceRoundRecord,
     course: &Course,
@@ -199,7 +256,14 @@ fn check_header(
     pick_up: PickUpRule,
 ) -> Result<()> {
     let numbers: Vec<_> = course.data().holes.iter().map(|hole| hole.number).collect();
-    let problem = if reference.course_revision != course.revision() {
+    let finished = reference.holes.len() == numbers.len()
+        && reference
+            .holes
+            .iter()
+            .all(|hole| hole.ending != Ending::Playing);
+    let problem = if reference.course_id != course.data().id {
+        "course_id"
+    } else if reference.course_revision != course.revision() {
         "course_revision"
     } else if reference.request != plan.request() {
         "request"
@@ -211,73 +275,10 @@ fn check_header(
         "pick_up_rule"
     } else if reference.order != numbers {
         "order"
+    } else if !finished {
+        "holes"
     } else {
         return Ok(());
     };
-    Err(format!("record.{problem}: differs from the case's day, tee set and course").into())
-}
-
-/// Plays the reference round's hole `k` again in the core, from its recorded rests, and checks
-/// that it is a hole of the round. Returns the core's hole.
-fn replay(
-    course: &Arc<Course>,
-    plan: &Arc<RoundPlan>,
-    analysis: &Arc<CourseAnalysis>,
-    reference: &ReferenceRoundRecord,
-    k: usize,
-) -> Result<Hole> {
-    let entry = reference.holes.get(k).ok_or("no such hole")?;
-    let course_hole = course
-        .data()
-        .holes
-        .get(k)
-        .ok_or("the course has no hole there")?;
-    let recorded = decode_hole(&entry.record, &course.data().id)?;
-    let setup = &recorded.setup;
-    if entry.number != course_hole.number || setup.hole != entry.number {
-        return Err(format!(
-            "hole {} is not the course's hole {}",
-            setup.hole, course_hole.number
-        )
-        .into());
-    }
-    if setup.tee_id != tee_on(course_hole, &reference.tees) {
-        return Err(format!("setup.tee_id {} is not the round's tee", setup.tee_id).into());
-    }
-    if setup.seed != hole_seed(plan, entry.number) {
-        return Err("setup.seed is not the round's seed for the hole".into());
-    }
-    let mut hole = Hole::start_in(
-        course.clone(),
-        setup.clone(),
-        Some(InRound::new(plan.clone(), analysis.clone())),
-    )?;
-    for (index, entry) in recorded.entries.iter().enumerate() {
-        let at = format!("entries[{index}]");
-        match entry {
-            ReferenceEntry::Stroke(facts) => {
-                let stroke = hole
-                    .act_recorded((**facts).clone(), facts.rest)
-                    .map_err(|error| format!("{at}: {error}"))?
-                    .stroke
-                    .ok_or_else(|| format!("{at}: missing stroke result"))?;
-                if let Some(difference) =
-                    position_difference("rest", facts.rest, stroke.outcome.rest)
-                {
-                    return Err(format!("{at}.{difference}").into());
-                }
-                let Some(Entry::Stroke(played)) = hole.record().entries.last() else {
-                    return Err(format!("{at}: missing stroke").into());
-                };
-                if let Some(difference) = lie_difference(facts.lie, played.facts.lie) {
-                    return Err(format!("{at}.{difference}").into());
-                }
-            }
-            ReferenceEntry::Decision(_) => {
-                hole.act(replay_action(entry.clone())?)
-                    .map_err(|error| format!("{at}: {error}"))?;
-            }
-        }
-    }
-    Ok(hole)
+    Err(format!("record.{problem}: differs from the case's finished round on its day").into())
 }
