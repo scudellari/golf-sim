@@ -409,7 +409,7 @@ impl CourseAnalysis {
     pub fn most_wind_share(&self) -> Real {
         self.areas
             .iter()
-            .flat_map(|area| &area.open)
+            .flat_map(|area| area.open.iter())
             .flat_map(|raster| &raster.values)
             .fold(1.0, |most, &value| Real::max(most, value))
     }
