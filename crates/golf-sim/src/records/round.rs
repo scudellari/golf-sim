@@ -145,14 +145,14 @@ impl RoundHole {
     fn read(fields: &Fields<'_>) -> Result<Self, Error> {
         let Variant::PackedByteArray(record) = fields.get("record")? else {
             return Err(Error::WrongType {
-                path: "record".into(),
+                path: fields.key("record"),
                 expected: "PackedByteArray",
             });
         };
         let ending = usize::try_from(fields.integer("ending")?)
             .ok()
             .and_then(|index| Ending::ALL.get(index).copied())
-            .ok_or_else(|| malformed("ending", "unknown hole ending"))?;
+            .ok_or_else(|| malformed(&fields.key("ending"), "unknown hole ending"))?;
         Ok(Self {
             number: fields.integer("number")?,
             record: record.clone(),

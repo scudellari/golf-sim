@@ -734,7 +734,7 @@ impl<'a> Fields<'a> {
         self
     }
 
-    fn key(&self, key: &str) -> String {
+    pub(crate) fn key(&self, key: &str) -> String {
         if self.path.is_empty() {
             key.into()
         } else {

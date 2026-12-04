@@ -64,6 +64,14 @@ fn a_round_hole_marks_its_wear_and_replays_in_its_round() {
         (marker.x, marker.z),
         "teed at the day's marker"
     );
+    let wind = plan.round().timeline[(plan.round().calendar.tee_time_s / 3600.0) as usize].wind_mps;
+    if wind > 1.0 {
+        assert_ne!(
+            hole.plan().unwrap().aim_off_rad,
+            0.0,
+            "the caddie plans in the round's wind"
+        );
+    }
     let pin = plan.pin(1).unwrap().position;
     let divots = round.wear().divots().len();
     let marks = round.wear().ball_marks().len();

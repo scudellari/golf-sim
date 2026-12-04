@@ -433,7 +433,14 @@ impl Hole {
     }
 
     fn caddie_plan(&mut self, aim: Vec3, target: Vec3, choose_way_out: bool) -> Option<ShotPlan> {
-        let world = self.record.setup.world(&self.course, self.clock_s)?;
+        // The caddie plans in the world the stroke is played in. The world borrows the course,
+        // the setup and the round, so the chart can be borrowed mutably beside it.
+        let (course, setup, round) = (
+            Arc::clone(&self.course),
+            self.record.setup.clone(),
+            self.round.clone(),
+        );
+        let world = world_for(&course, &setup, round.as_ref(), self.clock_s);
         let ask = Ask {
             world: &world,
             lie: self.ball_lie,

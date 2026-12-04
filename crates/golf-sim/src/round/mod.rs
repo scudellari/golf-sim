@@ -5,7 +5,10 @@
 
 use std::sync::Arc;
 
-use golf_sim_base::{Real, Seed, Surface, Vec2, variant::Dict};
+use golf_sim_base::{
+    Real, Seed, Surface, Vec2,
+    variant::{Dict, Variant},
+};
 use golf_sim_conditions::{analysis::value::CourseAnalysis, plan::RoundPlan};
 use golf_sim_course::course::{Course, Hole as CourseHole};
 
@@ -74,6 +77,14 @@ impl Round {
         pick_up: PickUpRule,
         driver: Dict,
     ) -> Result<Self, Refusal> {
+        if pick_up.over_par < 1 {
+            return Err(Refusal::Round(
+                "a pick-up cap is at least one over par".into(),
+            ));
+        }
+        if let Some(problem) = problems(&course, &plan, tees).into_iter().next() {
+            return Err(Refusal::Round(problem));
+        }
         let data = course.data();
         let record = RoundRecord {
             versions: RoundRecord::build_versions(),
@@ -117,23 +128,57 @@ impl Round {
         analysis: Arc<CourseAnalysis>,
     ) -> Result<Self, Refusal> {
         let record = RoundRecord::from_bytes(bytes)?;
-        if record.versions != RoundRecord::build_versions() {
-            return Err(Refusal::Round(
-                "the round record was written with other versions than this build's".into(),
-            ));
+        // A build's release and commit do not change a replay; every format and model version
+        // does.
+        for (key, version) in RoundRecord::build_versions().entries() {
+            let key = key.as_str().unwrap_or_default();
+            let recorded = record.versions.get(key);
+            if !matches!(key, "release" | "commit") && recorded != Some(version) {
+                return Err(Refusal::Round(format!(
+                    "the round needs {key} version {}, and this build has {}",
+                    recorded.and_then(Variant::as_str).unwrap_or("none"),
+                    version.as_str().unwrap_or_default()
+                )));
+            }
         }
-        if record.course_revision != course.revision() || record.course_id != course.data().id {
+        if record.course_id != course.data().id {
+            return Err(Refusal::Round(format!(
+                "the round is on course {}, and this course is {}",
+                record.course_id,
+                course.data().id
+            )));
+        }
+        if record.course_revision != course.revision() {
             return Err(Refusal::CourseRevision {
                 recorded: record.course_revision.clone(),
                 supplied: course.revision().into(),
             });
         }
-        if record.request != plan.request() || record.generator != plan.identity().generator_version
-        {
+        if record.request != plan.request() {
             return Err(Refusal::Round(format!(
                 "the round record plays round {}, and the plan is round {}",
                 record.request.fingerprint,
                 plan.fingerprint()
+            )));
+        }
+        let generator = &plan.identity().generator_version;
+        if &record.generator != generator {
+            return Err(Refusal::Round(format!(
+                "the round needs conditions generator version {}, and the plan was made by \
+                 {generator}",
+                record.generator
+            )));
+        }
+        if let Some(early) = record
+            .holes
+            .iter()
+            .rev()
+            .skip(1)
+            .find(|hole| !hole.finished())
+        {
+            return Err(Refusal::Round(format!(
+                "hole {}: the record has it in play before a later hole",
+                early.number
             )));
         }
         let numbers: Vec<_> = course.data().holes.iter().map(|hole| hole.number).collect();
@@ -213,12 +258,14 @@ impl Round {
         Ok(step)
     }
 
-    /// Picks up on the hole in play, which scores the cap. Only in `Cap` mode, with the ball at
-    /// rest and no ruling pending. Returns whether the hole ended.
+    /// Picks up on the hole in play, which scores the cap. Only in `Cap` mode, at address or at a
+    /// ruling. Returns whether the hole ended.
     pub fn pick_up(&mut self) -> bool {
+        let rules = self.hole.rules();
         if self.stage != Stage::Playing
             || self.record.pick_up.mode == PickUpMode::Off
-            || !self.at_address()
+            || rules.holed()
+            || rules.picked_up()
         {
             return false;
         }
@@ -380,6 +427,34 @@ fn score(
         };
     }
     (strokes, putts, rules.penalties() as i64)
+}
+
+/// What the course and plan lack for a round from the `tees` tees, hole by hole: a hole, or a
+/// hole's tee, cup, tee marker or pin. Empty when the round can be played.
+pub fn problems(course: &Course, plan: &RoundPlan, tees: &str) -> Vec<String> {
+    let holes = &course.data().holes;
+    if holes.is_empty() {
+        return vec![format!("{} has no hole to play", course.data().name)];
+    }
+    let mut out = Vec::new();
+    for hole in holes {
+        let tee_id = tee_on(hole, tees);
+        let setup = HoleSetup::in_round(course, plan, hole.number, &tee_id);
+        if setup.tee(course).is_none() {
+            out.push(format!("hole {} has no tee '{tee_id}'", hole.number));
+        } else if setup.cup(course).is_none() {
+            out.push(format!(
+                "hole {} has no cup '{}/{}'",
+                hole.number, setup.pin_zone, setup.cup_id
+            ));
+        } else if plan.tee_position(hole.number, &tee_id).is_none() {
+            out.push(format!(
+                "the round has no marker for hole {}'s tee '{tee_id}'",
+                hole.number
+            ));
+        }
+    }
+    out
 }
 
 /// The round's tee set on `hole`, or its middle tee when the hole has no such tee.

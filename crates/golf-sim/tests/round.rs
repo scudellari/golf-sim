@@ -12,15 +12,16 @@ use golf_sim::{
         hole::{HoleRecord, Refusal},
         round::{Ending, PickUpRule, RoundRecord},
     },
-    round::{Round, Stage, hole_seed},
+    round::{CLIMB_S_PER_M, Round, Stage, WALK_MPS, hole_seed, walk_to},
 };
-use golf_sim_base::{corpus, variant::Variant};
+use golf_sim_base::{ClubId, Vec3, corpus, variant::Variant};
 use golf_sim_conditions::{
     analysis::value::CourseAnalysis,
     day_file::{Exported, read_case},
     plan::RoundPlan,
 };
 use golf_sim_course::course::Course;
+use golf_sim_stroke::address::Setting;
 
 fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
@@ -180,6 +181,23 @@ fn a_round_resumes_on_the_walk_and_refuses_a_score_it_does_not_replay() {
     assert_eq!(resumed.stage(), Stage::Walking);
     assert_eq!(resumed.record().unwrap(), walking);
 
+    let restamped = |key: &str, value: &str| {
+        let mut record = walking.clone();
+        *record.versions.get_mut(key).unwrap() = value.into();
+        Round::resume(
+            course.clone(),
+            &record.to_bytes().unwrap(),
+            plan.clone(),
+            analysis.clone(),
+        )
+    };
+    assert!(restamped("commit", "another").is_ok(), "a rebuild resumes");
+    let refusal = restamped("physics", "0.0.1").unwrap_err();
+    assert!(
+        refusal.to_string().contains("needs physics version 0.0.1"),
+        "{refusal}"
+    );
+
     let mut wrong = walking.clone();
     wrong.holes[0].strokes += 1;
     let refusal = Round::resume(
@@ -241,4 +259,63 @@ fn a_picked_up_hole_scores_the_cap_and_replays_picked_up() {
     let resumed = Round::resume(course.clone(), &bytes, plan.clone(), analysis.clone()).unwrap();
     assert_eq!(resumed.stage(), Stage::Ended);
     assert_eq!(resumed.record().unwrap().to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn a_ball_at_rest_past_the_cap_is_picked_up_by_itself() {
+    let course = Course::open(&testdata().join("courses/test-course")).unwrap();
+    let (plan, analysis) = first_day();
+    let mut round = Round::start(
+        course.clone(),
+        plan,
+        analysis,
+        "middle",
+        PickUpRule::cap(1),
+        HoleRecord::agent_driver("test"),
+    )
+    .unwrap();
+    let par = course.data().holes[0].par;
+    let mut strokes = 0;
+    while round.stage() == Stage::Playing {
+        let ball = round.hole().ball_lie().unwrap().spot;
+        let pin = round.plan().pin(1).unwrap().position;
+        let along = Vec3::new(pin.x - ball.x, 0.0, pin.z - ball.z).normalized();
+        let mut choice = StrokeChoice::stock(ClubId::Putter, ball + along * 5.0)
+            .with_swing(Swing::Skill(Profile::SCRATCH));
+        choice.address = choice.address.with_value(Setting::SwingLength, 0.2);
+        round.act(Action::Stroke(choice)).unwrap();
+        strokes += 1;
+        assert!(strokes <= par + 1, "the cap ends the hole");
+    }
+    let record = round.record().unwrap();
+    assert_eq!(strokes, par + 1);
+    assert_eq!(
+        (record.holes[0].ending, record.holes[0].strokes),
+        (Ending::PickedUp, par + 1)
+    );
+}
+
+#[test]
+fn a_baked_walk_is_timed_along_its_path_and_its_climb() {
+    let course = Course::open(&testdata().join("courses/test-course")).unwrap();
+    let (plan, _) = first_day();
+    for index in 1..course.data().holes.len() {
+        let to = &course.data().holes[index];
+        assert!(!to.walk.is_empty(), "the test course bakes every walk");
+        let mut path = to.walk.clone();
+        path.push(plan.tee_position(to.number, "middle").unwrap());
+        let (mut metres, mut climb) = (0.0, 0.0);
+        for pair in path.windows(2) {
+            let (dx, dz) = (pair[1].x - pair[0].x, pair[1].z - pair[0].z);
+            metres += golf_sim_base::fm::sqrt(dx * dx + dz * dz);
+            climb += (pair[1].y - pair[0].y).max(0.0);
+        }
+        let walk = walk_to(&course, &plan, "middle", index);
+        assert!(
+            (walk.length_m - metres).abs() < 1e-9,
+            "a baked walk is not wound"
+        );
+        assert!((walk.time_s - (metres / WALK_MPS + climb * CLIMB_S_PER_M)).abs() < 1e-9);
+    }
+    assert_eq!(walk_to(&course, &plan, "middle", 0).time_s, 0.0);
 }
