@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 (2026-12-04)
+
+The hole's caddie plans from the player's profile.
+
+- **The caddie at the hole.** He plans from the profile's level, Stock and shot setups, read when he is asked, and the Caddie level's chart holds rows for the player's stocks. A new level at address, during the watch or at a ruling plans the next address at that level. A hole played from its record alone plans as before (ADR 0015).
+- **`golf corpus`.** `traces/hole` has a public case that tunes a Stock and two wedge slots, steps up to Caddie and asks for a pitch. Two precision traces of a consumer's real course are listed, and one stale listing is gone.
+
 ## 0.3.2 (2026-12-04)
 
 The console and the range share one stroke loop with its HUD, its view and the player's profile.
