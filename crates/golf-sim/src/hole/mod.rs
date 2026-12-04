@@ -108,13 +108,15 @@ impl InRound {
     /// Refuses a round other than the one `setup` names, or one that does not fit `course`.
     fn check(&self, setup: &HoleSetup, course: &Course) -> Result<(), Refusal> {
         let Some(terms) = &setup.round else {
-            return Err(Refusal::Round("is not named by the hole's setup".into()));
+            return Err(Refusal::Round(
+                "the hole's setup names no generated round".into(),
+            ));
         };
         if terms.request != self.plan.request()
             || terms.generator != self.plan.identity().generator_version
         {
             return Err(Refusal::Round(format!(
-                "is round {} of generator {}, and the setup names round {} of generator {}",
+                "the hole's round is {} of generator {}, and its setup names {} of generator {}",
                 self.plan.fingerprint(),
                 self.plan.identity().generator_version,
                 terms.request.fingerprint,
@@ -124,12 +126,14 @@ impl InRound {
         let ground = CourseGround::new(course, 0.5, 0.3, 0.0);
         RoundDay::new(&self.plan, &ground, &self.analysis)
             .map(|_| ())
-            .map_err(|error| Refusal::Round(error.to_string()))?;
+            .map_err(|error| {
+                Refusal::Round(format!("the hole's round does not fit the course: {error}"))
+            })?;
         if self.plan.tee_position(setup.hole, &setup.tee_id).is_none()
             || self.plan.pin(setup.hole).is_none()
         {
             return Err(Refusal::Round(format!(
-                "has no marker for tee {} or no pin on hole {}",
+                "the hole's round has no marker for tee {} or no pin on hole {}",
                 setup.tee_id, setup.hole
             )));
         }
@@ -224,7 +228,9 @@ impl Hole {
         match &round {
             Some(round) => round.check(&record.setup, &course)?,
             None if record.setup.round.is_some() => {
-                return Err(Refusal::Round("was not supplied".into()));
+                return Err(Refusal::Round(
+                    "the hole's setup names a generated round, and none was given".into(),
+                ));
             }
             None => {}
         }

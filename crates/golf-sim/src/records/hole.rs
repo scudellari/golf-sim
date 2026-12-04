@@ -54,7 +54,8 @@ pub enum Refusal {
         recorded: String,
         supplied: String,
     },
-    /// The hole's generated round is not the one supplied, or does not fit the course.
+    /// A generated round is not the one a record names, or does not fit the course, or a round
+    /// record does not replay. The text says which.
     Round(String),
     Invalid(Error),
 }
@@ -84,7 +85,7 @@ impl fmt::Display for Refusal {
                     "the record needs course revision {recorded}, and this course is {supplied}"
                 )
             }
-            Self::Round(why) => write!(f, "the hole's round {why}"),
+            Self::Round(why) => f.write_str(why),
             Self::Invalid(error) => error.fmt(f),
         }
     }
@@ -107,8 +108,10 @@ pub struct HoleRecord {
 }
 
 impl HoleRecord {
-    pub fn begin(setup: HoleSetup, driver: Dict) -> Self {
-        let versions = dictionary(
+    /// The versions this build writes in a record: its format, release and commit, and the model
+    /// versions a replay needs.
+    pub fn build_versions() -> Dict {
+        dictionary(
             [
                 ("record", FORMAT_VERSION.into()),
                 ("release", env!("CARGO_PKG_VERSION").into()),
@@ -116,9 +119,12 @@ impl HoleRecord {
             ]
             .into_iter()
             .chain(MODEL_VERSIONS.map(|(key, value)| (key, value.into()))),
-        );
+        )
+    }
+
+    pub fn begin(setup: HoleSetup, driver: Dict) -> Self {
         Self {
-            versions,
+            versions: Self::build_versions(),
             setup,
             driver,
             entries: Vec::new(),
@@ -266,7 +272,7 @@ pub fn decode_envelope(bytes: &[u8]) -> Result<Dict, Refusal> {
     }
 }
 
-fn is_agent(driver: &Dict) -> Result<bool, Error> {
+pub(crate) fn is_agent(driver: &Dict) -> Result<bool, Error> {
     let fields = Fields::new(driver, "driver");
     match fields.string("kind")? {
         "console" => Ok(false),
@@ -709,7 +715,7 @@ fn wide_positions(value: &Variant) -> Variant {
 }
 
 pub(crate) struct Fields<'a> {
-    dict: &'a Dict,
+    pub(crate) dict: &'a Dict,
     path: String,
     wide_vectors: bool,
 }
@@ -736,13 +742,13 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn get(&self, key: &str) -> Result<&'a Variant, Error> {
+    pub(crate) fn get(&self, key: &str) -> Result<&'a Variant, Error> {
         self.dict.get(key).ok_or_else(|| Error::MissingKey {
             path: self.key(key),
         })
     }
 
-    fn nested(&self, key: &str) -> Result<Self, Error> {
+    pub(crate) fn nested(&self, key: &str) -> Result<Self, Error> {
         match self.get(key)? {
             Variant::Dict(dict) => Ok(Self {
                 dict,
@@ -753,7 +759,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn array(&self, key: &str) -> Result<&'a [Variant], Error> {
+    pub(crate) fn array(&self, key: &str) -> Result<&'a [Variant], Error> {
         match self.get(key)? {
             Variant::Array(array) => Ok(&array.items),
             _ => Err(wrong_type(self.key(key), "Array")),
@@ -774,7 +780,7 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn boolean(&self, key: &str) -> Result<bool, Error> {
+    pub(crate) fn boolean(&self, key: &str) -> Result<bool, Error> {
         match self.get(key)? {
             Variant::Bool(value) => Ok(*value),
             _ => Err(wrong_type(self.key(key), "bool")),
@@ -839,7 +845,7 @@ fn wrong_type(path: String, expected: &'static str) -> Error {
     Error::WrongType { path, expected }
 }
 
-fn malformed(path: &str, message: impl Into<String>) -> Error {
+pub(crate) fn malformed(path: &str, message: impl Into<String>) -> Error {
     Error::Malformed {
         path: path.into(),
         message: message.into(),
