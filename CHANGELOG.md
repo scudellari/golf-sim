@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (2026-12-04)
+
+golf-sim builds with its minimum Rust, 1.94, again, so this release has the binaries 0.4.0 lacks.
+
+- **Build.** `CourseAnalysis::most_wind_share` iterates its boxed rasters with `iter()`, which Rust 1.94 accepts. 0.4.0 has the same behaviour and no release binaries.
+
 ## 0.4.0 (2026-12-04)
 
 golf-sim plays a whole round on a day that the earlier implementation generated and exported, for an agent and on the console.
