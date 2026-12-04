@@ -84,14 +84,13 @@ fn reference(case: &Dict, course: &Course) -> ReferenceHoleRecord {
     record
 }
 
-/// The reference's profile with the parts of its caddie levels that the core lacks taken out:
-/// the shot memory, and the Tour assists, which every recorded play leaves off. The core writes
+/// The reference's profile with the Tour assists taken out, which every recorded play leaves off
+/// and the core writes only when on. The core writes
 /// Caddie and Tour as `info_mode`, in its own codes, and Easy as the reference writes it.
 fn profile_in_core_codes(profile: &Dict) -> Dict {
     let mut entries = Vec::new();
     for (key, value) in profile.entries() {
         match key.as_str().unwrap() {
-            "shots" => assert_eq!(value.as_dict().unwrap().entries(), &[]),
             "settings" => {
                 let settings = settings_in_core_codes(value.as_dict().unwrap());
                 entries.push((key.clone(), Variant::Dict(settings)));

@@ -112,7 +112,8 @@ pub struct PlaySettings {
     pub tour_slopes: bool,
     pub hole_overview: bool,
     /// Tour's plays-like assists, which the core keeps for the player's profile but does not
-    /// apply yet.
+    /// apply yet. A dictionary holds each only while it is on, so records and files written
+    /// before them keep their bytes.
     pub assist_slope: bool,
     pub assist_lie: bool,
 }
@@ -206,15 +207,26 @@ impl PlaySettings {
             Mode::Easy => ("info_level", self.info_mode.level().into()),
             mode => ("info_mode", (mode as i64).into()),
         };
-        dictionary([
-            ("strike_variant", (self.strike_variant as i64).into()),
-            level,
-            ("pace", self.pace.into()),
-            ("tour_slopes", Variant::Bool(self.tour_slopes)),
-            ("hole_overview", Variant::Bool(self.hole_overview)),
-            ("assist_slope", Variant::Bool(self.assist_slope)),
-            ("assist_lie", Variant::Bool(self.assist_lie)),
-        ])
+        let assists = [
+            ("assist_slope", self.assist_slope),
+            ("assist_lie", self.assist_lie),
+        ];
+        dictionary(
+            [
+                ("strike_variant", (self.strike_variant as i64).into()),
+                level,
+                ("pace", self.pace.into()),
+                ("tour_slopes", Variant::Bool(self.tour_slopes)),
+                ("hole_overview", Variant::Bool(self.hole_overview)),
+            ]
+            .into_iter()
+            .chain(
+                assists
+                    .into_iter()
+                    .filter(|&(_, on)| on)
+                    .map(|(key, on)| (key, Variant::Bool(on))),
+            ),
+        )
     }
 
     pub fn from_dict(dict: &Dict) -> Self {

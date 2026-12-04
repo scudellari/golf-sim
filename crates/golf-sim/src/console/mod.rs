@@ -154,7 +154,7 @@ impl AddressWorld for Hole {
 impl Console {
     /// A console at the first address of `hole`, which begins at the first stamp it hears, for
     /// the player of `profile`. The hole judges its swings by its own setup's settings. The
-    /// profile's pace the playback, set the HUD's level and decide whether the caddie is asked.
+    /// profile's settings pace the playback, set the HUD's level and decide whether the caddie is asked.
     pub fn new(hole: Hole, profile: Profile) -> Self {
         let placeholder = Situation {
             ball: BallLie::on(Surface::Tee, Sit::Normal, Vec3::ZERO),
@@ -530,6 +530,9 @@ impl Console {
             // the last one.
             self.plan = None;
             self.hole.drop_plan();
+            if self.mode() != Mode::Tour {
+                self.strokes.address.aim_as_before_plan();
+            }
             self.plan_to(self.strokes.preview_target(), now, false);
         }
         events
