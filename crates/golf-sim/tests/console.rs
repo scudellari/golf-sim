@@ -164,6 +164,75 @@ fn the_caddie_plan_is_taken_up_when_it_comes_back() {
 }
 
 #[test]
+fn a_new_level_drops_the_last_caddies_plan_and_asks_its_own() {
+    let mut console = console(Mode::Easy);
+    console.defer_previews(true);
+    let held = console.view(0).stroke.address;
+    let to_tour = Input::PlaySetting { key: 1, value: 2.0 };
+    let events: Vec<_> = console
+        .handle(Command::new(10, to_tour))
+        .unwrap()
+        .into_iter()
+        .map(|event| event.kind)
+        .collect();
+    assert_eq!(events, [EventKind::ProfileChanged]);
+    assert_eq!(console.profile().settings.info_mode, Mode::Tour);
+    assert!(!console.view(10).planning, "Tour has no caddie to ask");
+    assert!(console.hole().plan().is_none());
+    console.advance(500_000).unwrap();
+    for job in console.pending_previews() {
+        console.finish_preview(job);
+    }
+    let after = console.view(500_000).stroke.address;
+    assert_eq!(after.club, held.club);
+    assert_eq!(after.address, held.address);
+
+    let caddie = Input::PlaySetting { key: 1, value: 1.0 };
+    console.handle(Command::new(600_000, caddie)).unwrap();
+    assert!(
+        console.view(600_000).planning,
+        "a level with a caddie asks him"
+    );
+}
+
+#[test]
+fn a_setting_changes_while_a_ruling_is_shown() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+    let course = Course::open(&data.join("courses/test-course")).unwrap();
+    let mut setup = HoleSetup::standard(&course, 1, Seed(1));
+    setup.settings.info_mode = Mode::Tour;
+    let mut hole = Hole::start(course, setup).unwrap();
+    let ball = hole.ball_lie().unwrap();
+    let aim = hole
+        .advice()
+        .unwrap()
+        .first_aim
+        .rotated(Vec3::new(0.0, 1.0, 0.0), 0.8);
+    let mut choice =
+        StrokeChoice::stock(ClubId::Driver, ball.spot + aim * 100.0).with_swing(Swing::Exact {
+            power: 0.95,
+            timing_fault: 0.0,
+            strike_m: None,
+        });
+    choice.address = choice.address.with_value(Setting::SwingLength, 0.95);
+    hole.act(Action::Stroke(choice)).unwrap();
+    assert_eq!(hole.prompt().kind, PromptKind::MaybeLost);
+    let profile = Profile {
+        settings: hole.record().setup.settings,
+        ..Profile::default()
+    };
+    let mut console = Console::new(hole, profile);
+    assert_eq!(console.view(0).stroke.phase, Phase::Decide);
+    let events = console
+        .handle(Command::new(10, Input::PlaySetting { key: 2, value: 1.0 }))
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, EventKind::ProfileChanged);
+    assert_eq!(console.profile().settings.pace, 1.0);
+    assert_eq!(console.view(10).stroke.phase, Phase::Decide);
+}
+
+#[test]
 fn a_command_reads_from_the_references_fields() {
     let fields = golf_sim_base::variant::Dict::new(vec![
         ("kind".into(), 3_i64.into()),

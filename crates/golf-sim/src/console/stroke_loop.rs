@@ -12,7 +12,7 @@ use golf_sim_stroke::{
     results::{Preview, StrokeResult},
     stroke::{self, StrokeInput},
 };
-use golf_sim_swing::session::SwingView;
+use golf_sim_swing::{session::SwingView, spec::SwingSpec};
 
 use super::{
     Event, EventKind, NOT_STARTED,
@@ -26,13 +26,16 @@ use super::{
 use crate::{
     hole::PressedStroke,
     observe::{self, ShotReport},
-    setup::{Mode, Profile, SLOTS_PER_GROUP, Slot},
+    setup::{Mode, PlaySettings, Profile, SLOTS_PER_GROUP, Slot},
 };
 
 /// The world a mode plays its addresses in, as the loop reads it.
 pub(crate) trait AddressWorld {
     /// The stroke input of the address's setup, with the lie at address sampled again.
     fn input(&self, address: &AddressState) -> StrokeInput;
+
+    /// The meter a swing of `input` is judged on, for a player whose settings are `settings`.
+    fn meter(&self, input: &StrokeInput, settings: PlaySettings) -> SwingSpec;
 
     /// Whether the mode coaches, and so tells everything at every level, as the range does.
     fn coaches(&self) -> bool;
@@ -180,8 +183,8 @@ pub(crate) struct StrokeLoop {
     /// How long a ball that is not holed rests on screen before the next address.
     hold_s: Real,
     /// The player's profile, which the loop changes as the player tunes Stock, edits presets
-    /// and changes play settings. Its settings judge the swing, pace the playback and set the
-    /// level the HUD tells at.
+    /// and changes play settings. Its settings pace the playback and set the level the HUD tells
+    /// at, and the range judges its swings by them.
     pub profile: Profile,
 }
 
@@ -382,7 +385,7 @@ impl StrokeLoop {
             Change::Setup | Change::AimedAt(_) => self.refresh(now, world),
             Change::Swing => {
                 let input = world.input(&self.address);
-                let spec = self.profile.settings.meter_spec(&input);
+                let spec = world.meter(&input, self.profile.settings);
                 let seed = stroke::reticle_seed(input.delivery.attempt_seed);
                 self.stage = Stage::Swing(LiveSwing::start(spec, input.delivery, now, seed));
                 events.push(Event::phase(Phase::Swing, now));

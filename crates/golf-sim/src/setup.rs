@@ -70,15 +70,37 @@ pub enum PlaySetting {
     Pace,
     TourSlopes,
     HoleOverview,
+    AssistSlope,
+    AssistLie,
 }
 
 impl PlaySetting {
-    const FIELDS: [(Self, &'static str); 5] = [
+    /// In the order of the reference's `PlaySettings.Key`, which a command names a setting by.
+    const KEYS: [Self; 7] = [
+        Self::StrikeVariant,
+        Self::InfoMode,
+        Self::Pace,
+        Self::TourSlopes,
+        Self::HoleOverview,
+        Self::AssistSlope,
+        Self::AssistLie,
+    ];
+
+    /// The setting a command names by its reference key.
+    pub fn from_key(key: i64) -> Option<Self> {
+        usize::try_from(key)
+            .ok()
+            .and_then(|key| Self::KEYS.get(key).copied())
+    }
+
+    const FIELDS: [(Self, &'static str); 7] = [
         (Self::StrikeVariant, "strike_variant"),
         (Self::InfoMode, "info_mode"),
         (Self::Pace, "pace"),
         (Self::TourSlopes, "tour_slopes"),
         (Self::HoleOverview, "hole_overview"),
+        (Self::AssistSlope, "assist_slope"),
+        (Self::AssistLie, "assist_lie"),
     ];
 }
 
@@ -89,6 +111,10 @@ pub struct PlaySettings {
     pub pace: Real,
     pub tour_slopes: bool,
     pub hole_overview: bool,
+    /// Tour's plays-like assists, which the core keeps for the player's profile but does not
+    /// apply yet.
+    pub assist_slope: bool,
+    pub assist_lie: bool,
 }
 
 impl Default for PlaySettings {
@@ -99,6 +125,8 @@ impl Default for PlaySettings {
             pace: 1.5,
             tour_slopes: false,
             hole_overview: true,
+            assist_slope: false,
+            assist_lie: false,
         }
     }
 }
@@ -148,26 +176,24 @@ impl PlaySettings {
             PlaySetting::Pace => self.pace = value.clamp(1.0, 2.0),
             PlaySetting::TourSlopes => self.tour_slopes = value >= 0.5,
             PlaySetting::HoleOverview => self.hole_overview = value >= 0.5,
+            PlaySetting::AssistSlope => self.assist_slope = value >= 0.5,
+            PlaySetting::AssistLie => self.assist_lie = value >= 0.5,
         }
         true
     }
 
     /// Sets one setting from a command, which names it by the reference's `PlaySettings.Key`
-    /// and a level by its `info_level` code. A key or value it does not know changes nothing, and
-    /// so do Tour's assists, which the core does not hold.
+    /// and a level by its `info_level` code. A key or value it does not know changes nothing.
     pub fn apply_key(&mut self, key: i64, value: Real) -> bool {
-        match key {
-            0 => self.apply(PlaySetting::StrikeVariant, value),
-            1 => match enum_choice(value, Mode::LEVELS) {
-                Some(mode) if value.is_finite() => {
-                    self.info_mode = mode;
-                    true
-                }
-                _ => false,
-            },
-            2 => self.apply(PlaySetting::Pace, value),
-            3 => self.apply(PlaySetting::TourSlopes, value),
-            4 => self.apply(PlaySetting::HoleOverview, value),
+        let Some(setting) = PlaySetting::from_key(key) else {
+            return false;
+        };
+        if setting != PlaySetting::InfoMode {
+            return self.apply(setting, value);
+        }
+        // `NaN as i64` is 0, so a level is read only from a finite value.
+        match enum_choice(value, Mode::LEVELS) {
+            Some(mode) if value.is_finite() => self.apply(setting, Real::from(mode as u8)),
             _ => false,
         }
     }
@@ -186,6 +212,8 @@ impl PlaySettings {
             ("pace", self.pace.into()),
             ("tour_slopes", Variant::Bool(self.tour_slopes)),
             ("hole_overview", Variant::Bool(self.hole_overview)),
+            ("assist_slope", Variant::Bool(self.assist_slope)),
+            ("assist_lie", Variant::Bool(self.assist_lie)),
         ])
     }
 

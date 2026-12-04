@@ -451,7 +451,76 @@ fn a_play_setting_changes_the_profile_and_paces_the_next_flight() {
             impact + 200_000,
             Input::PlaySetting { key: 6, value: 1.0 }
         ),
-        [],
-        "the core holds no assist"
+        [EventKind::ProfileChanged]
     );
+    assert!(range.profile().settings.assist_lie);
+    assert_eq!(
+        send(
+            &mut range,
+            impact + 300_000,
+            Input::PlaySetting { key: 7, value: 1.0 }
+        ),
+        [],
+        "a key the reference lacks changes nothing"
+    );
+}
+
+#[test]
+fn deleting_a_preset_before_the_selected_one_keeps_it_selected() {
+    let mut range = range();
+    send(&mut range, 1_000_000, club(ClubId::Iron7));
+    send(&mut range, 1_000_001, face(2));
+    send(&mut range, 1_000_002, Input::PresetSave(String::new()));
+    send(&mut range, 1_000_003, face(2));
+    send(&mut range, 1_000_004, Input::PresetSave(String::new()));
+    let second = range.view(1_000_004).stroke.address;
+    assert_eq!(second.slot, 2);
+    send(&mut range, 1_000_005, Input::PresetDelete(1));
+    let view = range.view(1_000_005).stroke.address;
+    assert_eq!(view.slot, 1);
+    assert!(view.address.same_as(&second.address));
+    assert_eq!(range.profile().presets[0].name, "Irons 2");
+
+    for slot in 2..=8 {
+        assert_eq!(
+            send(
+                &mut range,
+                1_000_010 + slot,
+                Input::PresetSave(String::new())
+            ),
+            [EventKind::ProfileChanged]
+        );
+    }
+    assert_eq!(
+        send(&mut range, 1_000_020, Input::PresetSave("Ninth".into())),
+        [],
+        "a group holds eight slots"
+    );
+    let rename = Input::PresetRename {
+        slot: 8,
+        name: " Last ".into(),
+    };
+    assert_eq!(
+        send(&mut range, 1_000_021, rename),
+        [EventKind::ProfileChanged]
+    );
+    assert_eq!(range.profile().presets[7].name, "Last");
+}
+
+#[test]
+fn a_shot_slot_keeps_its_name_and_the_starter_choice_is_made_once() {
+    let mut range = range();
+    send(&mut range, 1_000_000, club(ClubId::SandWedge));
+    let rename = Input::PresetRename {
+        slot: 1,
+        name: "Mine".into(),
+    };
+    assert_eq!(send(&mut range, 1_000_001, rename), []);
+    assert_eq!(
+        send(&mut range, 1_000_002, Input::StarterPresets(true)),
+        [EventKind::ProfileChanged]
+    );
+    assert_eq!(range.profile().presets.len(), 4);
+    assert_eq!(send(&mut range, 1_000_003, Input::StarterPresets(true)), []);
+    assert_eq!(range.profile().presets.len(), 4);
 }

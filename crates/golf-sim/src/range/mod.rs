@@ -18,6 +18,7 @@ use golf_sim_stroke::{
     results::StrokeResult,
     stroke::{self, StrokeInput},
 };
+use golf_sim_swing::spec::SwingSpec;
 
 use self::{
     practice::{LIE_PATCH_M, PAD_BLEND_RADIUS_M, PAD_CELLS, Practice},
@@ -34,7 +35,7 @@ use crate::{
     },
     observe,
     records::hole::StrokeFacts,
-    setup::Profile,
+    setup::{PlaySettings, Profile},
 };
 
 /// The most shots the history keeps.
@@ -140,6 +141,10 @@ impl AddressWorld for Station<'_> {
             address.aim(),
             address.flagstick_in,
         )
+    }
+
+    fn meter(&self, input: &StrokeInput, settings: PlaySettings) -> SwingSpec {
+        settings.meter_spec(input)
     }
 
     /// The range coaches, so it tells everything at every level.

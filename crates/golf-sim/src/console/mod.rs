@@ -21,6 +21,7 @@ use golf_sim_conditions::{
     world::World,
 };
 use golf_sim_stroke::{bag, caddie, results::StrokeResult, stroke::StrokeInput};
+use golf_sim_swing::spec::SwingSpec;
 
 pub use self::stroke_loop::StrokeJob;
 use self::{
@@ -32,7 +33,7 @@ use self::{
 use crate::{
     hole::{FIRST_CLUB, Hole, prompt::ActionRefusal},
     observe,
-    setup::{Mode, Profile},
+    setup::{Mode, PlaySetting, PlaySettings, Profile},
 };
 
 /// The start of an address that has not heard a time yet.
@@ -135,6 +136,12 @@ impl AddressWorld for Hole {
         )
     }
 
+    /// The hole judges every swing by the settings its record began with, as a resumed record
+    /// replays it.
+    fn meter(&self, input: &StrokeInput, _: PlaySettings) -> SwingSpec {
+        self.record().setup.settings.meter_spec(input)
+    }
+
     fn coaches(&self) -> bool {
         false
     }
@@ -146,8 +153,8 @@ impl AddressWorld for Hole {
 
 impl Console {
     /// A console at the first address of `hole`, which begins at the first stamp it hears, for
-    /// the player of `profile`. The hole's setup holds the profile's settings as the hole begins,
-    /// and the profile's own may change as it is played.
+    /// the player of `profile`. The hole judges its swings by its own setup's settings. The
+    /// profile's pace the playback, set the HUD's level and decide whether the caddie is asked.
     pub fn new(hole: Hole, profile: Profile) -> Self {
         let placeholder = Situation {
             ball: BallLie::on(Surface::Tee, Sit::Normal, Vec3::ZERO),
@@ -514,6 +521,16 @@ impl Console {
         let (change, events) = self.strokes.hear_address(&command, &self.hole);
         if let Change::AimedAt(point) = change {
             self.plan_to(Vec3::new(point.x, 0.0, point.y), now, false);
+        }
+        if let Input::PlaySetting { key, .. } = command.input
+            && PlaySetting::from_key(key) == Some(PlaySetting::InfoMode)
+            && !events.is_empty()
+        {
+            // A new level asks its caddie for the stroke in hand at once, and drops the plan of
+            // the last one.
+            self.plan = None;
+            self.hole.drop_plan();
+            self.plan_to(self.strokes.preview_target(), now, false);
         }
         events
     }
