@@ -1,0 +1,24 @@
+{
+	"format": "links-lab-course",
+	"format_version": 1,
+	"bake_version": "0.9.0",
+	"baker_hash": "86f7ff7b4a8fe4bb9744cc460f1212e60ba8a37afcb600d198d942ccd4ebfd72",
+	"source_hash": "44bdfda2329b5fd5b20006ad3bd7e0ca3722de940c584b069be99cf7e7b11f44",
+	"course_id": "test-coast",
+	"course_revision": "84e8c32aecd8964c63695ef9c04d66723474b6a2e053f71bc97f3d77369d4424",
+	"holes": [
+		1,
+		2,
+		3
+	],
+	"files": [
+		{
+			"path": "course.payload",
+			"sha256": "a83626b9d60fad73bc6f20da0817410e10437470fb23b759b749c8dfc7c88385",
+			"bytes": 1921556,
+			"uncompressed_bytes": 7119540,
+			"compression": "zstd"
+		}
+	],
+	"test": true
+}
