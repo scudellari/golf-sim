@@ -154,7 +154,8 @@ impl AddressWorld for Hole {
 impl Console {
     /// A console at the first address of `hole`, which begins at the first stamp it hears, for
     /// the player of `profile`. The hole judges its swings by its own setup's settings. The
-    /// profile's settings pace the playback, set the HUD's level and decide whether the caddie is asked.
+    /// profile's settings pace the playback, set the HUD's level and decide whether the caddie is
+    /// asked, and the caddie plans from the profile's level, Stock and shot setups.
     pub fn new(hole: Hole, profile: Profile) -> Self {
         let placeholder = Situation {
             ball: BallLie::on(Surface::Tee, Sit::Normal, Vec3::ZERO),
@@ -408,6 +409,8 @@ impl Console {
         if self.strokes.begin(situation, now_usec, first, &self.hole) {
             self.plan = None;
         }
+        // The caddie plans the stroke at this address from the profile as it is now.
+        self.hole.arrive_with(&self.strokes.profile);
         let mut events = vec![Event::phase(Phase::Address, now_usec)];
         if again {
             self.restore();
@@ -519,6 +522,7 @@ impl Console {
             }
         }
         let (change, events) = self.strokes.hear_address(&command, &self.hole);
+        self.hole.plan_from(&self.strokes.profile);
         if let Change::AimedAt(point) = change {
             self.plan_to(Vec3::new(point.x, 0.0, point.y), now, false);
         }
@@ -526,13 +530,10 @@ impl Console {
             && PlaySetting::from_key(key) == Some(PlaySetting::InfoMode)
             && !events.is_empty()
         {
-            // A new level asks its caddie for the stroke in hand at once, and drops the plan of
-            // the last one.
+            // A new level asks its caddie for the stroke in hand at once, from the aim before
+            // the last one's plan turned it, and drops that plan.
             self.plan = None;
             self.hole.drop_plan();
-            if self.mode() != Mode::Tour {
-                self.strokes.address.aim_as_before_plan();
-            }
             self.plan_to(self.strokes.preview_target(), now, false);
         }
         events

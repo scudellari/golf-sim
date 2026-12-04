@@ -19,7 +19,7 @@ use golf_sim_course::course::Course;
 use golf_sim_rules::{rulings::HoleRules, transitions};
 use golf_sim_stroke::{
     address::Address,
-    caddie,
+    caddie::{self, ShotKind},
     chart::Chart,
     delivery::DeliveryInput,
     plan::{self, Ask, ShotPlan},
@@ -33,7 +33,7 @@ pub(crate) use apply::{PressedStroke, RELIEF_BALL_RADIUS_M};
 use crate::{
     action::{Action, StrokeChoice},
     records::hole::{Entry, HoleRecord, Refusal, StrokeFacts},
-    setup::{HoleSetup, Mode},
+    setup::{HoleSetup, Mode, Profile},
 };
 
 #[derive(Debug)]
@@ -61,6 +61,8 @@ pub struct Hole {
     chart: Chart,
     /// The caddie's plan in hand, taken up as the golfer arrives.
     in_hand: Option<InHand>,
+    /// What the caddie plans from.
+    terms: PlanTerms,
     /// The club and setup the stock carry was last read for.
     stock: StockRead,
 }
@@ -78,6 +80,16 @@ struct InHand {
     aim: Vec3,
     target: Vec3,
     spot: Vec3,
+}
+
+/// What the caddie plans from: the player's level, Stock by club and shot setups, which the
+/// reference's `plan_to` reads from the profile. A hole played from its record alone plans at the
+/// record's level with the built-in setups.
+#[derive(Clone, Debug, PartialEq)]
+struct PlanTerms {
+    mode: Mode,
+    stocks: BTreeMap<ClubId, Address>,
+    shots: BTreeMap<ShotKind, Address>,
 }
 
 /// The club and setup the stock carry was last read for, and whether from a teed ball.
@@ -127,6 +139,7 @@ impl Hole {
         let tee = setup.tee(&course).expect("checked tee");
         let world = setup.world(&course, clock_s).expect("checked course");
         let ball_lie = world.settle(tee.position, setup.seed.derive("tee"), &mut NoProbe);
+        let mode = setup.settings.info_mode;
         let rules = transitions::start_hole(ball_lie.spot).rules;
         let mut hole = Self {
             course,
@@ -142,6 +155,11 @@ impl Hole {
             traces: VecDeque::new(),
             chart: Chart::default(),
             in_hand: None,
+            terms: PlanTerms {
+                mode,
+                stocks: BTreeMap::new(),
+                shots: BTreeMap::new(),
+            },
             stock: StockRead {
                 club: FIRST_CLUB,
                 address: Address::stock(FIRST_CLUB),
@@ -197,6 +215,29 @@ impl Hole {
         let shot = self.caddie_plan(to.normalized(), target, false)?;
         self.take_up(shot, to.normalized(), target);
         self.plan()
+    }
+
+    /// Plans from now on with the level, Stock and shot setups of `profile`, which the reference's
+    /// caddie reads at each plan. The plan in hand stays. Returns true when they changed.
+    pub(crate) fn plan_from(&mut self, profile: &Profile) -> bool {
+        let terms = PlanTerms {
+            mode: profile.settings.info_mode,
+            stocks: profile.stock.clone(),
+            shots: profile.shots.clone(),
+        };
+        let changed = terms != self.terms;
+        self.terms = terms;
+        changed
+    }
+
+    /// Plans with `profile` as [`Hole::plan_from`] does, and when that changes what the caddie
+    /// plans from, asks him again for the plan to the flag as the golfer arrives, as the
+    /// reference asks at each address with the profile as it is then.
+    pub(crate) fn arrive_with(&mut self, profile: &Profile) {
+        if self.plan_from(profile) && !self.prompt().from_last_spot() {
+            self.in_hand = None;
+            self.arrive();
+        }
     }
 
     /// Gives up the plan in hand, as a player who changes the club, the setup or the aim before
@@ -286,11 +327,11 @@ impl Hole {
             lie: self.ball_lie,
             aim,
             target,
-            stocks: BTreeMap::new(),
-            shots: BTreeMap::new(),
+            stocks: self.terms.stocks.clone(),
+            shots: self.terms.shots.clone(),
             choose_way_out,
         };
-        match self.record.setup.settings.info_mode {
+        match self.terms.mode {
             Mode::Tour => None,
             Mode::Easy => Some(plan::plan(&ask).0),
             Mode::Caddie => Some(plan::advise(&ask, &mut self.chart).0),
@@ -377,8 +418,9 @@ impl Hole {
     /// This hole as a golfer at `mode` stands at address, with that level's plan in hand.
     pub(crate) fn in_mode(&self, mode: Mode) -> Self {
         let mut hole = self.untraced();
-        if hole.record.setup.settings.info_mode != mode {
-            hole.record.setup.settings.info_mode = mode;
+        hole.record.setup.settings.info_mode = mode;
+        if hole.terms.mode != mode {
+            hole.terms.mode = mode;
             hole.arrive();
         }
         hole
@@ -399,6 +441,7 @@ impl Hole {
             traces: VecDeque::new(),
             chart: self.chart.clone(),
             in_hand: self.in_hand.clone(),
+            terms: self.terms.clone(),
             stock: self.stock.clone(),
         }
     }

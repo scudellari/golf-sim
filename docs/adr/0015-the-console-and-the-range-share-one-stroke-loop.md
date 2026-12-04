@@ -1,6 +1,6 @@
 # 0015. The console and the range share one stroke loop
 
-- Status: Accepted, amended 2026-12-03
+- Status: Accepted, amended 2026-12-03 and 2026-12-04
 - Date: 2026-12-02
 
 ## Context
@@ -44,3 +44,10 @@ golf-sim built the console first, with the loop's stages inside `Console`. The r
 - `AddressWorld` still gives the meter. The range judges a swing by the profile's settings. The hole judges every swing by the settings its record began with, because `Hole::resume` replays each recorded swing by them. A change of level or strike variant during a hole therefore does not change that hole's meter, where the reference's does.
 - At the hole, whether the caddie is asked follows the profile's level. A new level drops the plan on its way, puts back the player's aim unless the new level is Tour, and asks again. What the hole's caddie plans still uses the level its record began with, the built-in Stock and shot setups, and the straight line to the point asked. So a hole begun at Tour and switched to a caddie level shows the caddie planning and then takes up no plan, and a hole begun with a caddie and switched to Tour still holds his plan at each arrival, though the console does not take it up.
 - `traces/range` has a case that retunes a Stock, saves and selects a preset and changes the pace.
+
+## Amendment (2026-12-04): the hole's caddie plans from the profile
+
+- The hole's caddie plans from the profile's level, Stock and shot setups, as the reference's `plan_to` reads them from the profile, and the Caddie level's chart holds rows for the player's stocks. The console hands the hole the profile after each command at address. At each new address it hands it over again, and the hole asks for its arrival plan again when the profile changed since the hole last planned. A hole played from its record alone plans at the record's level with the built-in setups.
+- A hole begun at Tour and switched to a caddie level therefore takes up his plan, and one switched to Tour holds none at the next arrival.
+- The stock carry the hole keeps is still read for the built-in Stock as the golfer arrives, so the carry of a tuned Stock is read from the lie in play at each address.
+- `traces/hole` has a case that retunes a Stock and two wedge slots at the first address, steps up to Caddie, and points short of the cup, which the caddie plays as a pitch from the tuned slot.

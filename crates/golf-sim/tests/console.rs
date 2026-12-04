@@ -13,7 +13,11 @@ use golf_sim::{
 };
 use golf_sim_base::{ClubId, PromptKind, Seed, Vec3, variant::Variant};
 use golf_sim_course::course::Course;
-use golf_sim_stroke::{address::Setting, caddie::ShotKind, plan, stroke};
+use golf_sim_stroke::{
+    address::{Address, Setting},
+    caddie::ShotKind,
+    plan, stroke,
+};
 
 fn console(mode: Mode) -> Console {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
@@ -192,6 +196,81 @@ fn a_new_level_drops_the_last_caddies_plan_and_asks_its_own() {
     assert!(
         console.view(600_000).planning,
         "a level with a caddie asks him"
+    );
+}
+
+#[test]
+fn the_caddie_plans_the_first_address_from_the_players_stock() {
+    let built_in = console(Mode::Caddie).hole().plan().cloned().unwrap();
+    let club = built_in.club;
+    let tuned =
+        Address::stock(club)
+            .adjust(club, Setting::Face, 2)
+            .adjust(club, Setting::BallPosition, -2);
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+    let course = Course::open(&data.join("courses/test-course")).unwrap();
+    let mut setup = HoleSetup::standard(&course, 1, Seed(1));
+    setup.settings.info_mode = Mode::Caddie;
+    let profile = Profile {
+        settings: setup.settings,
+        stock: [(club, tuned.clone())].into(),
+        ..Profile::default()
+    };
+    let console = Console::new(Hole::start(course, setup).unwrap(), profile);
+    let plan = console.hole().plan().unwrap();
+    assert_ne!(*plan, built_in);
+    assert_eq!(plan.club, club);
+    for setting in [Setting::Face, Setting::BallPosition] {
+        assert_eq!(
+            plan.address.value(setting),
+            tuned.value(setting),
+            "the plan plays the player's Stock"
+        );
+    }
+}
+
+/// A console at Easy on the test course's first hole, with the caddie's plan taken up, on the
+/// first seed whose plan turns the aim off its line for the crosswind.
+fn turned_by_its_plan() -> Console {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+    let course = Course::open(&data.join("courses/test-course")).unwrap();
+    (1..40)
+        .map(|seed| {
+            let mut setup = HoleSetup::standard(&course, 1, Seed(seed));
+            setup.settings.info_mode = Mode::Easy;
+            let profile = Profile {
+                settings: setup.settings,
+                ..Profile::default()
+            };
+            let mut console = Console::new(Hole::start(course.clone(), setup).unwrap(), profile);
+            console.advance(1).unwrap();
+            console
+        })
+        .find(|console| console.view(1).stroke.address.aim_offset_rad != 0.0)
+        .expect("a seed whose plan aims off")
+}
+
+#[test]
+fn a_new_level_puts_back_the_aim_the_last_plan_turned() {
+    let mut console = turned_by_its_plan();
+    console.defer_previews(true);
+    let caddie = Input::PlaySetting { key: 1, value: 1.0 };
+    console.handle(Command::new(10, caddie)).unwrap();
+    assert!(console.view(10).planning);
+    assert_eq!(
+        console.view(10).stroke.address.aim_offset_rad,
+        0.0,
+        "the new caddie is asked from the aim the player chose"
+    );
+
+    let mut console = turned_by_its_plan();
+    let turned = console.view(1).stroke.address.aim_offset_rad;
+    let tour = Input::PlaySetting { key: 1, value: 2.0 };
+    console.handle(Command::new(10, tour)).unwrap();
+    assert_eq!(
+        console.view(10).stroke.address.aim_offset_rad,
+        turned,
+        "Tour asks no caddie, and the aim stays where the plan left it"
     );
 }
 
