@@ -22,7 +22,11 @@ use serde::Deserialize;
 
 use crate::{
     hole::Hole,
-    records::hole::{Entry, HoleRecord, Refusal, StrokeFacts},
+    records::{
+        hole::{Entry, HoleRecord, Refusal, StrokeFacts},
+        round::RoundRecord,
+    },
+    round::Round,
 };
 
 const TRACES: &str = "traces.json";
@@ -33,6 +37,8 @@ const PHYSICS: &str = golf_sim_physics::tunables::VERSION;
 pub enum ReproBundle {
     Stroke(Bundle),
     Hole(HoleBundle),
+    /// A round record, focused on a hole and a stroke of it.
+    Round(Bundle),
     Earlier(EarlierBundle),
 }
 
@@ -93,7 +99,31 @@ impl ReproBundle {
                     log_tail,
                 }))
             }
-            _ => Err(malformed("bundle.json.kind", "expected stroke or hole")),
+            Some("round") => {
+                let record = RoundRecord::from_bytes(&bundle.record)
+                    .map_err(|refusal| malformed("record.bin", refusal.to_string()))?;
+                if bundle.manifest.course.id != record.course_id
+                    || bundle.manifest.course.revision != record.course_revision
+                {
+                    return Err(malformed("bundle.json.course", "does not match record.bin"));
+                }
+                if bundle
+                    .manifest
+                    .focus
+                    .hole
+                    .is_some_and(|hole| !record.holes.iter().any(|begun| begun.number == hole))
+                {
+                    return Err(malformed(
+                        "bundle.json.focus.hole",
+                        "the round has not begun that hole",
+                    ));
+                }
+                Ok(Self::Round(bundle))
+            }
+            _ => Err(malformed(
+                "bundle.json.kind",
+                "expected stroke, hole or round",
+            )),
         }
     }
 }
@@ -157,6 +187,43 @@ pub fn trace_ruling(hole: &Hole, trace: &mut Trace) {
             "strokes",
             Source::Computed,
         );
+    }
+}
+
+impl Round {
+    /// Capture the round's record, focused on stroke `stroke` of hole `hole`, or on the hole in
+    /// play's last stroke when `hole` is None.
+    pub fn bundle(
+        &self,
+        note: impl Into<String>,
+        hole: Option<i64>,
+        stroke: usize,
+    ) -> Result<Bundle, Refusal> {
+        let record = self.record()?;
+        let hole = hole.or_else(|| record.holes.last().map(|hole| hole.number));
+        let time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let mut manifest = BundleManifest::new(
+            BundleCourse {
+                id: record.course_id.clone(),
+                revision: record.course_revision.clone(),
+                extra: Default::default(),
+            },
+            BundleFocus {
+                hole,
+                stroke,
+                extra: Default::default(),
+            },
+            time,
+            note.into(),
+        );
+        manifest.extra.insert("kind".into(), Value::from("round"));
+        Ok(Bundle {
+            manifest,
+            record: record.to_bytes()?,
+        })
     }
 }
 

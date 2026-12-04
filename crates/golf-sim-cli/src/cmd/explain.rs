@@ -34,6 +34,20 @@ pub fn run(command: Command) -> Outcome {
                 let (record, course) = replay::load_hole(&bundle, explicit)?;
                 replay::explain_hole(record, course, stroke)?
             }
+            ReproBundle::Round(bundle) => {
+                let focus = &bundle.manifest.focus;
+                let stroke = args
+                    .stroke
+                    .or(Some(focus.stroke).filter(|&stroke| stroke != 0))
+                    .ok_or("this bundle focuses on no stroke: supply --stroke N")?;
+                let (record, course, round) = replay::round_hole(
+                    &bundle.record,
+                    args.hole.or(focus.hole),
+                    explicit,
+                    args.day.as_deref(),
+                )?;
+                replay::explain_hole_in(record, course, round, stroke)?
+            }
             ReproBundle::Earlier(bundle) => return Err(replay::earlier(bundle)),
         }
     } else {

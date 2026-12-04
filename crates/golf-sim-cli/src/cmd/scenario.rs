@@ -358,7 +358,9 @@ fn from_repro(bundle: &Path, explicit: Option<&Path>, out: &mut impl Write) -> O
     let bundle = match ReproBundle::read(bundle)? {
         ReproBundle::Hole(bundle) => bundle,
         ReproBundle::Earlier(bundle) => return Err(replay::earlier(bundle)),
-        ReproBundle::Stroke(_) => return Err("a scenario needs a hole bundle".into()),
+        ReproBundle::Stroke(_) | ReproBundle::Round(_) => {
+            return Err("a scenario needs a hole bundle".into());
+        }
     };
     let record = bundle.hole_record()?;
     let course_path =

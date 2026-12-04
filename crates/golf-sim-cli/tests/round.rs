@@ -1,5 +1,5 @@
-//! `golf replay` and `golf explain` read a round record, and a hole record of a round, on the
-//! round's exported day.
+//! `golf replay` and `golf explain` read a round record, a round bundle, and a hole record of a
+//! round, on the round's exported day.
 
 use std::{
     fs,
@@ -82,5 +82,18 @@ fn a_round_record_replays_and_explains_on_its_day() {
         "{}",
         text(&output.stdout)
     );
+
+    let bundle = dir.join("bundle");
+    caddie_round()
+        .bundle("a round", Some(2), 1)
+        .unwrap()
+        .write(&bundle)
+        .unwrap();
+    let output = golf(&[replay, &bundle, day, &days, at, &course]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "All 3 holes replayed bit for bit.\n");
+    let output = golf(&[explain, &bundle, day, &days, at, &course]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("\"phases\""));
     fs::remove_dir_all(&dir).unwrap();
 }

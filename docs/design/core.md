@@ -189,7 +189,7 @@ A repro bundle is a folder that one command replays:
 | `traces.json` | Optional. The stroke traces of the last strokes, as below. |
 | `log.jsonl` | Optional. The log's tail, one JSON event per line. |
 
-A failing scenario and a failing `golf batch` play each save a bundle under `repros/`. `golf replay` and `golf explain` find the course by `--course <dir>` or in the folders of `GOLF_COURSES`, and refuse a course whose revision differs from the bundle's. A game's playtest feedback is the same format with more files, such as a screenshot and the camera and settings, which the core ignores. `golf replay <bundle>` replays to the focus. `golf explain <bundle> --stroke N` explains a stroke. `golf scenario from-repro <bundle>` writes a scenario that expects the bundle's results, so a fixed bug becomes a regression test with one command.
+A failing scenario and a failing `golf batch` play each save a bundle under `repros/`. `golf replay` and `golf explain` find the course by `--course <dir>` or in the folders of `GOLF_COURSES`, and refuse a course whose revision differs from the bundle's. A game's playtest feedback is the same format with more files, such as a screenshot and the camera and settings, which the core ignores. `golf replay <bundle>` replays to the focus. `golf explain <bundle> --stroke N` explains a stroke. A round bundle holds a round record and focuses on a stroke of one of its holes; it replays and explains on its day, given with `--day`. `golf scenario from-repro <bundle>` writes a scenario that expects the bundle's results, so a fixed bug becomes a regression test with one command.
 
 ### Stroke traces
 

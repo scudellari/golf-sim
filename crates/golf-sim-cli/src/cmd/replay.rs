@@ -105,6 +105,9 @@ pub fn run(command: Command) -> Outcome {
             let (record, course) = load_hole(&bundle, args.course.as_deref())?;
             replay_hole(record, course, &bundle.record, focus, true)
         }
+        ReproBundle::Round(bundle) => {
+            replay_round(&bundle.record, args.course.as_deref(), args.day.as_deref())
+        }
         ReproBundle::Earlier(bundle) => Err(earlier(bundle)),
     }
 }
