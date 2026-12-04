@@ -35,6 +35,8 @@ When `Cargo.lock` changes, run `just vendor` again.
 
 Extra validation data and reference cases can be supplied through `GOLF_SIM_LOCAL_DATA` or `testdata/local/`, each with its own ledger (`validation/targets/LICENCES.toml` and `fixtures/LICENCES.toml`), and are skipped when absent.
 
+A local data root can also hold `courses/`, one folder for each course bundle that its cases name. A check without `--course-dir` reads those bundles and the workspace's `testdata/courses`, wherever it runs from.
+
 Set `GOLF_SIM_LOCAL_DATA=` to run in public mode. For validation output from passing tests, use `cargo test --workspace --offline -- --nocapture`. See the [calibration guide](calibration/README.md).
 
 ## The determinism rules

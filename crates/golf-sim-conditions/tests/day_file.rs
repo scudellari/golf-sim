@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, env, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use golf_sim_base::{
     Real, Vec3, corpus, local_data,
@@ -45,13 +45,10 @@ fn first_day() -> (Variant, RoundPlan) {
         .unwrap()
 }
 
-/// The course bundles a test can open: the test course, and the folders named in COURSE_DIRS
-/// (separated by colons), where a consumer keeps its real courses' bundles.
+/// The course bundles a test can open: the test course, and the local data root's courses.
 fn courses() -> BTreeMap<String, Arc<Course>> {
     let mut roots = vec![local_data::workspace_testdata().join("courses")];
-    if let Some(dirs) = env::var_os("COURSE_DIRS") {
-        roots.extend(env::split_paths(&dirs));
-    }
+    roots.extend(local_data::courses().unwrap());
     let mut out = BTreeMap::new();
     for root in roots {
         for entry in std::fs::read_dir(&root).unwrap().flatten() {

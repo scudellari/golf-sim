@@ -10,7 +10,7 @@ use std::{
 };
 
 use golf_sim_base::{
-    corpus,
+    container, corpus,
     digest::{object, sha256_hex},
     local_data,
     variant::{self, Array, Components, FloatWidth, Variant},
@@ -1220,6 +1220,84 @@ fn golf_resolves_course_id_and_revision_from_explicit_directories() {
             fs::remove_dir_all(parent.join(unreadable_sibling.unwrap())).unwrap();
         }
     }
+}
+
+/// Writes the test course into `dir` as a bundle of another course id, and returns its revision.
+fn write_renamed_test_course(dir: &Path, id: &str) -> String {
+    let source = workspace().join("testdata/courses/test-course");
+    let manifest = container::Manifest::read(&source).unwrap();
+    let Variant::Dict(mut payload) =
+        variant::decode(&manifest.read_payload(&source).unwrap()).unwrap()
+    else {
+        panic!("expected a course dictionary");
+    };
+    let Some(Variant::Dict(course)) = payload.get_mut("course") else {
+        panic!("expected the course's own fields");
+    };
+    *course.get_mut("id").unwrap() = id.into();
+    let bytes = variant::encode(&Variant::Dict(payload)).unwrap();
+    let compressed = container::encode(&bytes, 1 << 20).unwrap();
+    fs::write(dir.join("course.payload"), &compressed).unwrap();
+    let revision = sha256_hex(&bytes);
+    let manifest = serde_json::json!({
+        "format": "links-lab-course",
+        "format_version": 1,
+        "bake_version": manifest.bake_version,
+        "course_id": id,
+        "course_revision": revision,
+        "files": [{"path": "course.payload", "sha256": sha256_hex(&compressed)}],
+    });
+    fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+    revision
+}
+
+#[test]
+fn golf_reads_the_local_data_roots_courses_from_any_working_directory() {
+    let work = TempDir::new();
+    let local = work.0.join("local");
+    let bundle = local.join("courses/a-bundle");
+    fs::create_dir_all(&bundle).unwrap();
+    let revision = write_renamed_test_course(&bundle, "local-course");
+    let Variant::Dict(mut header) =
+        corpus::read_with_local(&workspace().join("testdata/course/grids/fixture.bin"), None)
+            .unwrap()
+    else {
+        panic!("expected fixture header");
+    };
+    let Some(Variant::Array(cases)) = header.get_mut("cases") else {
+        panic!("expected fixture cases");
+    };
+    cases.items.truncate(1);
+    let Some(Variant::Dict(oracle)) = header.get_mut("oracle") else {
+        panic!("expected oracle header");
+    };
+    let Some(Variant::Dict(course)) = oracle.get_mut("course") else {
+        panic!("expected course identity");
+    };
+    *course.get_mut("id").unwrap() = "local-course".into();
+    *course.get_mut("revision").unwrap() = revision.as_str().into();
+    let path = work.0.join("a-course.bin");
+    write_fixture(&path, &Variant::Dict(header));
+
+    let check = |root: &Path| {
+        Command::new(golf_binary())
+            .env("GOLF_SIM_LOCAL_DATA", root)
+            .current_dir(&work.0)
+            .args(["corpus", "check"])
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let output = check(&local);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("checked 1 case"));
+    let output = check(Path::new(""));
+    assert_eq!(output.status.code(), Some(1));
+    let error = text(&output.stderr);
+    assert!(
+        error.contains("course \"local-course\"") && error.contains("was not found"),
+        "{error}"
+    );
 }
 
 #[test]

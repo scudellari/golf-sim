@@ -23,6 +23,23 @@ fn testdata() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
 }
 
+fn public_case_ids(path: &Path) -> std::collections::BTreeSet<String> {
+    let Variant::Dict(header) = golf_sim_base::corpus::read_with_local(path, None).unwrap() else {
+        panic!("expected a fixture dictionary");
+    };
+    let Some(Variant::Array(cases)) = header.get("cases") else {
+        panic!("expected fixture cases");
+    };
+    cases
+        .items
+        .iter()
+        .filter_map(|case| match case {
+            Variant::Dict(case) => case.get("id").and_then(Variant::as_str).map(str::to_owned),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn matches_world_fixture() {
     let path = testdata().join("world/constant/fixture.bin");
@@ -30,28 +47,33 @@ fn matches_world_fixture() {
     let case_count = fixture.cases().len();
     let report = fixture.check().unwrap();
     print!("{report}");
-    // A reference test's own ground sampler, which a world cannot hold.
-    let refused: Vec<_> = report
-        .refused
-        .iter()
-        .map(|refusal| {
-            (
-                refusal.id.rsplit_once('/').unwrap().0,
-                refusal.reason.as_str(),
-            )
-        })
-        .collect();
-    let sampler = "unsupported ground sampler \"test_sampler\"";
+    // A reference test's own sampler, which a world cannot hold. The public cases refuse exactly
+    // these two; local cases may refuse more, but only for their test's own sampler.
+    let public = public_case_ids(&path);
+    let ground = "unsupported ground sampler \"test_sampler\"";
+    let air = "unsupported air sampler \"test_sampler\"";
+    let mut public_refused = Vec::new();
+    for refusal in &report.refused {
+        let reason = refusal.reason.as_str();
+        assert!(
+            reason == ground || reason == air,
+            "{}: {reason}",
+            refusal.id
+        );
+        if public.contains(&refusal.id) {
+            public_refused.push((refusal.id.rsplit_once('/').unwrap().0, reason));
+        }
+    }
     assert_eq!(
-        refused,
+        public_refused,
         [
             (
                 "suite/test_sand_and_short_rough/test_a_splash_gets_out_when_every_face_is_too_steep_for_stock/world.address_lie",
-                sampler
+                ground
             ),
             (
                 "suite/test_sand_and_short_rough/test_the_caddies_splash_clears_the_face_it_faces/world.address_lie",
-                sampler
+                ground
             ),
         ]
     );

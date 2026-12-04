@@ -39,6 +39,7 @@ use std::{
 use golf_sim_base::{
     corpus,
     digest::sha256_hex,
+    local_data,
     variant::{Dict, Variant},
 };
 
@@ -197,14 +198,11 @@ impl FixtureRun {
             .into());
         }
         let testdata = testdata_for(path);
-        let mut roots = course_dirs.to_vec();
-        if roots.is_empty() {
-            roots.push(testdata.join("courses"));
-            let local_courses = PathBuf::from("testdata/courses");
-            if !roots.contains(&local_courses) {
-                roots.push(local_courses);
-            }
-        }
+        let roots = if course_dirs.is_empty() {
+            default_course_roots(&testdata)
+        } else {
+            course_dirs.to_vec()
+        };
         let header_course = child(&header, "oracle")
             .and_then(|oracle| child(oracle, "course"))
             .cloned();
@@ -986,6 +984,27 @@ fn course_identity(case: &Dict) -> Option<&Dict> {
 
 fn child<'a>(dict: &'a Dict, name: &str) -> Option<&'a Dict> {
     dict.get(name).and_then(Variant::as_dict)
+}
+
+/// The course folders a check reads when it is given none: the fixture's testdata, the
+/// workspace's, and the `courses` folder of the local data root, each once and only if it exists.
+/// None of them depends on the working directory.
+fn default_course_roots(testdata: &Path) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for root in [
+        Some(testdata.join("courses")),
+        Some(local_data::workspace_testdata().join("courses")),
+        local_data::courses().ok().flatten(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|root| root.canonicalize().ok())
+    {
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
 }
 
 fn testdata_for(path: &Path) -> PathBuf {
