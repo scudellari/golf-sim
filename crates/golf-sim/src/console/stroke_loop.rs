@@ -316,8 +316,8 @@ impl StrokeLoop {
     fn preview_to(&self, target: Vec3, world: &impl AddressWorld) -> Option<Preview> {
         world.level().has_caddie().then(|| {
             let input = world.input(&self.address);
-            world.read(self.address.situation.clock_s, |world| {
-                stroke::preview(&input, world, Some(target), None)
+            world.read(self.address.situation.clock_s, |at_clock| {
+                stroke::preview(&input, at_clock, Some(target), None)
             })
         })
     }

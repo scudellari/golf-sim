@@ -208,8 +208,8 @@ impl StrokeLoop {
     /// address.
     fn hud(&self, now_usec: i64, world: &impl AddressWorld) -> HudView {
         let mode = world.level();
-        world.read(self.address.situation.clock_s, |world| {
-            self.hud_in(now_usec, mode, world)
+        world.read(self.address.situation.clock_s, |at_clock| {
+            self.hud_in(now_usec, mode, at_clock)
         })
     }
 

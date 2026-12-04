@@ -383,3 +383,36 @@ fn a_seeded_drop_continues_from_the_given_rest() {
         "the ball is played from the seeded rest"
     );
 }
+
+#[test]
+fn a_ball_played_again_at_a_later_clock_waits_for_its_own_preview() {
+    let mut console = console(Mode::Easy);
+    console.defer_previews(true);
+    console.advance(1_000_000).unwrap();
+    console.finish_preview(PreviewJob::Preview);
+    assert!(console.view(1_000_000).stroke.hud.nominal_carry_m.is_some());
+    console
+        .handle(Command::new(1_000_000, Input::AimTurn(-0.8)))
+        .unwrap();
+    console.advance(1_200_000).unwrap();
+    console.finish_preview(PreviewJob::Preview);
+    let tee = console.view(1_200_000).stroke.ball_position;
+    press(&mut console, 1_300_000);
+    let meter = console.view(1_300_000).stroke.meter.unwrap();
+    let top = 1_300_000 + (meter.target_power / meter.meter_rate_per_s * 1e6).round() as i64;
+    press(&mut console, top);
+    let ring = console.view(top).stroke.meter.unwrap().ring_s;
+    let impact = top + (ring * 1e6).round() as i64;
+    press(&mut console, impact);
+    let now = impact + 20_000;
+    console.handle(Command::new(now, Input::Skip)).unwrap();
+    assert_eq!(console.hole().prompt().kind, PromptKind::MaybeLost);
+    console.handle(Command::new(now, Input::GoForward)).unwrap();
+    let again = console.view(now);
+    assert_eq!(again.stroke.phase, Phase::Address);
+    assert_eq!(again.stroke.ball_position, tee);
+    assert_eq!(
+        again.stroke.hud.nominal_carry_m, None,
+        "the stroke moved the clock, so the preview of the old world is gone"
+    );
+}
