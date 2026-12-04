@@ -1,4 +1,4 @@
-//! Play and reproduce a single hole on a constant day.
+//! Play and reproduce a single hole, on a constant day or on a generated round's day.
 
 pub mod advice;
 mod apply;
@@ -14,7 +14,15 @@ use golf_sim_base::{
     ClubId, Error, PromptKind, Real, Vec3,
     trace::{NoProbe, Trace},
 };
-use golf_sim_conditions::{lies::BallLie, world::World};
+use golf_sim_conditions::{
+    analysis::value::CourseAnalysis,
+    grounds::CourseGround,
+    lies::BallLie,
+    moment::RoundDay,
+    plan::RoundPlan,
+    wear::{Wear, WearMark},
+    world::World,
+};
 use golf_sim_course::course::Course;
 use golf_sim_rules::{rulings::HoleRules, transitions};
 use golf_sim_stroke::{
@@ -46,6 +54,9 @@ pub struct Step {
 #[derive(Clone, Debug)]
 pub struct Hole {
     course: Arc<Course>,
+    /// The generated round the hole is played in, with the wear as it stands. None on a
+    /// constant day.
+    round: Option<InRound>,
     record: HoleRecord,
     rules: HoleRules,
     clock_s: Real,
@@ -65,6 +76,65 @@ pub struct Hole {
     terms: PlanTerms,
     /// The club and setup the stock carry was last read for.
     stock: StockRead,
+}
+
+/// A generated round as a hole plays it: the plan and analysis it was generated on, and the
+/// round's wear with the marks of the hole's strokes so far.
+#[derive(Clone, Debug)]
+pub struct InRound {
+    plan: Arc<RoundPlan>,
+    analysis: Arc<CourseAnalysis>,
+    wear: Wear,
+}
+
+impl InRound {
+    pub fn new(plan: Arc<RoundPlan>, analysis: Arc<CourseAnalysis>) -> Self {
+        let wear = plan.round().wear.clone();
+        Self {
+            plan,
+            analysis,
+            wear,
+        }
+    }
+
+    pub fn plan(&self) -> &RoundPlan {
+        &self.plan
+    }
+
+    pub fn wear(&self) -> &Wear {
+        &self.wear
+    }
+
+    /// Refuses a round other than the one `setup` names, or one that does not fit `course`.
+    fn check(&self, setup: &HoleSetup, course: &Course) -> Result<(), Refusal> {
+        let Some(terms) = &setup.round else {
+            return Err(Refusal::Round("is not named by the hole's setup".into()));
+        };
+        if terms.request != self.plan.request()
+            || terms.generator != self.plan.identity().generator_version
+        {
+            return Err(Refusal::Round(format!(
+                "is round {} of generator {}, and the setup names round {} of generator {}",
+                self.plan.fingerprint(),
+                self.plan.identity().generator_version,
+                terms.request.fingerprint,
+                terms.generator
+            )));
+        }
+        let ground = CourseGround::new(course, 0.5, 0.3, 0.0);
+        RoundDay::new(&self.plan, &ground, &self.analysis)
+            .map(|_| ())
+            .map_err(|error| Refusal::Round(error.to_string()))?;
+        if self.plan.tee_position(setup.hole, &setup.tee_id).is_none()
+            || self.plan.pin(setup.hole).is_none()
+        {
+            return Err(Refusal::Round(format!(
+                "has no marker for tee {} or no pin on hole {}",
+                setup.tee_id, setup.hole
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// The club the reference's golfer holds before the first stroke.
@@ -108,25 +178,56 @@ fn same_point(a: Vec3, b: Vec3) -> bool {
 
 impl Hole {
     pub fn start(course: Arc<Course>, setup: HoleSetup) -> Result<Self, Refusal> {
+        Self::start_in(course, setup, None)
+    }
+
+    /// Starts a hole whose setup names a generated round in that round, or a constant hole when
+    /// `round` is None.
+    pub fn start_in(
+        course: Arc<Course>,
+        setup: HoleSetup,
+        round: Option<InRound>,
+    ) -> Result<Self, Refusal> {
         Self::from_header(
             course,
             HoleRecord::begin(setup, HoleRecord::agent_driver("library")),
+            round,
         )
     }
 
     /// Reproduce each entry in order, refusing at the first difference.
     pub fn resume(course: Arc<Course>, bytes: &[u8]) -> Result<Self, Refusal> {
+        Self::resume_in(course, bytes, None)
+    }
+
+    /// Reproduces a record whose setup names a generated round in that round.
+    pub fn resume_in(
+        course: Arc<Course>,
+        bytes: &[u8],
+        round: Option<InRound>,
+    ) -> Result<Self, Refusal> {
         let mut record = HoleRecord::from_bytes(bytes)?;
         let entries = std::mem::take(&mut record.entries);
-        let mut hole = Self::from_header(course, record)?;
+        let mut hole = Self::from_header(course, record, round)?;
         for entry in entries {
             hole.apply(entry, Commit::Replay)?;
         }
         Ok(hole)
     }
 
-    fn from_header(course: Arc<Course>, record: HoleRecord) -> Result<Self, Refusal> {
+    fn from_header(
+        course: Arc<Course>,
+        record: HoleRecord,
+        round: Option<InRound>,
+    ) -> Result<Self, Refusal> {
         record.check_course(&course)?;
+        match &round {
+            Some(round) => round.check(&record.setup, &course)?,
+            None if record.setup.round.is_some() => {
+                return Err(Refusal::Round("was not supplied".into()));
+            }
+            None => {}
+        }
         let setup = &record.setup;
         let clock_s = setup.tee_time_s;
         if !clock_s.is_finite() {
@@ -136,13 +237,16 @@ impl Hole {
             }
             .into());
         }
-        let tee = setup.tee(&course).expect("checked tee");
-        let world = setup.world(&course, clock_s).expect("checked course");
-        let ball_lie = world.settle(tee.position, setup.seed.derive("tee"), &mut NoProbe);
+        let ball_lie = world_for(&course, setup, round.as_ref(), clock_s).settle(
+            tee_position(&course, setup, round.as_ref()),
+            setup.seed.derive("tee"),
+            &mut NoProbe,
+        );
         let mode = setup.settings.info_mode;
         let rules = transitions::start_hole(ball_lie.spot).rules;
         let mut hole = Self {
             course,
+            round,
             record,
             rules,
             clock_s,
@@ -430,6 +534,7 @@ impl Hole {
     fn untraced(&self) -> Self {
         Self {
             course: self.course.clone(),
+            round: self.round.clone(),
             record: self.record.clone(),
             rules: self.rules.clone(),
             clock_s: self.clock_s,
@@ -481,9 +586,64 @@ impl Hole {
     }
 
     pub(crate) fn world_at(&self, clock_s: Real) -> World<'_> {
-        self.record
-            .setup
-            .world(&self.course, clock_s)
-            .expect("checked course")
+        world_for(
+            &self.course,
+            &self.record.setup,
+            self.round.as_ref(),
+            clock_s,
+        )
     }
+
+    /// Where the ball is teed: the round's marker on the tee's pad, or the tee's own point on a
+    /// constant day.
+    pub(crate) fn tee_position(&self) -> Vec3 {
+        tee_position(&self.course, &self.record.setup, self.round.as_ref())
+    }
+
+    /// The generated round the hole is played in, with its wear as it stands.
+    pub fn round(&self) -> Option<&InRound> {
+        self.round.as_ref()
+    }
+
+    /// The round with the marks of a stroke in its wear, or None on a constant day.
+    pub(crate) fn marked(&self, marks: &[WearMark]) -> Option<InRound> {
+        self.round.as_ref().map(|round| InRound {
+            wear: round.wear.with_marks(marks, self.record.setup.hole),
+            ..round.clone()
+        })
+    }
+
+    /// The world at `clock_s` in `round`, which is this hole's round with other wear.
+    pub(crate) fn world_in<'a>(&'a self, clock_s: Real, round: Option<&'a InRound>) -> World<'a> {
+        world_for(&self.course, &self.record.setup, round, clock_s)
+    }
+
+    /// Adds the marks a committed stroke left to the round's wear.
+    pub(crate) fn wear_marks(&mut self, marks: &[WearMark]) {
+        if let Some(round) = self.marked(marks) {
+            self.round = Some(round);
+        }
+    }
+}
+
+/// The world of `setup`'s hole at round clock `clock_s`: a moment of its generated round with the
+/// wear as it stands, or its constant day. The setup and round were checked against the course.
+fn world_for<'a>(
+    course: &'a Course,
+    setup: &HoleSetup,
+    round: Option<&'a InRound>,
+    clock_s: Real,
+) -> World<'a> {
+    let Some(round) = round else {
+        return setup.world(course, clock_s).expect("checked course");
+    };
+    let ground = CourseGround::new(course, 0.5, 0.3, 0.0);
+    let day = RoundDay::new(&round.plan, &ground, &round.analysis).expect("checked round");
+    World::at(&day, setup.hole, clock_s, Some(round.wear.clone()))
+}
+
+fn tee_position(course: &Course, setup: &HoleSetup, round: Option<&InRound>) -> Vec3 {
+    round
+        .and_then(|round| round.plan.tee_position(setup.hole, &setup.tee_id))
+        .unwrap_or_else(|| setup.tee(course).expect("checked tee").position)
 }

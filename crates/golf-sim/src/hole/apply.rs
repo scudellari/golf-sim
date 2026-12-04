@@ -284,6 +284,7 @@ impl Hole {
         entry.facts.clock_s = clock_s;
         entry.facts.rest = rest;
         entry.facts.lie = lie;
+        self.wear_marks(&result.outcome.marks);
         self.clock_s = clock_s;
         self.attempt += 1;
         self.read_stock(entry.facts.club_id, entry.facts.address.clone());
@@ -340,9 +341,11 @@ impl Hole {
                 ..result.outcome.clone()
             })
         });
-        // The constant day has no wear overlay. Marks accompany the result for a generated day.
+        // A generated day's next world has the stroke's marks in its wear. A constant day has no
+        // wear.
         let clock_s = self.clock_s + CLOCK_STEP_S;
-        let next = self.world_at(clock_s);
+        let marked = self.marked(&result.outcome.marks);
+        let next = self.world_in(clock_s, marked.as_ref());
         let lie = next.settle(
             outcome.rest,
             input.delivery.attempt_seed.derive("sit"),

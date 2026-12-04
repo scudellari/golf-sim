@@ -7,7 +7,9 @@ use golf_sim_base::{
     num::{deg_to_rad, lerpf},
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
-use golf_sim_conditions::{grounds::CourseGround, world::World};
+use golf_sim_conditions::{
+    grounds::CourseGround, plan::RoundPlan, request::RoundRequest, world::World,
+};
 use golf_sim_course::course::{Course, Cup, Tee};
 use golf_sim_physics::{plane::ConstantAir, samplers::AirSample};
 use golf_sim_stroke::{
@@ -523,9 +525,50 @@ pub struct HoleSetup {
     pub moisture: Real,
     pub green_speed_m: Real,
     pub settings: PlaySettings,
+    /// The generated round the hole is played in. None plays the constant conditions above.
+    pub round: Option<RoundTerms>,
+}
+
+/// What a hole's generated round is: the request that gives its day, with the fingerprint of the
+/// round it gave, and the generator version that made it. A record stores both, and the same
+/// request, generator and course give the round again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoundTerms {
+    pub request: RoundRequest,
+    pub generator: String,
 }
 
 impl HoleSetup {
+    /// A hole of a generated round: from `tee_id` to the round's pin, at the round's tee time, in
+    /// the round's weather and on its ground. The round's seed is the hole's seed. The constant
+    /// conditions keep their defaults, which a round's hole does not read.
+    pub fn in_round(course: &Course, plan: &RoundPlan, hole: i64, tee_id: &str) -> Self {
+        let request = plan.request();
+        let pin = plan.pin(hole);
+        Self {
+            course_id: course.data().id.clone(),
+            course_revision: course.revision().into(),
+            hole,
+            tee_id: tee_id.into(),
+            pin_zone: pin.map_or_else(String::new, |pin| pin.zone_id.clone()),
+            cup_id: pin.map_or_else(String::new, |pin| pin.cup_id.clone()),
+            seed: Seed(request.seed),
+            wind_mps: Vec3::ZERO,
+            tee_time_s: plan.round().calendar.tee_time_s,
+            temperature_c: 15.0,
+            pressure_pa: 101_325.0,
+            humidity: 0.5,
+            firmness: 0.5,
+            moisture: 0.3,
+            green_speed_m: 3.05,
+            settings: PlaySettings::default(),
+            round: Some(RoundTerms {
+                request,
+                generator: plan.identity().generator_version.clone(),
+            }),
+        }
+    }
+
     pub fn standard(course: &Course, hole: i64, seed: Seed) -> Self {
         let data = course.data();
         let zones = course.hole(hole).map_or(&[][..], |hole| &hole.pin_zones);
@@ -552,6 +595,7 @@ impl HoleSetup {
             moisture: 0.3,
             green_speed_m: 3.05,
             settings: PlaySettings::default(),
+            round: None,
         };
         for month in &data.climate.monthly {
             if month.month.is_some_and(|number| number as i64 == 7) {
@@ -615,7 +659,7 @@ impl HoleSetup {
 
     /// The setup dictionary in the record. Its enclosing record stores the revision and settings.
     pub fn to_dict(&self) -> Dict {
-        dictionary([
+        let mut fields = vec![
             ("course_id", self.course_id.as_str().into()),
             ("hole", self.hole.into()),
             ("tee_id", self.tee_id.as_str().into()),
@@ -630,7 +674,12 @@ impl HoleSetup {
             ("firmness", self.firmness.into()),
             ("moisture", self.moisture.into()),
             ("green_speed_m", self.green_speed_m.into()),
-        ])
+        ];
+        if let Some(round) = &self.round {
+            fields.push(("round", round.request.to_variant()));
+            fields.push(("generator", round.generator.as_str().into()));
+        }
+        dictionary(fields)
     }
 
     pub fn from_dict(
@@ -656,6 +705,13 @@ impl HoleSetup {
             moisture: fields.real("moisture")?,
             green_speed_m: fields.real("green_speed_m")?,
             settings,
+            round: match dict.get("round") {
+                None => None,
+                Some(request) => Some(RoundTerms {
+                    request: RoundRequest::from_variant(request, "setup.round")?,
+                    generator: fields.string("generator")?.into(),
+                }),
+            },
         })
     }
 }

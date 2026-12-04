@@ -54,6 +54,8 @@ pub enum Refusal {
         recorded: String,
         supplied: String,
     },
+    /// The hole's generated round is not the one supplied, or does not fit the course.
+    Round(String),
     Invalid(Error),
 }
 
@@ -82,6 +84,7 @@ impl fmt::Display for Refusal {
                     "the record needs course revision {recorded}, and this course is {supplied}"
                 )
             }
+            Self::Round(why) => write!(f, "the hole's round {why}"),
             Self::Invalid(error) => error.fmt(f),
         }
     }

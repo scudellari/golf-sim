@@ -96,7 +96,7 @@ impl Hole {
         let ball = self.ball_lie;
         let tee = self.record.setup.tee(&self.course).expect("checked tee");
         let to_cup = flat(cup - ball.spot);
-        let direction = if ball.is_teed() && (ball.spot - tee.position).length() < 5.0 {
+        let direction = if ball.is_teed() && (ball.spot - self.tee_position()).length() < 5.0 {
             flat(tee.aim)
         } else if to_cup.length() > REACH_M {
             play_line_aim(&tee.play_line, ball.spot).unwrap_or(to_cup)
