@@ -394,6 +394,10 @@ Each pass module gives its table row (`pass()`): its id, whether it runs once or
 
 The course analysis reads each tile's ground as a height grid and works out its slope, where water flows by priority flood, how much ground drains through each node, the wetness index, the closed low spots, and the share of the wind that reaches each node from 16 directions. Its rasters keep the single-precision values the reference stores, through `variant::single`, so a flood whose keys tie, a sort of equal depths, or a threshold reads the same numbers. The heap gives equal keys up in node order. `generator/terrain` works out each tile again from the grids the reference analysed and holds every raster, flow direction and low spot to it exactly.
 
+### The course analysis
+
+`analysis::builder::build` makes a course's analysis: for each terrain tile its hole, its material areas, the terrain layers, its low spots with their points, material and distance from the play line, and up to eight seeps; the landing zones a typical player from each tee reaches, with the fairway in each; and a green surface for each hole. The builder reads each tile's ground through `Grid::from` and forms its rectangles, points and plan distances in single precision, as the reference's vectors do. `analysis::greens` takes each green's slope and each authored cup's steepest grade, and finds the fastest green speed at which a cup holds by bisection over test putts rolled through golf-sim's physics. `generator/terrain` also holds the grids and tree cover the builder reads to the reference's: their rectangles and cells exactly, and their heights to one single-precision step, since a height is the course's. `generator/analysis` builds each course's analysis again and holds it to the reference's. A green's slope comes from the course, which golf-sim blends in double precision, so it is held to the course's 8 single-precision steps. Every recorded cup holds at the fastest speed searched, so the bisection is not yet reached by the data.
+
 ## Build and release
 
 ### Building

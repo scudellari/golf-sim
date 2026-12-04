@@ -408,10 +408,15 @@ abs = 0.0
 rel = 0.0
 discrete_share = 0.0
 
+# The terrain analysis runs on the reference's own grids, so it matches exactly. The grids the
+# builder reads from the course match in their rectangle, cells and tree cover exactly. A height
+# is the course's, which golf-sim blends in double precision and the reference in single, so a
+# few nodes of a real course lie one single-precision step away.
 ["generator/terrain"]
 abs = 0.0
 rel = 0.0
 discrete_share = 0.0
+fields = { "grids.flow.heights" = { f32_steps = 1 }, "grids.exposure.heights" = { f32_steps = 1 } }
 
 # The calendar, weather pattern, history and timeline run on the reference's own streams and
 # layers. What remains is the maths library: the reference's pow, log and Gaussian draws differ
@@ -444,6 +449,17 @@ fields = { "writes.ground_under_repair[*].centre" = { f32_steps = 8 }, "writes.g
 abs = 0.0
 rel = 0.0
 discrete_share = 0.0
+
+# The analysis built again from its course. A green's slope is the course's, which the reference
+# sums in single-precision vectors and golf-sim in double, so it is held as the course layer holds
+# the ground. The wetness of a node takes the log of a slope from those heights, so the one-step
+# height differences of a real course move it by up to 7e-6 relative; it keeps the analysis's own
+# 1e-4. The test putts give each cup's holding speed exactly.
+["generator/analysis"]
+abs = 0.0
+rel = 0.0
+discrete_share = 0.0
+fields = { "greens[*].slope.values" = { f32_steps = 8 }, "greens[*].cups[*].grade" = { f32_steps = 8 }, "areas[*].wetness.values" = { rel = 1e-4 } }
 
 [analysis]
 abs = 0.0

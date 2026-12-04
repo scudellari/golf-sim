@@ -22,6 +22,7 @@ use golf_sim_base::{
 };
 use golf_sim_conditions::{
     analysis::{
+        builder,
         raster::Raster,
         terrain::{self, Grid},
         value::{CourseAnalysis, Stamps},
@@ -528,11 +529,71 @@ fn dict(entries: impl Iterator<Item = (String, i64)>) -> Variant {
 }
 
 /// `generator/terrain`: each tile's terrain analysis worked out again from the grids the
-/// reference analysed, and held to its rasters, flow directions and low spots.
-pub(super) fn terrain(header: &Dict) -> Vec<Projected> {
+/// reference analysed, and held to its rasters, flow directions and low spots. The builder reads
+/// the same grids and tree cover from the course, and they must be the recorded ones exactly.
+pub(super) fn terrain(run: &mut FixtureRun, header: &Dict) -> Vec<Projected> {
     rows(header)
-        .map(|case| terrain_pair(case).map(compared))
+        .map(|case| {
+            let course = as_dict(field(case, "course")?, "course")?;
+            let course = match run.open_course(&text(course, "id")?, &text(course, "revision")?) {
+                Ok(course) => course,
+                Err(outcome) => return Ok((Variant::Nil, *outcome)),
+            };
+            let tile =
+                usize::try_from(int(case, "tile")?).map_err(|_| "tile: expected a tile index")?;
+            if tile >= course.data().terrain_tiles.len() {
+                return Err(format!("tile {tile}: the course has no such terrain tile").into());
+            }
+            let (expected, actual) = terrain_pair(case)?;
+            let (grids_expected, grids_actual) =
+                grids_pair(case, &builder::tile_grids(&course, tile))?;
+            Ok(compared((
+                object([("grids", grids_expected), ("terrain", expected)]),
+                object([("grids", grids_actual), ("terrain", actual)]),
+            )))
+        })
         .collect()
+}
+
+/// The grids and cover the reference's builder analysed for a tile, and the ones golf-sim's
+/// builder reads from the course.
+fn grids_pair(case: &Dict, built: &builder::TileGrids) -> Result<(Variant, Variant)> {
+    let flow_in = as_dict(field(case, "flow")?, "flow")?;
+    let exposure_in = as_dict(field(case, "exposure")?, "exposure")?;
+    let Variant::Rect2i(inner) = field(exposure_in, "inner")? else {
+        return Err("exposure.inner: expected a Rect2i".into());
+    };
+    let projected = |flow: &Grid, exposure: &Grid, cover: Vec<Real>, inner: [i32; 4]| {
+        object([
+            ("flow", grid_variant(flow)),
+            ("exposure", grid_variant(exposure)),
+            ("cover", Variant::PackedFloat32Array(cover)),
+            ("inner", Variant::PackedInt32Array(inner.to_vec())),
+        ])
+    };
+    Ok((
+        projected(
+            &grid_of(as_dict(field(flow_in, "grid")?, "flow.grid")?)?,
+            &grid_of(as_dict(field(exposure_in, "grid")?, "exposure.grid")?)?,
+            reals(field(exposure_in, "cover")?, "exposure.cover")?,
+            *inner,
+        ),
+        projected(
+            &built.flow,
+            &built.exposure,
+            built.cover.clone(),
+            built.inner,
+        ),
+    ))
+}
+
+fn grid_variant(grid: &Grid) -> Variant {
+    object([
+        ("origin", grid.origin.write()),
+        ("cell_m", grid.cell_m.into()),
+        ("size", Variant::Vector2i(grid.size)),
+        ("heights", Variant::PackedFloat32Array(grid.heights.clone())),
+    ])
 }
 
 fn terrain_pair(case: &Dict) -> Result<(Variant, Variant)> {
@@ -971,9 +1032,10 @@ fn check_pair(
     ))
 }
 
-/// `generator/analysis`: each course's analysis bytes, decoded and encoded again to the same
-/// bytes, which decode to the same analysis. Building an analysis from its course and holding it to these is the builder's check.
-pub(super) fn analysis(header: &Dict) -> Vec<Projected> {
+/// `generator/analysis`: each course's analysis built again from its course and held to the
+/// reference's, field by field. The recorded bytes must also decode and encode again to the same
+/// bytes. The physics version in the stamps is golf-sim's own, so it is not compared.
+pub(super) fn analysis(run: &mut FixtureRun, header: &Dict) -> Vec<Projected> {
     rows(header)
         .map(|case| {
             let stamps = as_dict(field(case, "stamps")?, "stamps")?;
@@ -985,34 +1047,19 @@ pub(super) fn analysis(header: &Dict) -> Vec<Projected> {
                 version: text(stamps, "version")?,
                 sim_version: text(stamps, "sim_version")?,
             };
-            let decode = |bytes: &[u8]| {
-                CourseAnalysis::from_bytes(bytes, &expected)
-                    .map_err(|refusal| format!("{refusal:?}"))
+            let recorded = CourseAnalysis::from_bytes(bytes, &expected)
+                .map_err(|refusal| format!("{refusal:?}"))?;
+            if recorded.to_bytes()? != *bytes {
+                return Err("the recorded analysis does not encode again to its bytes".into());
+            }
+            let course = as_dict(field(case, "course")?, "course")?;
+            let course = match run.open_course(&text(course, "id")?, &text(course, "revision")?) {
+                Ok(course) => course,
+                Err(outcome) => return Ok((Variant::Nil, *outcome)),
             };
-            let decoded = decode(bytes)?;
-            let again = decoded.to_bytes()?;
-            let reread = decode(&again)?;
-            let projected = |bytes: Vec<u8>, analysis: &CourseAnalysis| {
-                object([
-                    ("bytes", Variant::PackedByteArray(bytes)),
-                    ("zone_count", analysis.zone_count().into()),
-                    ("most_wind_share", analysis.most_wind_share().into()),
-                    (
-                        "zone_shares",
-                        Variant::PackedFloat64Array(
-                            analysis
-                                .landing_zones
-                                .iter()
-                                .map(|zone| zone.share)
-                                .collect(),
-                        ),
-                    ),
-                ])
-            };
-            Ok(compared((
-                projected(bytes.clone(), &decoded),
-                projected(again, &reread),
-            )))
+            let mut built = builder::build(&course);
+            built.stamps.sim_version = recorded.stamps.sim_version.clone();
+            Ok(compared((recorded.to_variant(), built.to_variant())))
         })
         .collect()
 }

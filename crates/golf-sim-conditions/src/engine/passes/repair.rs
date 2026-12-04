@@ -5,7 +5,11 @@
 
 use std::cmp::Ordering;
 
-use golf_sim_base::{Real, Surface, Vec2, fm, geometry::is_point_in_polygon, variant::single};
+use golf_sim_base::{
+    Real, Surface, Vec2, fm,
+    geometry::is_point_in_polygon,
+    variant::{single, single_distance},
+};
 use golf_sim_course::course::Hole;
 
 use crate::{
@@ -239,9 +243,7 @@ fn clear_of_green(hole: &Hole, c: &Candidate) -> bool {
     let reach = c.radii.x.max(c.radii.y) + KEEP_OFF_GREEN_M;
     // The reference measures in single precision. Its polygon test does too, and golf-sim's
     // differs from it only for a centre within rounding of the green's edge.
-    let distance = |p: &Vec2| {
-        let (x, z) = (single(p.x - c.centre.x), single(p.y - c.centre.y));
-        single(fm::sqrt(single(single(x * x) + single(z * z))))
-    };
-    outline.iter().all(|p| distance(p) >= reach)
+    outline
+        .iter()
+        .all(|&p| single_distance(p, c.centre) >= reach)
 }

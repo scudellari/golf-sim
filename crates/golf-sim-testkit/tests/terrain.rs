@@ -88,7 +88,7 @@ fn a_flow_direction_that_is_not_the_reference_s_fails() {
     receiver[inner] += 1;
     let report = check(&fixture, "receiver").unwrap_err();
     assert!(
-        report.contains(&format!("output.receiver[{inner}]")),
+        report.contains(&format!("output.terrain.receiver[{inner}]")),
         "{report}"
     );
 }
@@ -111,5 +111,27 @@ fn a_wind_share_that_is_not_the_reference_s_fails() {
     };
     values[3] = (values[3] * 0.999).max(0.31);
     let report = check(&fixture, "open").unwrap_err();
-    assert!(report.contains("output.open[5].values[3]"), "{report}");
+    assert!(
+        report.contains("output.terrain.open[5].values[3]"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_grid_the_builder_reads_otherwise_fails() {
+    let mut fixture = public();
+    let Some(Variant::Dict(grid)) = flow_of(&mut fixture).get_mut("grid") else {
+        panic!("expected the flow grid");
+    };
+    let Some(Variant::PackedFloat32Array(heights)) = grid.get_mut("heights") else {
+        panic!("expected heights");
+    };
+    let at = heights.len() / 2;
+    // Two single-precision steps of the height: one step is the course's own rounding.
+    heights[at] = f64::from((heights[at] as f32).next_up().next_up());
+    let report = check(&fixture, "grid").unwrap_err();
+    assert!(
+        report.contains(&format!("output.grids.flow.heights[{at}]")),
+        "{report}"
+    );
 }

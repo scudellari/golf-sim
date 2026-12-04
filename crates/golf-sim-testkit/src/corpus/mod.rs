@@ -410,10 +410,10 @@ impl FixtureRun {
             Runner::WorldRound => (round::worlds(self, replay)?, None),
             Runner::RecordsRounds => (hole::rounds(self, replay)?, None),
             Runner::GeneratorEngine => (generator::engine(self, replay)?, None),
-            Runner::GeneratorTerrain => (generator::terrain(replay), None),
+            Runner::GeneratorTerrain => (generator::terrain(self, replay), None),
             Runner::GeneratorPasses => (generator::pass_runs(self, replay)?, None),
             Runner::GeneratorChecks => (generator::check_runs(self, replay)?, None),
-            Runner::GeneratorAnalysis => (generator::analysis(replay), None),
+            Runner::GeneratorAnalysis => (generator::analysis(self, replay), None),
             _ => return Err("runner uses unprojected output".into()),
         };
         let departures = if self.runner == Runner::RulesRelief {

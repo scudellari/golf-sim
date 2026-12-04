@@ -240,6 +240,17 @@ pub fn single(value: Real) -> Real {
     Real::from(value as f32)
 }
 
+/// The length of the vector (x, y) as a single-precision engine vector measures it: each square,
+/// the sum and the root rounded to single precision.
+pub fn single_length(x: Real, y: Real) -> Real {
+    single(crate::fm::sqrt(single(single(x * x) + single(y * y))))
+}
+
+/// The distance between two plan points as a single-precision engine vector measures it.
+pub fn single_distance(a: crate::Vec2, b: crate::Vec2) -> Real {
+    single_length(single(a.x - b.x), single(a.y - b.y))
+}
+
 /// The sine and cosine of `angle` taken in single precision, as the engine's vectors turn: the
 /// angle rounded to single precision, and each result the single-precision libm's.
 pub fn single_sin_cos(angle: Real) -> (Real, Real) {

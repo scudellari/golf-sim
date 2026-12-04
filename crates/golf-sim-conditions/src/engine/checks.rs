@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use golf_sim_base::{
     Real, Surface, Vec2, Vec3, fm,
     geometry::is_point_in_polygon,
-    variant::{single, single_text},
+    variant::{single, single_distance, single_text},
 };
 
 use crate::{
@@ -236,12 +236,6 @@ fn hour_of(hours: &[Hour], hour: i64) -> Option<&Hour> {
 /// A plan point as the earlier implementation prints a vector.
 fn point_text(p: Vec2) -> String {
     format!("({}, {})", single_text(p.x), single_text(p.y))
-}
-
-/// The distance between two plan points in single precision, as the engine's vectors measure it.
-fn single_distance(a: Vec2, b: Vec2) -> Real {
-    let (x, z) = (single(a.x - b.x), single(a.y - b.y));
-    single(fm::sqrt(single(single(x * x) + single(z * z))))
 }
 
 /// Bounds the wind the air sampler can give in the hour that starts at `hour`: the larger of the

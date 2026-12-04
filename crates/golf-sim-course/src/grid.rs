@@ -187,6 +187,11 @@ impl SurfaceGrid {
         Material(self.materials[self.nearest_node(p)])
     }
 
+    /// The material index of each node, row by row.
+    pub fn materials(&self) -> &[u8] {
+        &self.materials
+    }
+
     pub fn stand_at(&self, p: Vec2) -> Real {
         if self.stand.is_empty() {
             1.0
