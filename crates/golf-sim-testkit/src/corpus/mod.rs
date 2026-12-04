@@ -987,8 +987,8 @@ fn child<'a>(dict: &'a Dict, name: &str) -> Option<&'a Dict> {
 }
 
 /// The course folders a check reads when it is given none: the fixture's testdata, the
-/// workspace's, and the `courses` folder of the local data root, each once and only if it exists.
-/// None of them depends on the working directory.
+/// workspace's, and the `courses` folder of the local data root, each once. A folder that does
+/// not exist is left out; one that cannot be read stays, so the inventory names its error.
 fn default_course_roots(testdata: &Path) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     for root in [
@@ -998,8 +998,11 @@ fn default_course_roots(testdata: &Path) -> Vec<PathBuf> {
     ]
     .into_iter()
     .flatten()
-    .filter_map(|root| root.canonicalize().ok())
-    {
+    .filter_map(|root| match root.canonicalize() {
+        Ok(path) => Some(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some(root),
+    }) {
         if !roots.contains(&root) {
             roots.push(root);
         }

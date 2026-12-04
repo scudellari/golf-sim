@@ -330,7 +330,8 @@ fn the_round_info_matches_the_reference() {
         checked += 1;
     }
     println!("{checked} days, {reports} greens reports");
-    assert!(checked > 0 && reports > 0);
+    assert!(checked > 0, "no exported days");
+    assert_eq!(reports, checked, "a day without its course bundle");
 }
 
 #[test]

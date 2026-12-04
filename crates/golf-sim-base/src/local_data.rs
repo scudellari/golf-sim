@@ -45,7 +45,11 @@ pub fn resolve() -> io::Result<Option<PathBuf>> {
 /// The `courses` folder of the local data root, which holds the course bundles its cases name,
 /// when the root has one.
 pub fn courses() -> io::Result<Option<PathBuf>> {
-    Ok(resolve()?
-        .map(|root| root.join("courses"))
-        .filter(|dir| dir.is_dir()))
+    let Some(dir) = resolve()?.map(|root| root.join("courses")) else {
+        return Ok(None);
+    };
+    match fs::metadata(&dir) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        _ => Ok(Some(dir)),
+    }
 }
