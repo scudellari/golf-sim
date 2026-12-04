@@ -301,8 +301,8 @@ discrete_share = 0.0
 "calls[*].value.hud.aim_distance_m" = { abs = 1e-3 }
 "calls[*].value.hole.landing" = { abs = 0.1 }
 # The reference reads a round's air in single precision, through its hours' blend, its gusts and
-# the shelter, so the HUD's winds in a round lie up to about 9 single-precision steps from the
-# core's, near 1e-6 m/s, past the layer's 8.
+# the shelter, so the HUD's winds in a round lie more than 16 single-precision steps from the
+# core's, up to about 4e-6 m/s, past the layer's 8. A wind defect would be orders larger.
 "calls[*].value.hud.felt_wind_mps" = { abs = 1e-5 }
 "calls[*].value.hud.flag_wind_mps" = { abs = 1e-5 }
 

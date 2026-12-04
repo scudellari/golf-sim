@@ -69,8 +69,8 @@ pub(crate) struct RoundState {
 }
 
 impl RoundState {
-    /// Starts a round as `Round::start` does, with its first hole, which judges its swings by
-    /// `settings`.
+    /// Starts a round of `plan` from the `tees` tees with its first hole, which judges its swings
+    /// by `settings`. The plan and analysis must be the ones the plan was generated on.
     pub(crate) fn start(
         course: Arc<Course>,
         plan: Arc<RoundPlan>,

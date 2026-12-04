@@ -18,12 +18,13 @@ use golf_sim::{
         hole::HoleRecord,
         round::{Ending, PickUpRule},
     },
-    setup::Profile,
+    setup::{Mode, Profile},
 };
 use golf_sim_base::{corpus, variant::Variant};
 use golf_sim_conditions::day_file::{Exported, read_case};
 use golf_sim_course::course::Course;
 
+const INFO_MODE: i64 = 1;
 const PACE: i64 = 2;
 const STEP_USEC: i64 = 250_000;
 
@@ -95,7 +96,16 @@ fn each_hole_opens_on_its_briefing_and_play_begins_at_the_continue_key() {
     });
     assert_eq!(changed, [EventKind::ProfileChanged]);
     assert_eq!(player.round.profile().settings.pace, 1.0);
+    player.press(Input::PlaySetting {
+        key: INFO_MODE,
+        value: 2.0,
+    });
     let begun = player.press(Input::Skip);
+    assert_eq!(
+        player.round.hole().record().setup.settings.info_mode,
+        Mode::Tour,
+        "the hole judges its swings at the level the briefing closed at"
+    );
     assert_eq!(begun.first(), Some(&EventKind::PhaseChanged));
     assert_eq!(player.phase(), Phase::Address);
     assert!(
@@ -116,16 +126,18 @@ fn a_capped_round_picks_up_when_asked_twice_and_walks_to_each_tee() {
             player.press(Input::Skip);
         }
         assert_eq!(player.phase(), Phase::Address, "hole {hole}");
+        let offer = |player: &Player| player.round.view(player.now).round.unwrap().pick_up_offer;
+        let par = player.round.view(player.now).hole.par;
+        assert_eq!(offer(&player), None, "hole {hole}: no offer before the key");
         assert_eq!(player.press(Input::PickUp), [EventKind::Message]);
-        assert!(
-            player
-                .round
-                .view(player.now)
-                .round
-                .unwrap()
-                .pick_up_offer
-                .is_some()
+        assert_eq!(offer(&player), Some(par + 1), "hole {hole}: the cap");
+        player.press(Input::AimTurn(0.01));
+        assert_eq!(
+            offer(&player),
+            None,
+            "hole {hole}: another key turns it down"
         );
+        assert_eq!(player.press(Input::PickUp), [EventKind::Message]);
         let picked = player.press(Input::PickUp);
         assert_eq!(
             picked,

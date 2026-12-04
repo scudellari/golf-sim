@@ -83,11 +83,6 @@ impl RoundConsole {
         })
     }
 
-    /// The hole console of the hole in play, or of the hole walked to.
-    pub fn console(&self) -> &Console {
-        &self.console
-    }
-
     /// The hole in play, or the hole walked to.
     pub fn hole(&self) -> &Hole {
         self.console.hole()
@@ -314,7 +309,11 @@ impl RoundConsole {
     fn leave_hole(&mut self, t: i64) -> Result<Vec<Event>, ActionRefusal> {
         let settings = self.console.profile().settings;
         let Some(next) = self.state.leave_hole(self.console.hole(), settings)? else {
-            return Ok(vec![Event::phase(Phase::RoundDone, t)]);
+            return Ok(if self.state.stage() == Stage::Done {
+                vec![Event::phase(Phase::RoundDone, t)]
+            } else {
+                Vec::new()
+            });
         };
         let mut console = Console::in_round(next, self.console.profile().clone());
         console.defer_strokes(self.defers_strokes);
@@ -333,11 +332,7 @@ impl RoundConsole {
     fn arrive(&mut self, t: i64) -> Result<Vec<Event>, ActionRefusal> {
         self.state.arrive();
         let mut events = vec![Event::new(EventKind::HoleStarted, t)];
-        if self.console.phase() == Phase::Briefing {
-            events.extend(self.console.handle(Command::new(t, Input::Skip))?);
-        } else {
-            events.extend(self.console.advance(t)?);
-        }
+        events.extend(self.console.handle(Command::new(t, Input::Skip))?);
         Ok(events)
     }
 

@@ -449,8 +449,12 @@ fn rests_after_strokes(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
                 || (phase == Some(&Variant::from(3_i64)) && flag("relief_menu"))
             {
                 // An address, and the relief menu opened there, show the ground under the ball.
+                // The card's last rest is the ball's centre where the reference has it, sitting up
+                // in the grass, when it is this spot.
                 let radius = real(view, "ball_radius_m", "view")?;
-                rests.push(Some(ball? + Vec3::new(0.0, radius, 0.0)));
+                let foot = ball?;
+                let centre = foot + Vec3::new(0.0, radius, 0.0);
+                rests.push(Some(card_rest(hole, foot)?.unwrap_or(centre)));
                 waiting = false;
             } else if phase == Some(&Variant::from(4_i64)) {
                 // A hole picked up as the ball came to rest shows the ball where it lies.
@@ -473,6 +477,19 @@ fn rests_after_strokes(calls: &[Variant]) -> Result<Vec<Option<Vec3>>> {
         rests.push(None);
     }
     Ok(rests)
+}
+
+/// The rest of the card's last stroke when it lies over `foot`, the ground point of the ball.
+fn card_rest(hole: &Dict, foot: Vec3) -> Result<Option<Vec3>> {
+    let Some(Variant::Array(card)) = hole.get("card") else {
+        return Ok(None);
+    };
+    let Some(last) = card.items.last().and_then(Variant::as_dict) else {
+        return Ok(None);
+    };
+    let rest = vector3(last.get("rest"))?;
+    let over = (rest.x - foot.x).abs() < 1e-3 && (rest.z - foot.z).abs() < 1e-3;
+    Ok(over.then_some(rest))
 }
 
 pub(super) fn step(call: &str, stamp: i64, value: Variant) -> Variant {

@@ -42,7 +42,7 @@ use golf_sim_swing::hands::Swing;
 use crate::{
     action::{Action, StrokeChoice},
     records::hole::{Entry, HoleRecord, Refusal, StrokeEntry, StrokeFacts},
-    setup::{HoleSetup, Mode, Profile},
+    setup::{HoleSetup, Mode, PlaySettings, Profile},
 };
 
 #[derive(Debug)]
@@ -349,6 +349,14 @@ impl Hole {
         if self.plan_from(profile) && !self.prompt().from_last_spot() {
             self.in_hand = None;
             self.arrive();
+        }
+    }
+
+    /// Judges the hole's swings by `settings`, while it has no entry: a hole of a round begins
+    /// behind its briefing, where the player may still change the level or the strike.
+    pub(crate) fn settle_settings(&mut self, settings: PlaySettings) {
+        if self.record.entries.is_empty() {
+            self.record.setup.settings = settings;
         }
     }
 

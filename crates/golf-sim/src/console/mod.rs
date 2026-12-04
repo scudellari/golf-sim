@@ -359,6 +359,7 @@ impl Console {
             Input::PlaySetting { key, value } => Ok(self.strokes.change_setting(key, value, now)),
             Input::Skip => {
                 self.briefing = false;
+                self.hole.settle_settings(self.strokes.profile.settings);
                 self.hole.arrive_with(&self.strokes.profile);
                 let cup = self.strokes.address.situation.target;
                 self.hand_club(cup, now.max(0));
