@@ -75,15 +75,18 @@ fn roll(speed: Real, dir: Vec3, ground: &PlaneGround, cup: Option<Cup>) -> ShotR
 }
 
 // A whole stroke predicts these kinds, whether the earlier value came from the earlier
-// implementation or pins golf-sim's own; the contact test takes the fit model's rows.
+// implementation or pins golf-sim's own; the contact test takes the fit model's rows. Haake's two
+// rows on a rolling green are the contact test's too: a stroke lands on a slipping green, and only
+// an explicit class reaches the rolling one (ADR 0023).
 fn in_scope(target: &Target) -> bool {
     matches!(
         target.kind,
         Kind::TurfImpact | Kind::GreenSpeed | Kind::CupCapture | Kind::RunOut
-    ) && target
-        .earlier
-        .as_ref()
-        .is_some_and(|earlier| earlier.via != EarlierVia::FitModel)
+    ) && !target.id.starts_with("H.green")
+        && target
+            .earlier
+            .as_ref()
+            .is_some_and(|earlier| earlier.via != EarlierVia::FitModel)
 }
 
 struct StrokeModel;
@@ -108,7 +111,13 @@ impl Model for StrokeModel {
                     -input("angle_deg"),
                     input("spin_rad_s"),
                 );
-                let stroke = simulate(launch, &calm(), &green(STIMP_10_M, 0.0), None);
+                let mut sample = green(STIMP_10_M, 0.0).sample_ground(0.0, 0.0);
+                if target.id.starts_with("SPIN07.") {
+                    // The championship greens' nominal firmness, as the contact test has it.
+                    sample.firmness = 1.0;
+                }
+                let ground = PlaneGround::new(sample, Vec3::ZERO);
+                let stroke = simulate(launch, &calm(), &ground, None);
                 let contact = stroke
                     .first_event(EventKind::Bounce)
                     .or_else(|| stroke.first_event(EventKind::RollStart))

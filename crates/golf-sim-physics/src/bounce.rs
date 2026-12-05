@@ -149,7 +149,12 @@ pub fn restitution(normal_speed: Real, ground: &GroundSample) -> Real {
 }
 
 /// Resolves one impact using metres per second and radians per second.
-/// The sampled green firmness controls the transition from rolling to slipping.
+///
+/// Every green slips, at any firmness. The measured greens of the slipping fit cover TruFirm
+/// stiffness from 2.4 to 8.7 MPa, and every one kept a sand wedge's backspin (ADR 0023). A rolling
+/// green, the poorly drained or Poa-heavy kind that turns a full landing's backspin into topspin,
+/// is reached only through an explicit class: [`impact_with_green_class`] or
+/// [`impact_with_slipping`].
 pub fn impact<P: Probe>(
     velocity: Vec3,
     spin: Vec3,
@@ -158,16 +163,15 @@ pub fn impact<P: Probe>(
     probe: &mut P,
 ) -> Outcome {
     let slipping = if ground.surface == Surface::Green {
-        // Samplers without a green class use neutral firmness as the rolling baseline.
-        smoothstep(0.5, 0.8, ground.firmness)
+        1.0
     } else {
         0.0
     };
     resolve_impact(velocity, spin, ground, ball, slipping, probe)
 }
 
-/// Resolves an impact on a green of class `slipping`, from 0 for rolling to 1 for slipping, or of
-/// the class its firmness gives when `slipping` is NaN, as the reference's optional argument does.
+/// Resolves an impact on a green of class `slipping`, from 0 for rolling to 1 for slipping, or
+/// slipping when `slipping` is NaN, as the reference's optional argument does.
 pub fn impact_with_slipping<P: Probe>(
     velocity: Vec3,
     spin: Vec3,

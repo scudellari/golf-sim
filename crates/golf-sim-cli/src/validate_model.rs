@@ -271,17 +271,6 @@ fn turf(
             ("out_spin_rad_s", out.spin.z),
         ]));
     }
-    let green = green(conditions, conditions.green.stimp_ft, 0.0);
-    let ground = if inputs.text("surface") == Some("green") {
-        // The unclassified Haake rows use the nominal green and the same
-        // short launch into the turf as their earlier predictions.
-        if !inputs.0.id.starts_with("H.green") || inputs.text("green_class").is_some() {
-            return green_impact(inputs, green.sample_ground(0.0, 0.0));
-        }
-        &green
-    } else {
-        ground
-    };
     let incoming = launch(
         Vec3::new(0.0, 0.01, 0.0),
         FORWARD,
@@ -289,6 +278,34 @@ fn turf(
         -inputs.number("angle_deg")?,
         inputs.number("spin_rad_s")?,
     );
+    if inputs.text("surface") == Some("green") {
+        let green = green(conditions, conditions.green.stimp_ft, 0.0);
+        let sample = green.sample_ground(0.0, 0.0);
+        if !inputs.0.id.starts_with("H.green") || inputs.text("green_class").is_some() {
+            return green_impact(inputs, sample);
+        }
+        // Haake's two unclassified rows come from a rolling green, the class no course has
+        // (ADR 0023). They keep the short launch into the turf of their earlier predictions,
+        // and the landing takes the rolling class.
+        let shot = simulate(&incoming, air, &green, None);
+        let land = shot.first_event(EventKind::Landing)?;
+        let out = bounce::impact_with_green_class(
+            land.velocity,
+            land.spin,
+            &sample,
+            &t::BALL,
+            bounce::GreenClass::Rolling,
+            &mut NoProbe,
+        );
+        return Some(numbers([
+            ("out_speed_mps", out.velocity.length()),
+            (
+                "out_angle_deg",
+                fm::atan2(out.velocity.y, horizontal(out.velocity)).to_degrees(),
+            ),
+            ("out_spin_rad_s", out.spin.x),
+        ]));
+    }
     let shot = simulate(&incoming, air, ground, None);
     let contact = shot
         .first_event(EventKind::Bounce)

@@ -79,6 +79,41 @@ fn stiffer_r04_greens_rebound_faster_and_shallower_with_more_spin_change() {
 }
 
 #[test]
+fn every_r04_green_keeps_a_sand_wedge_s_backspin_at_its_own_firmness() {
+    let corpus = Corpus::load_default(None).unwrap();
+    let targets = &corpus
+        .files()
+        .iter()
+        .find(|file| file.source == "R04")
+        .unwrap()
+        .targets;
+    let mut sites = 0;
+    for row in targets
+        .iter()
+        .filter(|row| row.kind == Kind::TurfImpact && row.id.starts_with("R04.sw."))
+    {
+        let number = |name: &str| row.inputs[name].as_number().unwrap();
+        let angle = number("angle_deg").to_radians();
+        let speed = number("speed_mps");
+        let out = bounce::impact(
+            Vec3::new(speed * fm::cos(angle), -speed * fm::sin(angle), 0.0),
+            Vec3::new(0.0, 0.0, number("spin_rad_s")),
+            &green(bounce::green_firmness(number("stiffness_mpa"))),
+            &BALL,
+            &mut NoProbe,
+        );
+        assert!(
+            out.spin.z > 0.0,
+            "{} keeps backspin: {}",
+            row.id,
+            out.spin.z
+        );
+        sites += 1;
+    }
+    assert!(sites >= 6, "{sites} sand-wedge rows");
+}
+
+#[test]
 fn green_class_controls_whether_high_backspin_survives() {
     for (speed, angle, spin) in [(22.65, 43.5, 551.75), (26.45, 44.25, 661.08)] {
         let slipping = contact(speed, angle, spin, 0.8, GreenClass::Slipping)
