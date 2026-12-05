@@ -55,23 +55,21 @@ impl Hands {
 pub struct Played {
     pub score: Score,
     pub holed: bool,
-    /// How many times the golfer chose a relief.
-    pub reliefs: usize,
+    /// How many times the golfer took relief for a ball it could not move.
+    pub unplayable: usize,
 }
 
 pub fn play(hole: &mut Hole, mode: Mode, hands: Hands) -> Result<Played, String> {
     let mut golfer = Golfer::default();
-    let mut reliefs = 0;
     loop {
         let view = hole.observe(mode);
         if view.prompt == PromptKind::Done || view.score.strokes >= STROKE_LIMIT {
             return Ok(Played {
                 score: view.score,
                 holed: view.prompt == PromptKind::Done,
-                reliefs,
+                unplayable: golfer.unplayable,
             });
         }
-        reliefs += usize::from(view.prompt == PromptKind::Choose);
         let action = golfer.decide(hole, &view, hands)?;
         hole.act(action).map_err(|error| error.to_string())?;
     }
@@ -80,6 +78,7 @@ pub fn play(hole: &mut Hole, mode: Mode, hands: Hands) -> Result<Played, String>
 struct Golfer {
     last: Option<Shot>,
     reliefs_here: usize,
+    unplayable: usize,
     tee_retries: usize,
     putt_scale: Real,
 }
@@ -97,6 +96,7 @@ impl Default for Golfer {
         Self {
             last: None,
             reliefs_here: 0,
+            unplayable: 0,
             tee_retries: 0,
             putt_scale: 24.0 * PUTT_REACH_SPEED * PUTT_REACH_SPEED,
         }
@@ -138,6 +138,7 @@ impl Golfer {
                 && let Some((index, action)) = choose_relief(hole, self.reliefs_here)
             {
                 self.reliefs_here = (index + 1).min(RELIEF_ORDER.len() - 1);
+                self.unplayable += 1;
                 return Ok(action);
             }
             if view.score.penalties == last.penalties && moved {

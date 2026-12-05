@@ -53,7 +53,7 @@ pub fn run(command: Command) -> Outcome {
                 text(&run, &summary, args.seeds, started.elapsed().as_secs_f64())
             );
             if !summary.ok {
-                return Err("strategy: FAILED".into());
+                return Err("the weather and the ground change the plan too little".into());
             }
             Ok(())
         }

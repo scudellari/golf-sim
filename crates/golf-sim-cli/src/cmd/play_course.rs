@@ -1,15 +1,21 @@
 use std::{fmt::Write as _, path::PathBuf};
 
 use clap::{Args, Subcommand};
-use golf_sim::{course::course::Course, hole::Hole, records::hole::HoleRecord, setup::Mode};
+use golf_sim::{
+    conditions::request::RoundRequest, course::course::Course, hole::Hole,
+    records::hole::HoleRecord, setup::Mode,
+};
 
 use super::{Outcome, day::PlayedDay};
 use crate::policy::{self, Hands};
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Play every hole of a course with the built-in policy, from the middle tee to the cup in one
-    /// generated day, and print a line for each hole; exits 1 when a hole is not played out.
+    /// Play every hole of a course with the batch golfer at Easy with exact swings, from the
+    /// middle tee to the cup on 10 July at 09:00 of a generated day, and print a line for each
+    /// hole; exits 1 when a hole is not played out. The golfer takes relief for a ball it cannot
+    /// move lateral first, where the reference's golfer goes back on the line unless two club
+    /// lengths reach other ground.
     PlayCourse(PlayCourseArgs),
 }
 
@@ -34,7 +40,9 @@ pub fn run(command: Command) -> Outcome {
     } else {
         args.holes
     };
-    let day = PlayedDay::generate(&course, args.day)?;
+    let request = RoundRequest::on_date(args.day, 2026, 7, 10, 9.0 * 3600.0);
+    let day = PlayedDay::requested(&course, &request)
+        .map_err(|error| format!("day {} gives no round: {error}", args.day))?;
     let mut out = String::new();
     let mut failed = 0;
     for number in holes {
@@ -50,7 +58,7 @@ pub fn run(command: Command) -> Outcome {
                 let _ = writeln!(
                     out,
                     "hole {number}: {} strokes, {} unplayable",
-                    played.score.strokes, played.reliefs
+                    played.score.strokes, played.unplayable
                 );
             }
             Ok(played) => {
@@ -58,7 +66,7 @@ pub fn run(command: Command) -> Outcome {
                 let _ = writeln!(
                     out,
                     "hole {number}: capped at {} strokes, {} unplayable",
-                    played.score.strokes, played.reliefs
+                    played.score.strokes, played.unplayable
                 );
             }
             Err(error) => {

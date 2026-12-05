@@ -375,7 +375,10 @@ pub fn run(
         constant.moisture,
         constant.green_speed_m,
     );
-    let constant_cup = constant.cup(course).map(|cup| cup.position);
+    let constant_cup = constant
+        .cup(course)
+        .map(|cup| cup.position)
+        .ok_or_else(|| format!("hole {hole} has no cup"))?;
     let held_at = |pin: Option<Vec3>| {
         let ground = &constant_ground;
         let air = constant.air();
@@ -390,7 +393,7 @@ pub fn run(
         }
     };
     let standard = choose(
-        held_at(constant_cup),
+        held_at(Some(constant_cup)),
         constant.tee_time_s,
         tee.position,
         tee.aim,
@@ -405,10 +408,11 @@ pub fn run(
             });
             continue;
         };
-        let ground = CourseGround::new(course, 0.5, 0.3, 0.0);
-        let day = RoundDay::new(plan, &ground, analysis)
+        let day = RoundDay::new(plan, &constant_ground, analysis)
             .map_err(|error| format!("seed {seed}: {error}"))?;
-        let marker = plan.tee_position(hole, tee_id).unwrap_or(tee.position);
+        let marker = plan.tee_position(hole, tee_id).ok_or_else(|| {
+            format!("seed {seed}: the round has no {tee_id} tee marker on hole {hole}")
+        })?;
         let pin = plan
             .pin(hole)
             .ok_or_else(|| format!("seed {seed}: the round has no pin on hole {hole}"))?;

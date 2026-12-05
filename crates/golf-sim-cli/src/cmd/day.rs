@@ -130,11 +130,15 @@ pub struct PlayedDay {
 impl PlayedDay {
     /// Analyses `course` and generates the day of `seed`.
     pub fn generate(course: &Course, seed: i64) -> Result<Self, String> {
+        Self::requested(course, &RoundRequest::random(seed))
+            .map_err(|error| format!("day {seed} gives no round: {error}"))
+    }
+
+    /// Analyses `course` and generates the day `request` asks for.
+    pub fn requested(course: &Course, request: &RoundRequest) -> Result<Self, String> {
         let analysis = generate::analyze(course);
-        let outcome = generate::generate(course, &analysis, &RoundRequest::random(seed));
-        let plan = outcome
-            .plan
-            .ok_or_else(|| format!("day {seed} gives no round: {}", outcome.error))?;
+        let outcome = generate::generate(course, &analysis, request);
+        let plan = outcome.plan.ok_or(outcome.error)?;
         Ok(Self {
             plan: Arc::new(plan),
             analysis: Arc::new(analysis),
