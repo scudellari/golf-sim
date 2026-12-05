@@ -456,12 +456,6 @@ shots_sha256 = [
 
 [[trace_departure]]
 fixture = "traces/hole"
-id_sha256 = "c3aef9aaca292b2bde15622bf3a2a5e31d0e65bdb1b030400905f311160a0e03"
-call = 44
-change = "precision: the putt line ends at its first point 0.9 m from the start, and the reference's single-precision points pass that length one point sooner"
-
-[[trace_departure]]
-fixture = "traces/hole"
 id_sha256 = "73fa0d2e41158b5890107dc32fcd7df3835a566c64a6bc43b0d307fe0f9961ea"
 call = 64
 change = "precision: the reference keeps the rest of the stroke before in single precision, and a start one step of it away moves this stroke's total by 0.15 m, as far as the difference"
@@ -471,12 +465,6 @@ fixture = "traces/hole"
 id_sha256 = "0b6a08abe51ef6e0fea3ea9ac438ba3dc3e76b10c60e13b15d12a8195b672b38"
 call = 74
 change = "precision: the reference keeps the rest of the stroke before in single precision, and a start one step of it away moves this stroke's rest by 4 to 7 cm, as far as the difference"
-
-[[trace_departure]]
-fixture = "records/rounds"
-id_sha256 = "d7cb4ef8ed379de55b2dbe71ae96eb8730ac55b8456fa74a85ab76582c346f43"
-call = 15
-change = "precision: the reference keeps the rest of the stroke before in single precision, and a start one step of it away moves this 8-iron's rest by 0.06 to 1.3 m, past the 0.047 m difference"
 
 [[trace_departure]]
 fixture = "records/holes"
