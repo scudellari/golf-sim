@@ -9,14 +9,14 @@ use golf_sim::{
         Event,
         view::{ConsoleView, HoleView, HudView, LoopView, ReliefView, RoundView},
     },
-    physics::values::ShotResult,
+    physics::{tunables::SAMPLE_INTERVAL_S, values::ShotResult},
     range::{
         layout::{Area, RangeLayout, Rect, Station},
         view::{Mark, OptionView, RangeSessionView, RangeView},
     },
 };
 
-use crate::convert::{fields, points2, points3, serialized};
+use crate::convert::{doubles3, fields, points2, points3, serialized};
 
 pub(crate) fn console(view: &ConsoleView) -> VarDictionary {
     fields! {
@@ -48,9 +48,12 @@ pub(crate) fn event(event: &Event) -> VarDictionary {
 }
 
 /// A stroke's flight and roll. A view finds the ball at a time by interpolating `positions`
-/// over `times`, as the core's `position_at` does.
+/// over `times`, as the core's `position_at` does. Each `_xyz` field holds the same points as
+/// the core's doubles, for a view that fits curves finer than single precision. Consecutive
+/// `times` are at most `sample_interval_s` apart.
 pub(crate) fn shot(shot: &ShotResult) -> VarDictionary {
     fields! {
+        "sample_interval_s" => SAMPLE_INTERVAL_S,
         "launch" => shot.launch.map(|launch| fields! {
             "position" => launch.position,
             "velocity" => launch.velocity,
@@ -59,10 +62,12 @@ pub(crate) fn shot(shot: &ShotResult) -> VarDictionary {
         }.to_variant()),
         "times" => shot.times.iter().copied().collect::<PackedFloat64Array>().to_variant(),
         "positions" => points3(&shot.positions).to_variant(),
+        "positions_xyz" => doubles3(&shot.positions).to_variant(),
         "events" => shot.events.iter().map(|event| fields! {
             "kind" => event.kind as i64,
             "time_s" => event.time_s,
             "position" => event.position,
+            "position_xyz" => doubles3(&[event.position]).to_variant(),
             "velocity" => event.velocity,
             "spin" => event.spin,
             "surface" => event.surface as i64,
@@ -71,6 +76,7 @@ pub(crate) fn shot(shot: &ShotResult) -> VarDictionary {
         "touchdowns" => shot.touchdowns.iter().map(|touchdown| fields! {
             "time_s" => touchdown.time_s,
             "position" => touchdown.position,
+            "position_xyz" => doubles3(&[touchdown.position]).to_variant(),
             "contact_point" => touchdown.contact_point,
             "velocity" => touchdown.velocity,
             "depth_m" => touchdown.depth_m,

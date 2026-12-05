@@ -121,6 +121,18 @@ fn a_headless_godot_plays_hole_one_to_the_cup() {
         "log_tail(20) holds the impacts"
     );
     assert!(number("view_usec") < 1000.0, "view() costs under 1 ms");
+    let doubles = &result["doubles"];
+    assert_eq!(
+        doubles["narrows"], true,
+        "the playback's doubles narrow to its points"
+    );
+    assert_eq!(doubles["finer"], true, "and carry more than a float");
+    // JSON.stringify prints 15 significant digits.
+    let interval = doubles["interval"].as_f64().unwrap();
+    assert!(
+        (interval - 1.0 / 60.0).abs() < 1e-14,
+        "samples 1/60 s apart"
+    );
     assert!(number("record_bytes") > 0.0, "the record holds the strokes");
     assert_eq!(
         number("resumed_strokes"),

@@ -56,6 +56,7 @@ func _init() -> void:
 		"refused_kind": refused[0]["kind"] if refused.size() == 1 else -1,
 		"refused_text": refused[0].get("text", "") if refused.size() == 1 else "",
 		"result_samples": session.last_result()["positions"].size(),
+		"doubles": _doubles(session.last_result()),
 		"observed": session.observe() != null,
 		"commit": GolfSession.versions().get("commit", ""),
 		"round_columns": round.view(0)["round"]["columns"].size() if round != null else -1,
@@ -126,3 +127,22 @@ func _view_cost(session: GolfSession, now: int) -> float:
 func _press(session: GolfSession, usec: int) -> Array:
 	var command: Dictionary[String, int] = {"kind": SWING_PRESS, "time_usec": usec}
 	return session.handle(command)
+
+
+## The playback's doubles against its single-precision points: each double narrows to its point,
+## and some carry digits a float cannot.
+func _doubles(shot: Dictionary) -> Dictionary:
+	var points: PackedVector3Array = shot["positions"]
+	var xyz: PackedFloat64Array = shot["positions_xyz"]
+	var narrows := xyz.size() == 3 * points.size()
+	var finer := false
+	for i in points.size():
+		var point := Vector3(xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2])
+		narrows = narrows and point == points[i]
+		for k in 3:
+			finer = finer or float(points[i][k]) != xyz[3 * i + k]
+	for kind: String in ["events", "touchdowns"]:
+		for each: Dictionary in shot[kind]:
+			var p: PackedFloat64Array = each["position_xyz"]
+			narrows = narrows and p.size() == 3 and Vector3(p[0], p[1], p[2]) == each["position"]
+	return {"narrows": narrows, "finer": finer, "interval": shot["sample_interval_s"]}

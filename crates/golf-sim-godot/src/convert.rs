@@ -106,6 +106,11 @@ pub(crate) fn points3(points: &[Vec3]) -> PackedVector3Array {
     points.iter().copied().map(vector3).collect()
 }
 
+/// Points as the core's doubles, x, y and z of each in turn.
+pub(crate) fn doubles3(points: &[Vec3]) -> PackedFloat64Array {
+    points.iter().flat_map(|p| [p.x, p.y, p.z]).collect()
+}
+
 pub(crate) fn points2(points: &[Vec2]) -> PackedVector2Array {
     points.iter().copied().map(vector2).collect()
 }
