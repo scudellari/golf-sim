@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-05)
+
+A game engine can call the core, and the physics data follow the reference's latest swing.
 
 - **The Godot binding.** `golf-sim-godot` binds the core to Godot 4.7: `GolfSession` plays a hole, a round or the range from the game's stamped commands, and `GolfCourse` answers a view's queries about a course.
 - **Precision departures list the shot.** A precision departure names a shot by a SHA-256 of its case id without its trailing index, its call and its input, so a reference test that gains or loses shots no longer moves the other shots' listings (ADR 0022).
+- **Fresh public data.** The physics fixtures are recorded again at a newer reference, and the precision departures are rebuilt from them. The coastal test course's third green tilts 1.5% instead of 3.5%, and its bundle and the generator and tool fixtures are recorded again on it.
 - **Public API and format changes.**
   - `departures.toml`: `precision_departure` lists `shots_sha256` in place of `ids_sha256`.
   - `golf_sim_testkit::tolerance::precision_key` is new.
