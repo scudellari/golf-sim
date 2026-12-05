@@ -324,6 +324,10 @@ version = "0.6.0"
 dependencies = [
  "godot",
  "golf-sim",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
