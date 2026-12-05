@@ -1,6 +1,7 @@
 pub mod address;
 pub mod bag;
 pub mod caddie;
+pub mod channels;
 pub mod chart;
 pub mod delivery;
 pub mod plan;

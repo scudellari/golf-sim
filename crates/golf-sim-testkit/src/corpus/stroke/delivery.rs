@@ -120,7 +120,7 @@ macro_rules! record {
     };
 }
 
-fn output(built: &BuiltDelivery) -> Variant {
+pub(super) fn output(built: &BuiltDelivery) -> Variant {
     let BuiltDelivery {
         club,
         delivery,

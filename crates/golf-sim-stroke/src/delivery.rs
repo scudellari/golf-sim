@@ -78,7 +78,8 @@ impl Default for Terms {
 }
 
 /// The meter's drawn noise: its hidden noise and spread, and whether the toe takes them.
-struct Scatter {
+#[derive(Default)]
+pub(crate) struct Scatter {
     hidden: t::Hidden,
     spread: t::Spread,
     on_toe: bool,
@@ -260,7 +261,7 @@ pub fn build<P: Probe>(
 
 /// The one arithmetic from a swing's terms to its delivery. The meter's bits depend on the order of
 /// every sum here, as the reference's do.
-fn deliver<P: Probe>(
+pub(crate) fn deliver<P: Probe>(
     input: &DeliveryInput,
     terms: &Terms,
     scatter: Option<&Scatter>,
@@ -271,11 +272,7 @@ fn deliver<P: Probe>(
     let address = &input.address;
     let stock = Address::stock(input.club);
     let lie = input.lie.sim_lie(address.tee_height_m);
-    let none = Scatter {
-        hidden: t::Hidden::default(),
-        spread: t::Spread::default(),
-        on_toe: false,
-    };
+    let none = Scatter::default();
     let Scatter {
         hidden,
         spread,

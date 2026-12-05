@@ -1,4 +1,5 @@
 mod advise;
+pub(super) mod channels;
 pub mod delivery;
 mod facade;
 mod plan;

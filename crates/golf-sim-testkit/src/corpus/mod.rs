@@ -78,6 +78,7 @@ enum Runner {
     PhysicsStrokes,
     WorldConstant,
     StrokeDelivery,
+    StrokeChannels,
     StrokeFacade,
     StrokeAdvise,
     StrokePlan,
@@ -150,6 +151,7 @@ impl Runner {
             "physics/strokes" => Self::PhysicsStrokes,
             "world/constant" => Self::WorldConstant,
             "stroke/delivery" => Self::StrokeDelivery,
+            "stroke/channels" => Self::StrokeChannels,
             "stroke/facade" => Self::StrokeFacade,
             "stroke/advise" => Self::StrokeAdvise,
             "stroke/plan" => Self::StrokePlan,
@@ -701,6 +703,7 @@ impl FixtureRun {
             }
             Runner::WorldConstant => world::replay(case, course, shared_ground)?,
             Runner::StrokeDelivery => stroke::delivery::run(case)?,
+            Runner::StrokeChannels => stroke::channels::run(case)?,
             Runner::SwingStreams => swing::run(case)?,
             Runner::SwingSchemes => schemes::run(case)?,
             Runner::RulesTransitions => rules::run(case, course, drift)?,
