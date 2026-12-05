@@ -5,6 +5,7 @@ pub mod bag;
 pub mod kit;
 pub mod probe;
 pub mod reach;
+pub mod strategy;
 pub mod sweep;
 pub mod tables;
 

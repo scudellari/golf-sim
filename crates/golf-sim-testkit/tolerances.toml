@@ -237,6 +237,26 @@ discrete_share = 0.005
 "holes[*].middle_tee_plan[*].carry_m" = { abs = 0.1, rel = 0.0 }
 "holes[*].middle_tee_plan[*].total_m" = { abs = 0.05, rel = 0.0 }
 
+["tools/strategy"]
+abs = 1e-6
+rel = 1e-5
+f32_steps = 8
+discrete_share = 0.005
+
+# A plan's distances end at a shot's rest, so they take the stroke facade's bound on a rest,
+# 0.05 m. An approach's run is its rest less its carry, so it takes both bounds, 0.15 m (0.17 yd),
+# and the run's spread twice that. Measured worst: 5.8e-4 m on the test course, and 0.059 m on
+# a real course's run of 32 m.
+["tools/strategy".fields]
+"run.standard" = { abs = 0.05, rel = 0.0 }
+"run.rounds[*].played" = { abs = 0.05, rel = 0.0 }
+"run.rounds[*].held" = { abs = 0.05, rel = 0.0 }
+"run.standard.approach_run_m" = { abs = 0.15, rel = 0.0 }
+"run.rounds[*].played.approach_run_m" = { abs = 0.15, rel = 0.0 }
+"run.rounds[*].held.approach_run_m" = { abs = 0.15, rel = 0.0 }
+"summary.runs_yd" = { abs = 0.17, rel = 0.0 }
+"summary.run_spread_yd" = { abs = 0.34, rel = 0.0 }
+
 [rules]
 abs = 0.0
 rel = 0.0

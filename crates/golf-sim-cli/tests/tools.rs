@@ -188,3 +188,74 @@ fn sweep_swing_writes_a_csv_row_a_stroke_and_refuses_the_putter() {
     let no_seeds = golf(&["lie-table", "--seeds", "0"]);
     assert!(!no_seeds.status.success(), "a lie table needs a seed");
 }
+
+#[test]
+fn play_course_plays_out_every_hole_of_the_test_course() {
+    let course = data().join("courses/test-course");
+    let output = golf(&["play-course", "--course", course.to_str().unwrap()]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines: Vec<String> = stdout(&output).lines().map(str::to_owned).collect();
+    assert_eq!(lines.len(), 3, "a line a hole: {lines:?}");
+    for (number, line) in (1..).zip(&lines) {
+        assert!(
+            line.starts_with(&format!("hole {number}: "))
+                && line.ends_with(" strokes, 0 unplayable"),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn strategy_reports_its_verdict_and_fails_below_the_thresholds() {
+    let course = data().join("courses/test-course");
+    let course = course.to_str().unwrap();
+    let ok = golf(&[
+        "strategy",
+        "--course",
+        course,
+        "--hole",
+        "1",
+        "--seeds",
+        "2",
+        "--min-changed",
+        "0.0",
+        "--min-run-spread-yd",
+        "0.0",
+    ]);
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let text = stdout(&ok);
+    assert!(text.starts_with("standard setup, constant conditions: "));
+    assert!(text.contains("seeds    2 asked, 2 gave a round, 0 gave none"));
+    assert!(text.ends_with("strategy: ok\n"));
+
+    let failed = golf(&[
+        "strategy",
+        "--course",
+        course,
+        "--hole",
+        "1",
+        "--seeds",
+        "2",
+        "--min-changed",
+        "1.01",
+    ]);
+    assert!(
+        !failed.status.success(),
+        "no run changes more than every seed"
+    );
+    assert!(stdout(&failed).ends_with("strategy: FAILED\n"));
+
+    let no_tee = golf(&["strategy", "--course", course, "--tee", "championship"]);
+    assert!(
+        String::from_utf8_lossy(&no_tee.stderr)
+            .contains("strategy: FAILED, the course has no hole 9 with a championship tee")
+    );
+}

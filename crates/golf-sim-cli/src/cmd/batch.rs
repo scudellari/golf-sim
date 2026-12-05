@@ -275,7 +275,7 @@ fn play_one(
         }
     });
     let result = match result {
-        Ok(Played { score, holed }) => PlayResult::Played {
+        Ok(Played { score, holed, .. }) => PlayResult::Played {
             strokes: score.strokes,
             penalties: score.penalties,
             holed,

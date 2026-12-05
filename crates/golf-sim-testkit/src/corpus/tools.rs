@@ -5,7 +5,7 @@
 use golf_sim::{
     range::setup::{RangeOption, RangeSetup},
     setup::StrikeVariant,
-    tools::{self, bag, probe, reach, sweep, tables},
+    tools::{self, bag, probe, reach, strategy, sweep, tables},
 };
 use golf_sim_base::ClubId;
 use golf_sim_base::variant::{Array, ContainerType, Dict, Variant};
@@ -529,5 +529,148 @@ fn sweep_stroke(stroke: &sweep::Stroke) -> Variant {
                 ("hand_px", vec2(cell.hand_px.x, cell.hand_px.y)),
             ]),
         ),
+    ])
+}
+
+/// `tools/strategy`: each recorded hole and seed range planned again on its course, the
+/// standard setup's plan and each seed's beside the counts, shares and verdict.
+pub(super) fn strategy_cases(run: &mut FixtureRun, header: &Dict) -> Vec<Projected> {
+    rows(header)
+        .map(|case| {
+            let expected = read::field(case, "output")?.clone();
+            let args = read::dict_at(case, "args")?;
+            let recorded = read::dict_at(read::dict_at(case, "output")?, "run")?;
+            // The case id names the course: strategy/<course>/<hole>/<seeds>.
+            let course = projection::id(case).split('/').nth(1).unwrap_or_default();
+            let course = match run.open_course(course, read::text_at(recorded, "course_revision")?)
+            {
+                Ok(course) => course,
+                Err(outcome) => return Ok((Variant::Nil, *outcome)),
+            };
+            let planned = strategy::run(
+                &course,
+                read::integer_at(args, "hole")?,
+                read::text_at(args, "tee")?,
+                read::integer_at(args, "from")?,
+                read::integer_at(args, "seeds")?,
+                None,
+            )?;
+            let summary = strategy::summary(
+                &planned,
+                read::real_at(args, "min-changed")?,
+                read::real_at(args, "min-run-spread-yd")?,
+            );
+            let actual = object([
+                ("run", strategy_run(&planned, course.revision())),
+                ("summary", strategy_summary(&summary)),
+            ]);
+            Ok(compared((expected, actual)))
+        })
+        .collect()
+}
+
+fn vec3(v: golf_sim_base::Vec3) -> Variant {
+    Variant::Vector3(golf_sim_base::variant::Components {
+        values: [v.x, v.y, v.z],
+        width: golf_sim_base::variant::FloatWidth::Single,
+    })
+}
+
+fn strategy_run(run: &strategy::Run, revision: &str) -> Variant {
+    let rounds = run.rounds.iter().map(|round| match round {
+        strategy::Round::NoRound { seed, error } => {
+            object([("seed", (*seed).into()), ("error", error.as_str().into())])
+        }
+        strategy::Round::Played {
+            seed,
+            pin_depth,
+            pin_position,
+            marker,
+            played,
+            held,
+        } => object([
+            ("seed", (*seed).into()),
+            ("pin", pin_depth.as_str().into()),
+            ("pin_position", vec3(*pin_position)),
+            ("marker", vec3(*marker)),
+            ("played", choice(played)),
+            ("held", choice(held)),
+        ]),
+    });
+    object([
+        ("course_revision", revision.into()),
+        ("hole", run.hole.into()),
+        ("tee", run.tee.as_str().into()),
+        ("standard", choice(&run.standard)),
+        ("rounds", Variant::Array(Array::new(rounds.collect()))),
+    ])
+}
+
+fn choice(c: &strategy::Choice) -> Variant {
+    let a = c.approach.as_ref();
+    object([
+        ("key", c.key().as_str().into()),
+        ("tee_club", c.tee_club.name().into()),
+        ("tee_line_deg", c.tee_line_deg.into()),
+        ("tee_total_m", c.tee_total_m.into()),
+        ("tee_surface", c.tee_surface.name().into()),
+        ("tee_in_play", Variant::Bool(a.is_some())),
+        ("approach_m", a.map_or(0.0, |a| a.from_m).into()),
+        (
+            "approach_plays_like_m",
+            a.map_or(0.0, |a| a.plays_like_m).into(),
+        ),
+        (
+            "approach_club",
+            a.and_then(|a| a.club).map_or("", ClubId::name).into(),
+        ),
+        (
+            "approach_flight",
+            a.and_then(|a| a.flight)
+                .map_or("", strategy::Flight::name)
+                .into(),
+        ),
+        ("approach_run_m", a.map_or(0.0, |a| a.run_m).into()),
+        ("approach_left_m", a.map_or(0.0, |a| a.left_m).into()),
+        (
+            "approach_surface",
+            a.map_or(golf_sim_base::Surface::Green, |a| a.surface)
+                .name()
+                .into(),
+        ),
+    ])
+}
+
+fn counts(counts: &strategy::Counts) -> Variant {
+    Variant::Dict(object_dict(
+        counts
+            .iter()
+            .map(|(key, n)| (key.as_str(), Variant::from(*n))),
+    ))
+}
+
+fn strategy_summary(s: &strategy::Summary) -> Variant {
+    object([
+        (
+            "no_round",
+            Variant::Array(Array::new(
+                s.no_round.iter().map(|line| line.as_str().into()).collect(),
+            )),
+        ),
+        ("plans", counts(&s.plans)),
+        ("tee_clubs", counts(&s.tee_clubs)),
+        ("tee_lines", counts(&s.tee_lines)),
+        ("approach_clubs", counts(&s.approach_clubs)),
+        ("flights", counts(&s.flights)),
+        ("pins", counts(&s.pins)),
+        ("changed_parts", counts(&s.changed_parts)),
+        ("runs_yd", Variant::PackedFloat64Array(s.runs_yd.clone())),
+        ("out_of_play", s.out_of_play.into()),
+        ("by_conditions", s.by_conditions.into()),
+        ("by_setup", s.by_setup.into()),
+        ("from_standard", s.from_standard.into()),
+        ("changed", s.changed.into()),
+        ("run_spread_yd", s.run_spread_yd.into()),
+        ("ok", Variant::Bool(s.ok)),
     ])
 }

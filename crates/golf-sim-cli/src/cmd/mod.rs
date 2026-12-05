@@ -22,7 +22,3 @@ pub mod tables;
 pub mod validate;
 
 pub type Outcome = Result<(), Box<dyn std::error::Error>>;
-
-pub fn not_built(command: &str) -> Outcome {
-    Err(format!("`golf {command}` is not implemented yet").into())
-}

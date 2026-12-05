@@ -55,18 +55,23 @@ impl Hands {
 pub struct Played {
     pub score: Score,
     pub holed: bool,
+    /// How many times the golfer chose a relief.
+    pub reliefs: usize,
 }
 
 pub fn play(hole: &mut Hole, mode: Mode, hands: Hands) -> Result<Played, String> {
     let mut golfer = Golfer::default();
+    let mut reliefs = 0;
     loop {
         let view = hole.observe(mode);
         if view.prompt == PromptKind::Done || view.score.strokes >= STROKE_LIMIT {
             return Ok(Played {
                 score: view.score,
                 holed: view.prompt == PromptKind::Done,
+                reliefs,
             });
         }
+        reliefs += usize::from(view.prompt == PromptKind::Choose);
         let action = golfer.decide(hole, &view, hands)?;
         hole.act(action).map_err(|error| error.to_string())?;
     }

@@ -101,6 +101,7 @@ enum Runner {
     GeneratorAnalysis,
     GeneratorRounds,
     ToolsProbe,
+    ToolsStrategy,
 }
 
 impl Runner {
@@ -129,6 +130,7 @@ impl Runner {
                 | Self::GeneratorAnalysis
                 | Self::GeneratorRounds
                 | Self::ToolsProbe
+                | Self::ToolsStrategy
         )
     }
 
@@ -172,6 +174,7 @@ impl Runner {
             "generator/analysis" => Self::GeneratorAnalysis,
             "generator/rounds" => Self::GeneratorRounds,
             "tools/probe" => Self::ToolsProbe,
+            "tools/strategy" => Self::ToolsStrategy,
             _ => return Err(format!("no corpus runner for fixture key {key:?}").into()),
         })
     }
@@ -434,6 +437,7 @@ impl FixtureRun {
             Runner::GeneratorAnalysis => (generator::analysis(self, replay), None),
             Runner::GeneratorRounds => (generator::round_runs(self, replay)?, None),
             Runner::ToolsProbe => (tools::probe(self, replay), None),
+            Runner::ToolsStrategy => (tools::strategy_cases(self, replay), None),
             _ => return Err("runner uses unprojected output".into()),
         };
         let departures = if self.runner == Runner::RulesRelief {
@@ -719,7 +723,8 @@ impl FixtureRun {
             | Runner::GeneratorChecks
             | Runner::GeneratorAnalysis
             | Runner::GeneratorRounds
-            | Runner::ToolsProbe => {
+            | Runner::ToolsProbe
+            | Runner::ToolsStrategy => {
                 return Err("runner uses projected output".into());
             }
         }
