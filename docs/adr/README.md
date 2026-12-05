@@ -27,6 +27,7 @@ An ADR records one decision that shapes the core. It says what was decided, why,
 | [0019](0019-a-world-serves-constant-or-round-air.md) | A world serves constant or round air | Accepted | 2026-12-04 |
 | [0020](0020-a-round-patch-s-turn-is-not-compared.md) | A round patch's turn is not compared | Accepted | 2026-12-04 |
 | [0021](0021-generated-days-are-compared-field-by-field.md) | Generated days are compared field by field | Accepted, amended on 2026-12-04 | 2026-12-04 |
+| [0022](0022-a-precision-departure-lists-the-shot-itself.md) | A precision departure lists the shot itself | Accepted | 2026-12-05 |
 
 ## When to write one
 

@@ -998,8 +998,48 @@ pub(crate) struct Departures {
 pub(crate) struct PrecisionDepartureRule {
     pub fixture: String,
     pub call: String,
-    pub ids_sha256: BTreeSet<String>,
+    /// The listed shots by [`precision_key`], so that a shot keeps its listing when a test
+    /// before it in the same suite gains or loses a shot.
+    pub shots_sha256: BTreeSet<String>,
     pub threshold: String,
+}
+
+/// The key a precision departure lists a shot by, in hex: the SHA-256 of its case id without a
+/// trailing all-digit segment (a physics shot's index in its test, or a play's counter), its
+/// call, and its input as Godot's binary encoding writes it. The shot itself names its listing,
+/// not its place in the test. Copies of a shot share the key, and every copy must prove it.
+pub fn precision_key(case: &Dict) -> String {
+    precision_digest(case)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub(crate) fn precision_digest(case: &Dict) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let id = case.get("id").and_then(Variant::as_str).unwrap_or_default();
+    let test = match id.rsplit_once('/') {
+        Some((test, index)) if !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()) => {
+            test
+        }
+        _ => id,
+    };
+    let call = case
+        .get("call")
+        .and_then(Variant::as_str)
+        .unwrap_or_default();
+    let input = case
+        .get("input")
+        .and_then(|input| variant::encode(input).ok())
+        .unwrap_or_default();
+    Sha256::new()
+        .chain_update(test)
+        .chain_update(b"\n")
+        .chain_update(call)
+        .chain_update(b"\n")
+        .chain_update(input)
+        .finalize()
+        .into()
 }
 
 /// The fixtures a `trace_departure` lists cases of, with the array of their output it counts in:
@@ -1124,19 +1164,19 @@ impl Fixture {
         let by_case = departures.cases_for(self.key());
         let mut selected = Vec::new();
         let mut skipped = Vec::new();
-        let precision = |id: &str| {
+        let precision = |case: &Case<'_>| {
             if !verify_precision {
                 return false;
             }
-            let hash = sha256_hex(id.as_bytes());
+            let key = precision_key(case.fields);
             departures
                 .precision_departure
                 .iter()
-                .any(|rule| rule.fixture == self.key() && rule.ids_sha256.contains(&hash))
+                .any(|rule| rule.fixture == self.key() && rule.shots_sha256.contains(&key))
         };
         for case in self.cases() {
             match by_case.get(case.id()) {
-                Some(departure) if !precision(case.id()) => skipped.push((*departure).clone()),
+                Some(departure) if !precision(&case) => skipped.push((*departure).clone()),
                 _ => selected.push(case),
             }
         }
@@ -1778,6 +1818,63 @@ mod refusal_tests {
                 "a reference test's own sampler, unsupported ground sampler \"test_sampler\": 2 cases"
             ));
             assert_eq!(printed.contains("refusals exceed 1%"), !passes_cap);
+        }
+    }
+}
+
+#[cfg(test)]
+mod precision_key_tests {
+    use golf_sim_base::variant::{Dict, Variant};
+
+    use super::precision_key;
+
+    fn shot(id: &str, call: &str, speed: f64) -> Dict {
+        Dict::new(vec![
+            ("id".into(), id.into()),
+            ("call".into(), call.into()),
+            (
+                "input".into(),
+                Variant::Dict(Dict::new(vec![("speed".into(), speed.into())])),
+            ),
+            ("output".into(), Variant::Nil),
+        ])
+    }
+
+    #[test]
+    fn a_shot_keeps_its_key_when_a_shot_before_it_comes_or_goes() {
+        let listed = precision_key(&shot(
+            "suite/test/golf_sim.simulate_launch/000006",
+            "golf_sim.simulate_launch",
+            60.0,
+        ));
+        let moved = precision_key(&shot(
+            "suite/test/golf_sim.simulate_launch/000007",
+            "golf_sim.simulate_launch",
+            60.0,
+        ));
+        assert_eq!(listed, moved);
+        for other in [
+            shot(
+                "suite/other/golf_sim.simulate_launch/000006",
+                "golf_sim.simulate_launch",
+                60.0,
+            ),
+            shot(
+                "suite/test/golf_sim.simulate_launch/000006",
+                "golf_sim.simulate_shot",
+                60.0,
+            ),
+            shot(
+                "suite/test/golf_sim.simulate_launch/000006",
+                "golf_sim.simulate_launch",
+                61.0,
+            ),
+        ] {
+            assert_ne!(
+                listed,
+                precision_key(&other),
+                "another test, call or input is another shot"
+            );
         }
     }
 }

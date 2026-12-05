@@ -12,11 +12,10 @@ use golf_sim_base::{
     variant::{Dict, Variant},
 };
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 use crate::tolerance::{CaseOutcome, CheckReport, Departures, PrecisionDepartureRule};
 
-use super::{FixtureRun, Result, projection};
+use super::{FixtureRun, Result};
 
 pub(super) use fields::{
     validate_air, validate_air_sample, validate_ball, validate_case, validate_delivery,
@@ -73,8 +72,8 @@ impl Proof {
 type CaseHash = [u8; 32];
 type Rule = (&'static str, &'static str);
 
-fn case_hash(id: &str) -> CaseHash {
-    Sha256::digest(id.as_bytes()).into()
+fn case_hash(case: &Dict) -> CaseHash {
+    crate::tolerance::precision_digest(case)
 }
 
 #[derive(Default)]
@@ -91,10 +90,10 @@ impl Precision {
         ));
     }
 
-    pub fn insert(&mut self, call: &'static str, threshold: &'static str, id: &str) {
+    pub fn insert(&mut self, call: &'static str, threshold: &'static str, case: &Dict) {
         *self
             .proofs
-            .entry(case_hash(id))
+            .entry(case_hash(case))
             .or_default()
             .entry((call, threshold))
             .or_default() += 1;
@@ -142,22 +141,22 @@ impl Recordings {
                     .join(", ");
                 writeln!(
                     summary,
-                    "# {key} withheld SHA-256 {id}: copies proved conflicting rules: {conflicts}"
+                    "# {key} withheld shot SHA-256 {id}: copies proved conflicting rules: {conflicts}"
                 )?;
             } else if proved != copies {
                 writeln!(
                     summary,
-                    "# {key} withheld SHA-256 {id}: only {proved} of {copies} copies proved a precision departure"
+                    "# {key} withheld shot SHA-256 {id}: only {proved} of {copies} copies proved a precision departure"
                 )?;
             } else {
                 rules.entry(rule).or_default().push(id);
             }
         }
         rules.into_iter().map(|((call, threshold), ids)| {
-            writeln!(summary, "# {key} {call}, {threshold}: {} ids", ids.len())?;
+            writeln!(summary, "# {key} {call}, {threshold}: {} shots", ids.len())?;
             let lines = ids.iter().map(|id| format!("    \"{id}\",\n")).collect::<String>();
             Ok(format!(
-                "[[precision_departure]]\nfixture = {key:?}\ncall = {call:?}\nthreshold = {threshold:?}\nids_sha256 = [\n{lines}]"
+                "[[precision_departure]]\nfixture = {key:?}\ncall = {call:?}\nthreshold = {threshold:?}\nshots_sha256 = [\n{lines}]"
             ))
         }).collect()
     }
@@ -188,9 +187,7 @@ pub fn rebuild_precision(
         let cases = run.cases();
         let count = cases.len();
         // Count even copies skipped by the ordinary departure ledger.
-        recordings
-            .copies
-            .extend(cases.map(|case| case_hash(projection::id(case))));
+        recordings.copies.extend(cases.map(case_hash));
         run.precision_scan = Some(Precision::default());
         let previous = SCANNING.replace(true);
         let report = run.check_with(|_| {});
@@ -209,7 +206,11 @@ pub fn rebuild_precision(
             report.failure_count(),
         )?;
         for (id, reason) in &scan.malformed {
-            writeln!(summary, "# {} malformed SHA-256 {id}: {reason}", run.key)?;
+            writeln!(
+                summary,
+                "# {} malformed case id SHA-256 {id}: {reason}",
+                run.key
+            )?;
         }
         recordings.admitted.merge(scan);
     }
@@ -235,7 +236,7 @@ pub(super) fn verify_ledger(key: &str, rules: &[PrecisionDepartureRule]) -> Resu
     verify_unique(
         key,
         rules.iter().flat_map(|rule| {
-            rule.ids_sha256
+            rule.shots_sha256
                 .iter()
                 .map(|id| (id.as_str(), rule.call.as_str(), rule.threshold.as_str()))
         }),
@@ -1082,21 +1083,22 @@ mod tests {
         let key = "physics/strokes";
         let call = "shot_integrator.run";
         let id = "one-stable-id";
+        let case = Dict::new(vec![("id".into(), id.into()), ("call".into(), call.into())]);
         let mut recordings = Recordings {
-            copies: vec![case_hash(id); 2],
+            copies: vec![case_hash(&case); 2],
             admitted: Precision::default(),
         };
-        recordings.admitted.insert(call, "contact", id);
+        recordings.admitted.insert(call, "contact", &case);
         let mut second_recording = Precision::default();
-        second_recording.insert(call, "obstacle contact", id);
+        second_recording.insert(call, "obstacle contact", &case);
         recordings.admitted.merge(second_recording);
 
         let mut summary = String::new();
         let blocks = recordings.blocks(key, &mut summary).unwrap();
         assert!(blocks.is_empty());
-        let hash = golf_sim_base::digest::sha256_hex(id.as_bytes());
+        let hash = crate::tolerance::precision_key(&case);
         assert!(
-            summary.contains(&format!("{key} withheld SHA-256 {hash}"))
+            summary.contains(&format!("{key} withheld shot SHA-256 {hash}"))
                 && summary.contains("conflicting rules")
                 && summary.contains("(contact)")
                 && summary.contains("(obstacle contact)"),

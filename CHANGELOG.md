@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **The Godot binding.** `golf-sim-godot` binds the core to Godot 4.7: `GolfSession` plays a hole, a round or the range from the game's stamped commands, and `GolfCourse` answers a view's queries about a course.
+- **Precision departures list the shot.** A precision departure names a shot by a SHA-256 of its case id without its trailing index, its call and its input, so a reference test that gains or loses shots no longer moves the other shots' listings (ADR 0022).
+- **Public API and format changes.**
+  - `departures.toml`: `precision_departure` lists `shots_sha256` in place of `ids_sha256`.
+  - `golf_sim_testkit::tolerance::precision_key` is new.
+
 ## 0.6.0 (2026-12-04)
 
 The course and tuning tools run on the core.

@@ -40,9 +40,7 @@ use std::{
 };
 
 use golf_sim_base::{
-    corpus,
-    digest::sha256_hex,
-    local_data,
+    corpus, local_data,
     variant::{Dict, Variant},
 };
 
@@ -748,7 +746,7 @@ impl FixtureRun {
             Err(_) => true,
         };
         if outside && let Ok(Some(proof)) = self.prove_precision(case, course, call, false) {
-            scan.insert(call.name, proof.threshold, projection::id(case));
+            scan.insert(call.name, proof.threshold, case);
             return Ok(proof.outcome());
         }
         outcome.map(Into::into)
@@ -758,10 +756,10 @@ impl FixtureRun {
         if self.precision_departures.is_empty() {
             return None;
         }
-        let digest = sha256_hex(projection::id(case).as_bytes());
+        let key = crate::tolerance::precision_key(case);
         self.precision_departures
             .iter()
-            .find(|rule| rule.ids_sha256.contains(&digest))
+            .find(|rule| rule.shots_sha256.contains(&key))
     }
 
     fn stroke_outcome(&self, case: &Dict, course: Option<&Course>, drift: bool) -> Result<Variant> {

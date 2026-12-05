@@ -1375,6 +1375,8 @@ mod precision_tests {
                 ("output", shot_snapshot(result)),
             ])
         };
+        let shot_key =
+            |id: &str| crate::tolerance::precision_key(case(id, &reference).as_dict().unwrap());
         let fixture = record! {
             format: 1_i64,
             layer: "physics/strokes",
@@ -1406,10 +1408,10 @@ mod precision_tests {
 fixture = 'stroke/facade'
 call = 'stroke.play'
 threshold = 'recorded launch'
-ids_sha256 = [ 'other-key' ]
+shots_sha256 = [ 'other-key' ]
 "#;
         fs::write(&ledger, format!(
-            "[[precision_departure]]\nfixture = 'physics/strokes'\ncall = 'shot_integrator.run'\nthreshold = 'stop'\nids_sha256 = ['stale']\n{other}"
+            "[[precision_departure]]\nfixture = 'physics/strokes'\ncall = 'shot_integrator.run'\nthreshold = 'stop'\nshots_sha256 = ['stale']\n{other}"
         )).unwrap();
         let run = || {
             crate::corpus::rebuild_precision(
@@ -1422,9 +1424,9 @@ ids_sha256 = [ 'other-key' ]
         };
         assert!(run().contains("3 cases, 1 proved, 0 refused, 1 failed"));
         let first = fs::read_to_string(&ledger).unwrap();
-        assert!(first.contains(&sha256_hex(b"proved")));
+        assert!(first.contains(&shot_key("proved")));
         for id in ["wrong-rest", "already-passes", "stale"] {
-            assert!(!first.contains(&sha256_hex(id.as_bytes())));
+            assert!(!first.contains(&shot_key(id)));
             assert!(!first.contains(id));
         }
         assert!(first.ends_with(other));
@@ -1437,7 +1439,7 @@ ids_sha256 = [ 'other-key' ]
         fs::copy(&path, &verified).unwrap();
         fs::write(
             testdata.join("departures.toml"),
-            first.replace(&sha256_hex(b"proved"), &sha256_hex(b"wrong-rest")),
+            first.replace(&shot_key("proved"), &shot_key("wrong-rest")),
         )
         .unwrap();
         let error = crate::corpus::FixtureRun::read(&verified, None, &[])
@@ -1464,8 +1466,8 @@ ids_sha256 = [ 'other-key' ]
         );
 
         let conflict = format!(
-            "{first}\n[[precision_departure]]\nfixture = \"physics/strokes\"\ncall = \"shot_integrator.run\"\nthreshold = \"contact\"\nids_sha256 = [\"{}\"]\n",
-            sha256_hex(b"proved")
+            "{first}\n[[precision_departure]]\nfixture = \"physics/strokes\"\ncall = \"shot_integrator.run\"\nthreshold = \"contact\"\nshots_sha256 = [\"{}\"]\n",
+            shot_key("proved")
         );
         fs::write(testdata.join("departures.toml"), conflict).unwrap();
         let error = crate::corpus::FixtureRun::read(&verified, None, &[])
@@ -1478,6 +1480,7 @@ ids_sha256 = [ 'other-key' ]
             .join("../../testdata/courses/test-course");
         fs::write(testdata.join("departures.toml"), &first).unwrap();
         let mut fixture = fixture.as_dict().unwrap().clone();
+        let mut corrupt_ledger = String::new();
         for (key, descriptor, reason) in [
             (
                 "course",
@@ -1504,6 +1507,12 @@ ids_sha256 = [ 'other-key' ]
                 .cloned()
                 .chain([(key.into(), descriptor)]);
             *row = Variant::Dict(Dict::new(inputs.collect()));
+            // A departure lists a shot by its input, so the ledger lists the corrupt shot itself.
+            corrupt_ledger = first.replace(
+                &shot_key("proved"),
+                &crate::tolerance::precision_key(&corrupt),
+            );
+            fs::write(testdata.join("departures.toml"), &corrupt_ledger).unwrap();
             *fixture.get_mut("cases").unwrap() = array(
                 (0..100)
                     .map(|n| case(&format!("valid-{n:03}"), &computed))
@@ -1525,7 +1534,7 @@ ids_sha256 = [ 'other-key' ]
 
         fs::write(
             testdata.join("departures.toml"),
-            format!("{first}\n[[departure]]\nid = 'proved'\nlayer = 'physics/strokes'\nchange = 'previous change'\n"),
+            format!("{corrupt_ledger}\n[[departure]]\nid = 'proved'\nlayer = 'physics/strokes'\nchange = 'previous change'\n"),
         )
         .unwrap();
         let error =
@@ -1579,15 +1588,15 @@ ids_sha256 = [ 'other-key' ]
             array([case("proved", &rejected), case(matching, &reference)]);
         write_fixture(&duplicate, Variant::Dict(fixture));
 
-        let one_proof = sha256_hex(b"proved");
-        let both_proved = sha256_hex(matching.as_bytes());
+        let one_proof = shot_key("proved");
+        let both_proved = shot_key(matching);
         for files in [[path.clone(), duplicate.clone()], [duplicate.clone(), path]] {
             let summary =
                 crate::corpus::rebuild_precision(&files, None, &[], Some(&test_ledger)).unwrap();
             let saved = fs::read_to_string(&test_ledger).unwrap();
             assert!(!saved.contains(&one_proof), "one good copy admitted the id");
             assert!(saved.contains(&both_proved));
-            assert!(summary.contains(&format!("withheld SHA-256 {one_proof}")));
+            assert!(summary.contains(&format!("withheld shot SHA-256 {one_proof}")));
             assert!(summary.contains("only 1 of 2 copies proved a precision departure"));
         }
         let error = crate::corpus::FixtureRun::read(&duplicate, None, &[])
