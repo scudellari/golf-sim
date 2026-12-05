@@ -32,7 +32,8 @@ pub(super) fn run(case: &Dict) -> Result<Variant, String> {
                 .get("tape")
                 .and_then(Tape::from_variant)
                 .ok_or_else(|| format!("{id}: input.tape: expected a swing tape"))?;
-            replayed(&tape).map_err(|error| format!("{id}: {error}"))
+            let texts = matches!(input.get("texts"), Some(Variant::Bool(true)));
+            replayed(&tape, texts).map_err(|error| format!("{id}: {error}"))
         }
         call => Err(format!("{id}: unknown call {call:?}")),
     }
@@ -114,8 +115,10 @@ fn style_row(id: &str) -> Option<Variant> {
     ]))
 }
 
-/// The tape replayed, judged as measured, placed and without each derived checkpoint.
-fn replayed(tape: &Tape) -> Result<Variant, String> {
+/// The tape replayed, judged as measured, placed and without each derived checkpoint, and with
+/// `texts` the player's words: the help, each checkpoint's name, text and fix, and each fault's text
+/// and fix.
+fn replayed(tape: &Tape, texts: bool) -> Result<Variant, String> {
     let scheme = scheme::replay(tape).ok_or("not a scheme style")?;
     let mut out = vec![
         ("done", Variant::Bool(scheme.is_done())),
@@ -158,6 +161,36 @@ fn replayed(tape: &Tape) -> Result<Variant, String> {
         ("placed", Variant::Array(Array::new(placed))),
         ("without", Variant::Array(Array::new(without))),
     ]);
+    if texts {
+        let words = |items: &[&str]| {
+            Variant::Array(Array::new(items.iter().map(|&item| item.into()).collect()))
+        };
+        out.push((
+            "texts",
+            object([
+                ("help", scheme.help().as_str().into()),
+                (
+                    "checkpoints",
+                    list(
+                        result
+                            .checkpoints
+                            .iter()
+                            .map(|cp| words(&[cp.name, &cp.text, &cp.fix])),
+                    ),
+                ),
+                (
+                    "faults",
+                    list(
+                        result
+                            .channels
+                            .faults
+                            .iter()
+                            .map(|fault| words(&[&fault.text, &fault.fix])),
+                    ),
+                ),
+            ]),
+        ));
+    }
     Ok(object(out))
 }
 
