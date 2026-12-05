@@ -379,7 +379,11 @@ impl Run<'_> {
             .min(cup_fraction);
         let elapsed = dt * fraction;
         self.position = if fraction < 1.0 {
-            from + step.travel * fraction
+            // The reference interpolates the height between the step's ends. Once to.y is
+            // rounded, to.y minus from.y is not travel.y, so the two forms differ in the last bit.
+            let mut position = from + step.travel * fraction;
+            position.y = lerpf(from.y, to.y, fraction);
+            position
         } else {
             to
         };

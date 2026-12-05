@@ -1204,6 +1204,101 @@ mod precision_tests {
     };
     use std::fs;
 
+    /// A trunk contact on the test course replayed with the reference's operations in double
+    /// precision gives the core's event to the bit, so the precision proof can reach it.
+    #[test]
+    fn a_trunk_contact_replays_to_the_core_s_event() {
+        let course = Course::open(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../testdata/courses/test-course"),
+        )
+        .unwrap();
+        let ground = CourseGround::new(&course, 0.5, 0.3, 3.05);
+        let air = ConstantAir::new(sim::standard_air());
+        let trunks = reference_precision::trunks(Some(&course));
+        let mut contacts = 0;
+        for tree in course
+            .data()
+            .trees
+            .instances
+            .iter()
+            .filter(|tree| tree.crown_base_m > 2.0 || tree.cone)
+            .take(40)
+        {
+            for (bearing, speed) in [(0.3, 18.0), (1.9, 23.0), (3.4, 27.0), (4.6, 31.0)] {
+                let away = Vec3::new(fm::cos(bearing), 0.0, fm::sin(bearing));
+                let start = tree.base + away * 5.0;
+                let at = Vec3::new(
+                    start.x,
+                    ground.sample_ground(start.x, start.z).height_m + 1.0,
+                    start.z,
+                );
+                let launch = Launch::from_readout(
+                    &t::BALL,
+                    at,
+                    -away,
+                    LaunchReadout {
+                        ball_speed_mps: speed,
+                        launch_angle_rad: -0.01,
+                        spin_rate_rad_s: 300.0,
+                        ..LaunchReadout::default()
+                    },
+                );
+                let options = Options::default();
+                let core = integrator::run(
+                    &launch,
+                    &t::BALL,
+                    &air,
+                    &ground,
+                    None,
+                    options,
+                    &mut NoProbe,
+                );
+                if core
+                    .events
+                    .get(1)
+                    .is_none_or(|event| event.kind != EventKind::Obstacle)
+                {
+                    continue;
+                }
+                let flight = Flight {
+                    launch: &launch,
+                    ball: &t::BALL,
+                    air: &air,
+                    ground: &ground,
+                    cup: None,
+                    trunks: &trunks,
+                    t0: options.time_s,
+                    step_scale: options.step_scale,
+                };
+                let replayed = reference_precision::first_event(&flight, Precision::Double)
+                    .unwrap_or_else(|why| panic!("no replay at tree {:?}: {why}", tree.base));
+                let event = &core.events[1];
+                let bits = |v: Vec3| [v.x, v.y, v.z].map(Real::to_bits);
+                assert_eq!(
+                    bits(replayed.position),
+                    bits(event.position),
+                    "position at tree {:?}",
+                    tree.base
+                );
+                assert_eq!(
+                    bits(replayed.velocity),
+                    bits(event.velocity),
+                    "velocity at tree {:?}",
+                    tree.base
+                );
+                assert_eq!(
+                    replayed.time_s.to_bits(),
+                    event.time_s.to_bits(),
+                    "time at tree {:?}",
+                    tree.base
+                );
+                contacts += 1;
+            }
+        }
+        assert!(contacts >= 5, "{contacts} trunk contacts replayed");
+    }
+
     fn corrupt_field(value: &Variant, path: &str, replacement: Option<Variant>) -> Variant {
         let (head, tail) = path
             .split_once('.')
