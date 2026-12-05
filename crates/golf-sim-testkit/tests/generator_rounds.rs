@@ -198,3 +198,69 @@ fn a_request_that_gives_no_round_is_held_to_its_error_and_log() {
     let report = check(&fixture, "refused-other").unwrap_err();
     assert!(report.contains("cases[0].output.error"), "{report}");
 }
+
+#[test]
+fn a_public_wet_hollow_day_whose_centre_moved_fails() {
+    let mut fixture = public();
+    let (at, hour, area) = cases(&mut fixture)
+        .iter()
+        .enumerate()
+        .find_map(|(at, case)| {
+            let Variant::Dict(case) = case else {
+                return None;
+            };
+            let Some(Variant::Dict(layers)) = case.get("layers") else {
+                return None;
+            };
+            let Some(Variant::Array(hours)) = layers.get("hours") else {
+                return None;
+            };
+            hours.items.iter().enumerate().find_map(|(hour, layers)| {
+                let Variant::Dict(layers) = layers else {
+                    return None;
+                };
+                let Some(Variant::Array(areas)) = layers.get("ground_under_repair") else {
+                    return None;
+                };
+                areas
+                    .items
+                    .iter()
+                    .position(|area| {
+                        matches!(area, Variant::Dict(area)
+                            if area.get("reason").and_then(Variant::as_str) == Some("wet hollow"))
+                    })
+                    .map(|area| (at, hour, area))
+            })
+        })
+        .expect("a public day marks a wet hollow");
+    check(&fixture, "hollow").unwrap();
+    let Variant::Dict(case) = &mut cases(&mut fixture)[at] else {
+        unreachable!()
+    };
+    let Some(Variant::Dict(layers)) = case.get_mut("layers") else {
+        unreachable!()
+    };
+    let Some(Variant::Array(hours)) = layers.get_mut("hours") else {
+        unreachable!()
+    };
+    let Variant::Dict(layers) = &mut hours.items[hour] else {
+        unreachable!()
+    };
+    let Some(Variant::Array(areas)) = layers.get_mut("ground_under_repair") else {
+        unreachable!()
+    };
+    let Variant::Dict(area) = &mut areas.items[area] else {
+        unreachable!()
+    };
+    let Some(Variant::Vector2(centre)) = area.get_mut("centre") else {
+        panic!("expected a centre");
+    };
+    centre.values[0] += 0.01;
+    let report = check(&fixture, "hollow-moved").unwrap_err();
+    assert!(
+        report.contains(&format!(
+            "cases[{at}].output.layers.hours[{hour}].ground_under_repair"
+        )),
+        "{report}"
+    );
+}

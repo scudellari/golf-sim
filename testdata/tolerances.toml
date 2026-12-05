@@ -467,9 +467,10 @@ fields = { "layers.round.calendar" = { rel = 1e-12 }, "layers.round.scheduled_ca
 # sums in single-precision vectors and golf-sim in double: a node moves by up to 2.1 steps and a
 # cup's grade by 0.06 in the recorded courses. The wetness of a node takes the log of a slope from
 # the course's heights, and the one-step height differences of a real course move it by up to
-# 7.3e-6 relative. Every authored cup holds at the fastest speed searched, so the holding probes
-# beside the analysis reach the bisection: 13 of a consumer's probes settle between the slowest
-# and fastest speeds, and every probe's speed matches exactly.
+# 7.3e-6 relative. Most authored cups hold at the fastest speed searched, so the holding probes
+# beside the analysis reach the bisection: the coastal test course's third green puts three
+# public cups and two public probes between the slowest and fastest speeds, 13 of a consumer's
+# probes settle there, and every cup's and probe's speed matches exactly.
 ["generator/analysis"]
 abs = 0.0
 rel = 0.0

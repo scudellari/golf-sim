@@ -1,6 +1,6 @@
 # 0021. Generated days are compared field by field
 
-- Status: Accepted
+- Status: Accepted, amended below (2026-12-04)
 - Date: 2026-12-04
 
 ## Context
@@ -28,3 +28,7 @@ golf-sim's passes match the earlier implementation's within the generator's tole
 - A consumer's recording holds the layers of 330 days: a real course 152 (111 that mark a wet hollow), the lab hole 89 (41), the coastal test course 49 and the test course 40. 17 of the hollow days are also sampled. The public fixture holds 17 sampled days and no hollow. Every day passes, and no pin, tee, drop zone, check or hourly layer differs at all.
 - Between the sampled seeds only the outcome is checked. A layer that drifts there is found only through a sampled day, a traced pass run or a check iteration.
 - The divot bearing's absolute bound comes from one hollow day whose bearing is 1.04e-5 rad and differs by 5.6e-17, more than 1e-12 of its value. The bearing is the difference of two terms near a quarter turn, so this is their last place. The wear pass reads only the setup and the tees, which match exactly, so the hollow's centre does not move it. About 150 recorded bearings lie within 1e-3 of a full turn's wrap, where a last-place difference would show as a whole turn and fail.
+
+## Amendment (2026-12-04): a public hollow and a public bisection
+
+The coastal test course now has a dip in its first fairway and a third green tilted at 3.5%. The public fixture of `generator/rounds` holds 160 rounds and the layers of 17 days, one of which marks a wet hollow (the coastal course's seed 18). The public fixture of `generator/analysis` has three cups and two probes whose holding speed lies between the slowest and fastest speeds searched, so the bisection is checked without the local data. The hollow day's layers take part of the coastal course's share of the public bytes, so its public rounds fell from 40 to 30 and the total from 170 to 160. The hollow stays public only while seed 18 comes early enough to fit; the reference's recorder fails when the public days lose it. `a_public_wet_hollow_day_whose_centre_moved_fails` and `a_public_holding_probe_reaches_the_bisection_and_its_speed_is_held` fail if either goes.
