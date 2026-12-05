@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0 (2026-12-04)
+
+The course and tuning tools run on the core.
+
+- **The course tools.** `golf probe` plays the default golfer's stand-in shots on a tilted plane, and `golf reach` drives each tee, plays on from the middle tee and tests each cup on a baked course; it exits 1 when a cup does not hold a ball.
+- **The tuning tables.** `golf bag`, `golf lie-table`, `golf fat-table`, `golf tee-table` and `golf sweep-swing` print the bag's yardages and the range tables. Each command prints the lines its reference tool prints.
+- **Strategy and play.** `golf strategy` counts how often a generated day changes a sensible player's plan for a hole, and exits 1 when it changes too little. `golf play-course` plays every hole of a course in one generated day and prints a line a hole; it exits 1 when a hole is not played out.
+- **`golf corpus`.** It gains `tools/probe` and `tools/strategy`, which hold each tool's values before the reference prints them.
+- **Public API changes.**
+  - `tools` is new: `bag`, `probe`, `reach`, `tables`, `sweep` and `strategy`, with `contact_key`, `zone_key` and `end_key`.
+  - `observe::shape_text`, `strike_text`, `fault_text`, `power_text` and `ON_TIME_FAULT` are new.
+  - `Range::last_result` is new.
+
 ## 0.5.1 (2026-12-04)
 
 A consumer can check its cached real-course recordings as the local data root's cases are checked.
