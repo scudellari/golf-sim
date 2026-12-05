@@ -129,8 +129,9 @@ enum Stage {
     Swing(LiveSwing),
     /// The swing has ended and its stroke waits to be played.
     Commit(LiveSwing),
-    /// The playback of the last stroke played, with the meter of the swing that played it.
-    Watch(LiveSwing),
+    /// The playback of the last stroke played, with the meter of the swing that played it. An
+    /// exact stroke has no meter.
+    Watch(Option<LiveSwing>),
     Idle(Pause),
 }
 
@@ -223,6 +224,26 @@ impl StrokeLoop {
     /// Takes up `club` with the player's Stock for it.
     pub fn select_club(&mut self, club: ClubId) {
         self.address.select_club(club, &self.profile);
+    }
+
+    /// Takes up the setup of an exact stroke at the address: `club` with its stock address,
+    /// aimed along `direction`, so the view and the next address show the stroke being played.
+    pub fn address_exact(
+        &mut self,
+        club: ClubId,
+        direction: Vec3,
+        now_usec: i64,
+        world: &impl AddressWorld,
+    ) {
+        self.address.setup = Setup {
+            club,
+            address: Address::stock(club),
+            slot: 0,
+            shape: 0,
+            height: 0,
+        };
+        self.address.aim_offset_rad = self.address.offset_toward(direction);
+        self.refresh(now_usec, world);
     }
 
     pub fn defer_previews(&mut self, on: bool) {
@@ -603,14 +624,39 @@ impl StrokeLoop {
     /// apex the flight plays at the profile's pace as it stands now. The swing must have been
     /// committed.
     pub fn watch(&mut self, result: StrokeResult, impact: i64, report: ShotReport) -> Vec<Event> {
+        let Stage::Commit(swing) = std::mem::replace(&mut self.stage, Stage::Address) else {
+            panic!("a mode watches only a committed stroke");
+        };
+        self.start_watch(Some(swing), result, impact, report)
+    }
+
+    /// Starts the playback of an exact stroke its mode has just played from the address, with no
+    /// meter. The loop must be at the address.
+    pub fn watch_exact(
+        &mut self,
+        result: StrokeResult,
+        impact: i64,
+        report: ShotReport,
+    ) -> Vec<Event> {
+        assert!(
+            matches!(self.stage, Stage::Address),
+            "an exact stroke is played from the address"
+        );
+        self.start_watch(None, result, impact, report)
+    }
+
+    fn start_watch(
+        &mut self,
+        swing: Option<LiveSwing>,
+        result: StrokeResult,
+        impact: i64,
+        report: ShotReport,
+    ) -> Vec<Event> {
         self.stroke = None;
         self.played = Some(Played {
             watch: Watch::new(result, impact, self.profile.settings.pace),
             report: report.clone(),
         });
-        let Stage::Commit(swing) = std::mem::replace(&mut self.stage, Stage::Address) else {
-            panic!("a mode watches only a committed stroke");
-        };
         self.stage = Stage::Watch(swing);
         vec![
             Event {
@@ -662,7 +708,7 @@ impl StrokeLoop {
     /// The meter, from the swing key until the watch of its stroke ends.
     pub(super) fn meter(&self, now_usec: i64) -> Option<SwingView> {
         match &self.stage {
-            Stage::Swing(live) | Stage::Commit(live) | Stage::Watch(live) => {
+            Stage::Swing(live) | Stage::Commit(live) | Stage::Watch(Some(live)) => {
                 Some(live.view_at(now_usec))
             }
             _ => None,

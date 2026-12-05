@@ -657,3 +657,89 @@ fn a_ball_played_again_at_a_later_clock_waits_for_its_own_preview() {
         "the stroke moved the clock, so the preview of the old world is gone"
     );
 }
+
+fn first_aim(console: &Console) -> Vec3 {
+    console.hole().advice().unwrap().first_aim
+}
+
+#[test]
+fn an_exact_stroke_plays_as_the_hole_plays_it_and_replays() {
+    let mut console = console(Mode::Tour);
+    let aim = first_aim(&console).rotated(Vec3::new(0.0, 1.0, 0.0), 0.3);
+    let mut hole = console.hole().clone();
+    console.advance(1_000_000).unwrap();
+    let events = console
+        .stroke_exact(1_000_000, ClubId::Iron7, aim, 0.8, 0.12)
+        .unwrap();
+    assert_eq!(
+        events.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        [EventKind::Impact, EventKind::PhaseChanged]
+    );
+    assert_eq!(console.view(1_000_000).stroke.phase, Phase::Watch);
+    let watched = console.view(1_000_000).stroke;
+    assert!(watched.meter.is_none(), "an exact swing has no meter");
+    assert_eq!(
+        watched.address.club,
+        ClubId::Iron7,
+        "the watch shows the club played"
+    );
+    assert!(
+        watched.aim.distance_to(aim) < 1e-9,
+        "and its aim: {:?} against {aim:?}",
+        watched.aim
+    );
+
+    let choice = StrokeChoice::stock(ClubId::Iron7, Vec3::ZERO)
+        .with_aim_direction(aim)
+        .with_swing(Swing::Exact {
+            power: 0.8,
+            timing_fault: 0.12,
+            strike_m: None,
+        });
+    let step = hole.act(Action::Stroke(choice)).unwrap();
+    assert_eq!(console.last_result(), step.stroke.as_ref());
+    assert_eq!(console.hole().record(), hole.record());
+
+    let bytes = console.hole().record().to_bytes().unwrap();
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+    let course = Course::open(&data.join("courses/test-course")).unwrap();
+    let resumed = Hole::resume(course, &bytes).unwrap();
+    assert_eq!(resumed.record(), console.hole().record());
+    assert_eq!(resumed.ball_lie(), console.hole().ball_lie());
+}
+
+#[test]
+fn an_exact_stroke_is_refused_away_from_the_address() {
+    let mut console = console(Mode::Tour);
+    let aim = first_aim(&console);
+    console.advance(1_000_000).unwrap();
+    console
+        .stroke_exact(1_000_000, ClubId::Iron7, aim, 0.8, 0.0)
+        .unwrap();
+    console.advance(1_100_000).unwrap();
+    let record = console.hole().record().clone();
+    assert_eq!(
+        console.stroke_exact(1_100_000, ClubId::Iron7, aim, 0.8, 0.0),
+        Err(golf_sim::hole::prompt::ActionRefusal::NotAtAddress)
+    );
+    assert_eq!(console.hole().record(), &record, "the hole is unchanged");
+}
+
+#[test]
+fn an_exact_stroke_gives_up_a_caddie_plan_on_its_way() {
+    let mut console = console(Mode::Easy);
+    console.defer_previews(true);
+    console.advance(1_000_000).unwrap();
+    assert!(
+        console.pending_previews().contains(&PreviewJob::Plan),
+        "the caddie is asked at the address"
+    );
+    let aim = first_aim(&console);
+    console
+        .stroke_exact(1_000_000, ClubId::Iron7, aim, 0.8, 0.0)
+        .unwrap();
+    assert!(
+        !console.pending_previews().contains(&PreviewJob::Plan),
+        "the player's stroke gives the plan up"
+    );
+}

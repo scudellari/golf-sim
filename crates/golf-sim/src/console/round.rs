@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use golf_sim_base::{Real, Vec3, variant::Dict};
+use golf_sim_base::{ClubId, Real, Vec3, variant::Dict};
 use golf_sim_conditions::{analysis::value::CourseAnalysis, plan::RoundPlan};
 use golf_sim_course::course::Course;
 use golf_sim_stroke::results::StrokeResult;
@@ -160,6 +160,27 @@ impl RoundConsole {
     ) -> Result<Vec<Event>, ActionRefusal> {
         let events = self.console.finish_stroke_from(job, rest)?;
         Ok(self.follow(events))
+    }
+
+    /// Plays an exact stroke from the address of the hole in play, as `Console::stroke_exact`
+    /// does, with what the round makes of it. It answers a pick-up offer, as any input does.
+    /// Advance the round to `time_usec` first. Refused between holes.
+    pub fn stroke_exact(
+        &mut self,
+        time_usec: i64,
+        club: ClubId,
+        aim_direction: Vec3,
+        power: Real,
+        timing_fault: Real,
+    ) -> Result<Vec<Event>, ActionRefusal> {
+        if self.shown() != Shown::Playing {
+            return Err(ActionRefusal::NotAtAddress);
+        }
+        let played =
+            self.console
+                .stroke_exact(time_usec, club, aim_direction, power, timing_fault)?;
+        self.offered = false;
+        Ok(self.follow(played))
     }
 
     /// Applies one command at its stamp, after whatever falls due without a command up to it.

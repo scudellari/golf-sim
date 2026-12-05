@@ -19,6 +19,8 @@ pub enum ActionRefusal {
     Rules(Refusal),
     Invalid(RecordRefusal),
     PreviewUnavailable,
+    /// A console plays an exact stroke only from the address.
+    NotAtAddress,
 }
 
 impl From<RecordRefusal> for ActionRefusal {
@@ -33,6 +35,7 @@ impl fmt::Display for ActionRefusal {
             Self::Rules(error) => error.fmt(f),
             Self::Invalid(error) => error.fmt(f),
             Self::PreviewUnavailable => f.write_str("preview is available in Caddie mode"),
+            Self::NotAtAddress => f.write_str("an exact stroke is played from the address"),
         }
     }
 }

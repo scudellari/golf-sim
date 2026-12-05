@@ -57,6 +57,7 @@ func _init() -> void:
 		"refused_text": refused[0].get("text", "") if refused.size() == 1 else "",
 		"result_samples": session.last_result()["positions"].size(),
 		"doubles": _doubles(session.last_result()),
+		"exact": _exact(course, profile),
 		"observed": session.observe() != null,
 		"commit": GolfSession.versions().get("commit", ""),
 		"round_columns": round.view(0)["round"]["columns"].size() if round != null else -1,
@@ -146,3 +147,22 @@ func _doubles(shot: Dictionary) -> Dictionary:
 			var p: PackedFloat64Array = each["position_xyz"]
 			narrows = narrows and p.size() == 3 and Vector3(p[0], p[1], p[2]) == each["position"]
 	return {"narrows": narrows, "finer": finer, "interval": shot["sample_interval_s"]}
+
+
+## An exact stroke from the first address, a second one refused while the first plays, and the
+## record replayed.
+func _exact(course: GolfCourse, profile: Dictionary) -> Dictionary:
+	var session := GolfSession.open_hole(course, 1, "middle", null, 1, profile, 0)
+	var played := session.stroke_exact(1_000_000, "7iron", Vector3(0, 0, -1), 0.8, 0.1)
+	var again := session.stroke_exact(1_100_000, "7iron", Vector3(0, 0, -1), 0.8, 0.1)
+	var unknown := session.stroke_exact(1_200_000, "8wood", Vector3(0, 0, -1), 0.8, 0.1)
+	var resumed := GolfSession.resume(course, session.record(), 0, profile, 0)
+	session.advance(60_000_000)
+	return {
+		"kinds": played.map(func(event: Dictionary) -> int: return event["kind"]),
+		"strokes": session.view(60_000_000)["hole"]["strokes"],
+		"samples": session.last_result()["positions"].size(),
+		"again": again[0]["text"] if again.size() == 1 else "",
+		"unknown": unknown[0]["text"] if unknown.size() == 1 else "",
+		"replays": resumed != null and resumed.record() == session.record(),
+	}

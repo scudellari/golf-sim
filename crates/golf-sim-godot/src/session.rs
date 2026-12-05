@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use godot::prelude::*;
 use golf_sim::{
-    base::{Seed, variant::Variant as Variant_},
+    base::{ClubId, Seed, variant::Variant as Variant_},
     conditions::{
         analysis::value::CourseAnalysis, generate, plan::RoundPlan, request::RoundRequest,
     },
@@ -175,6 +175,38 @@ impl GolfSession {
             Play::Range(range) => Ok(range.handle(command)),
         };
         self.events(result, time_usec)
+    }
+
+    /// Plays `club`, by its name such as "7iron", from the address at `time_usec` with an exact
+    /// swing of `power` and `timing_fault`, along `aim` with the club's stock address, as the
+    /// core's `Hole::act` plays that choice, and starts its playback. The record keeps the swing,
+    /// so it replays. Away from an address, on the range, or for an unknown club, one `Refused`
+    /// event says why.
+    #[func]
+    fn stroke_exact(
+        &mut self,
+        time_usec: i64,
+        club: GString,
+        aim: Vector3,
+        power: f64,
+        timing_fault: f64,
+    ) -> VarArray {
+        let Some(club) = ClubId::from_name(&club.to_string()) else {
+            return self.refused(time_usec, &format!("unknown club {club}"));
+        };
+        if matches!(self.play, Play::Range(_)) {
+            return self.refused(time_usec, "the range plays no exact stroke");
+        }
+        let aim = convert::vec3(aim);
+        // What falls due before the stroke reaches the caller even when the stroke is refused.
+        let mut events = self.advance(time_usec);
+        let result = match &mut self.play {
+            Play::Hole(console) => console.stroke_exact(time_usec, club, aim, power, timing_fault),
+            Play::Round(console) => console.stroke_exact(time_usec, club, aim, power, timing_fault),
+            Play::Range(_) => unreachable!("refused above"),
+        };
+        events.extend_array(&self.events(result, time_usec));
+        events
     }
 
     /// Moves the session's clock to `usec`: a swing that times out, a watch that ends.

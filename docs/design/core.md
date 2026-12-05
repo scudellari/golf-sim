@@ -98,7 +98,7 @@ func _process(_delta: float) -> void:
 	_draw(session.view(now))                                        # a Dictionary of the core's view values
 ```
 
-`GolfCourse` answers the queries a view makes to place or pick things (`ground_at`, `height_at`, `material_at`, `ray_hit`). It also hands over the payload's drawing data untouched. `GolfSession.traces(n)` and `log_tail(n)` give a feedback bundle the last strokes' traces and the core's log. The binding names no class of any game. It converts the core's own values to Godot values and back, and every call runs on the main thread.
+`GolfCourse` answers the queries a view makes to place or pick things (`ground_at`, `height_at`, `material_at`, `ray_hit`). It also hands over the payload's drawing data untouched. A game that judges its own swing plays a stroke with `GolfSession.stroke_exact(time_usec, club, aim, power, timing_fault)`: an exact swing from the address, with the club's stock address, as `Hole::act` plays it, recorded so it replays. `GolfSession.traces(n)` and `log_tail(n)` give a feedback bundle the last strokes' traces and the core's log. The binding names no class of any game. It converts the core's own values to Godot values and back, and every call runs on the main thread.
 
 ## The shape of the core
 

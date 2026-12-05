@@ -133,6 +133,29 @@ fn a_headless_godot_plays_hole_one_to_the_cup() {
         (interval - 1.0 / 60.0).abs() < 1e-14,
         "samples 1/60 s apart"
     );
+    let exact = &result["exact"];
+    assert_eq!(
+        exact["kinds"],
+        serde_json::json!([1, 0]),
+        "an exact stroke impacts and starts its watch"
+    );
+    assert_eq!(exact["strokes"].as_f64(), Some(1.0), "it is one stroke");
+    assert!(
+        exact["samples"].as_f64().unwrap() > 0.0,
+        "it has a playback"
+    );
+    assert!(
+        exact["again"]
+            .as_str()
+            .unwrap()
+            .contains("from the address"),
+        "a second one is refused during the watch"
+    );
+    assert!(
+        exact["unknown"].as_str().unwrap().contains("unknown club"),
+        "an unknown club is refused"
+    );
+    assert_eq!(exact["replays"], true, "its record replays");
     assert!(number("record_bytes") > 0.0, "the record holds the strokes");
     assert_eq!(
         number("resumed_strokes"),

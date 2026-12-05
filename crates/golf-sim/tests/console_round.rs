@@ -193,3 +193,68 @@ fn a_capped_round_picks_up_when_asked_twice_and_walks_to_each_tee() {
     assert_eq!(total.to_par, Some(holes));
     assert_eq!(player.press(Input::Skip), [EventKind::Left]);
 }
+
+#[test]
+fn an_exact_stroke_plays_after_the_briefing_closes() {
+    use golf_sim::hole::prompt::ActionRefusal;
+    use golf_sim_base::{ClubId, Vec3};
+
+    let mut player = Player {
+        round: round(PickUpRule::default()),
+        now: 1_000_000,
+    };
+    let aim = Vec3::new(0.0, 0.0, -1.0);
+    player.round.advance(player.now).unwrap();
+    assert_eq!(
+        player
+            .round
+            .stroke_exact(player.now, ClubId::Iron7, aim, 0.8, 0.0),
+        Err(ActionRefusal::NotAtAddress),
+        "nothing is played during the briefing"
+    );
+    player.press(Input::Skip);
+    player.now += STEP_USEC;
+    player.round.advance(player.now).unwrap();
+    let played = player
+        .round
+        .stroke_exact(player.now, ClubId::Iron7, aim, 0.8, 0.0)
+        .unwrap();
+    assert_eq!(
+        played.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        [
+            EventKind::Impact,
+            EventKind::PhaseChanged,
+            EventKind::RecordChanged
+        ],
+        "the round keeps the stroke in its record"
+    );
+    assert_eq!(player.phase(), Phase::Watch);
+    assert_eq!(player.round.hole().record().entries.len(), 1);
+}
+
+#[test]
+fn an_exact_stroke_turns_down_a_pick_up_offer() {
+    use golf_sim_base::{ClubId, Vec3};
+
+    let mut player = Player {
+        round: round(PickUpRule::cap(1)),
+        now: 1_000_000,
+    };
+    player.press(Input::Skip);
+    assert_eq!(player.press(Input::PickUp), [EventKind::Message]);
+    let offer = |player: &Player| player.round.view(player.now).round.unwrap().pick_up_offer;
+    assert!(offer(&player).is_some(), "the key offers the pick-up");
+    player.now += STEP_USEC;
+    player.round.advance(player.now).unwrap();
+    player
+        .round
+        .stroke_exact(
+            player.now,
+            ClubId::Iron7,
+            Vec3::new(0.0, 0.0, -1.0),
+            0.8,
+            0.0,
+        )
+        .unwrap();
+    assert_eq!(offer(&player), None, "the stroke turns it down");
+}

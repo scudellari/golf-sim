@@ -15,7 +15,7 @@ pub mod watch;
 
 use std::collections::VecDeque;
 
-use golf_sim_base::{PromptKind, Real, Surface, Vec2, Vec3, num::wrapf};
+use golf_sim_base::{ClubId, PromptKind, Real, Surface, Vec2, Vec3, num::wrapf};
 use golf_sim_conditions::{
     lies::{BallLie, Sit},
     world::World,
@@ -31,6 +31,7 @@ use self::{
     view::{ConsoleView, HudView, Phase},
 };
 use crate::{
+    action::{Action, StrokeChoice, Swing},
     hole::{FIRST_CLUB, Hole, prompt::ActionRefusal},
     observe,
     setup::{Mode, PlaySetting, PlaySettings, Profile},
@@ -302,6 +303,51 @@ impl Console {
         let report = observe::shot_report(facts, &result, self.strokes.address.situation.target);
         self.shown = Some(shown);
         Ok(self.strokes.watch(result, impact, report))
+    }
+
+    /// Plays `club` from the address at `time_usec` with an exact swing, along `aim_direction`
+    /// with the club's stock address, as [`Hole::act`] plays that choice, and starts its
+    /// playback. The stock address is the club's own, not the player's tuned Stock, and the gust
+    /// it meets is timed as `Hole::act` times it, whatever time the golfer spent at address.
+    /// The swing has no meter. The address takes up the club and the aim, and the player's
+    /// choice gives up a caddie plan still on its way. The record keeps the exact swing, so the
+    /// stroke replays.
+    ///
+    /// Advance the console to `time_usec` first, so the caller sees what fell due before the
+    /// stroke. Refused away from the address, with the console unchanged.
+    pub fn stroke_exact(
+        &mut self,
+        time_usec: i64,
+        club: ClubId,
+        aim_direction: Vec3,
+        power: Real,
+        timing_fault: Real,
+    ) -> Result<Vec<Event>, ActionRefusal> {
+        if self.briefing || !self.strokes.at_address() {
+            return Err(ActionRefusal::NotAtAddress);
+        }
+        if self.plan.take().is_some_and(|asked| asked.arriving) {
+            self.hole.drop_plan();
+        }
+        self.strokes
+            .address_exact(club, aim_direction, time_usec, &self.hole);
+        let choice = StrokeChoice::stock(club, Vec3::ZERO)
+            .with_aim_direction(aim_direction)
+            .with_swing(Swing::Exact {
+                power,
+                timing_fault,
+                strike_m: None,
+            });
+        let shown = self.hole.rules().clone();
+        let step = self.hole.act(Action::Stroke(choice))?;
+        let result = step.stroke.expect("a played stroke has a result");
+        let facts = self
+            .hole
+            .last_address()
+            .expect("a played stroke has an entry");
+        let report = observe::shot_report(facts, &result, self.strokes.address.situation.target);
+        self.shown = Some(shown);
+        Ok(self.strokes.watch_exact(result, time_usec, report))
     }
 
     /// Applies one command at its stamp, after whatever falls due without a command up to it.
