@@ -155,7 +155,6 @@ impl Tape {
         }
         let spec = &self.spec;
         let body = spec.body;
-        let calibration = &self.calibration;
         object([
             ("format", FORMAT.into()),
             ("scheme", self.scheme.as_str().into()),
@@ -181,15 +180,7 @@ impl Tape {
                 ]),
             ),
             ("forgiveness", (self.forgiveness.index() as i64).into()),
-            (
-                "calibration",
-                object([
-                    ("px_per_unit", calibration.px_per_unit.into()),
-                    ("swings", calibration.swings.into()),
-                    ("pointer", (calibration.pointer as i64).into()),
-                    ("extra", Variant::Dict(calibration.extra.clone())),
-                ]),
-            ),
+            ("calibration", self.calibration.to_variant()),
             ("start_usec", self.start_usec.into()),
             ("note", self.note.as_str().into()),
             ("checkpoint_id", self.checkpoint_id.as_str().into()),
@@ -238,7 +229,7 @@ impl Tape {
             options: options.clone(),
             spec: spec(data.get("spec")?)?,
             forgiveness: level,
-            calibration: calibration(data.get("calibration")?)?,
+            calibration: Calibration::from_variant(data.get("calibration")?)?,
             start_usec: integer(data.get("start_usec")?)?,
             stamps,
             note: text("note")?,
@@ -308,6 +299,25 @@ fn spec(data: &Variant) -> Option<SchemeSpec> {
             nominal_mps,
         },
     })
+}
+
+impl Calibration {
+    /// The record form, as a tape stores it and the reference's `SwingCalibration.to_dict()`
+    /// writes it.
+    pub fn to_variant(&self) -> Variant {
+        object([
+            ("px_per_unit", self.px_per_unit.into()),
+            ("swings", self.swings.into()),
+            ("pointer", (self.pointer as i64).into()),
+            ("extra", Variant::Dict(self.extra.clone())),
+        ])
+    }
+
+    /// None when `data` is not a calibration in the record form. A number may be an int or a
+    /// float, as the reference reads it from a tape or from its text form.
+    pub fn from_variant(data: &Variant) -> Option<Self> {
+        calibration(data)
+    }
 }
 
 fn calibration(data: &Variant) -> Option<Calibration> {

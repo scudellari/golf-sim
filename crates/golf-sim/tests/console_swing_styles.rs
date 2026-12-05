@@ -1,0 +1,373 @@
+use std::path::{Path, PathBuf};
+
+use golf_sim::{
+    console::{
+        Console, EventKind,
+        command::{Command, Input},
+        view::Phase,
+    },
+    hole::Hole,
+    records::hole::Entry,
+    setup::{HoleSetup, Mode, Profile},
+};
+use golf_sim_base::{Real, Seed, corpus, variant::Variant};
+use golf_sim_course::course::Course;
+use golf_sim_stroke::played::{Played, SchemeSwing};
+use golf_sim_testkit::reference_records::{ReferenceEntry, decode_hole};
+
+fn testdata() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
+}
+
+fn cases() -> Vec<golf_sim_base::variant::Dict> {
+    let fixture = corpus::read(&testdata().join("records/scheme_holes/fixture.bin")).unwrap();
+    let Some(Variant::Array(cases)) = fixture.as_dict().unwrap().get("cases") else {
+        panic!("expected cases");
+    };
+    cases
+        .items
+        .iter()
+        .map(|case| case.as_dict().unwrap().clone())
+        .collect()
+}
+
+fn get<'a>(dict: &'a golf_sim_base::variant::Dict, key: &str) -> &'a Variant {
+    dict.get(key).unwrap_or_else(|| panic!("missing {key}"))
+}
+
+fn int(value: &Variant) -> i64 {
+    let Variant::Int(value) = value else {
+        panic!("expected an int");
+    };
+    value.value()
+}
+
+/// A console on the case's hole and seed at Easy, as the reference's golfer played it.
+fn console(input: &golf_sim_base::variant::Dict) -> Console {
+    let course = Course::open(&testdata().join("courses/test-course")).unwrap();
+    let hole = int(get(input, "hole"));
+    let mut setup = HoleSetup::standard(&course, hole, Seed(int(get(input, "seed"))));
+    setup.settings.info_mode = Mode::Easy;
+    let profile = Profile {
+        settings: setup.settings,
+        starter_choice_made: true,
+        ..Profile::default()
+    };
+    Console::new(Hole::start(course, setup).unwrap(), profile)
+}
+
+/// The channels follow the stance's tilt, which the reference reads in single precision, so they
+/// agree within a few parts in a million.
+fn close(a: Real, b: Real) -> bool {
+    (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-6 * a.abs().max(b.abs()).max(1.0)
+}
+
+/// Each reference hole played in a swing style, from its own commands: the swing setup, the
+/// swing key and every lane and pointer stamp, gives the reference's entries and rests.
+#[test]
+fn a_hole_played_in_each_style_from_its_stamps_gives_the_references_entries() {
+    let cases = cases();
+    assert_eq!(cases.len(), 6);
+    for case in cases {
+        let id = get(&case, "id").as_str().unwrap().to_owned();
+        let input = get(&case, "input").as_dict().unwrap();
+        let output = get(&case, "output").as_dict().unwrap();
+        let mut console = console(input);
+        let Variant::Array(timeline) = get(input, "timeline") else {
+            panic!("{id}: expected a timeline");
+        };
+        for item in &timeline.items {
+            let item = item.as_dict().unwrap();
+            if let Some(Variant::Dict(command)) = item.get("command") {
+                let command = Command::from_dict(command).unwrap();
+                console
+                    .handle(command)
+                    .unwrap_or_else(|e| panic!("{id}: {e:?}"));
+            } else {
+                console
+                    .advance(int(get(item, "advance_usec")))
+                    .unwrap_or_else(|e| panic!("{id}: {e:?}"));
+            }
+        }
+        let Variant::PackedByteArray(bytes) = get(output, "record") else {
+            panic!("{id}: expected a record");
+        };
+        let reference = decode_hole(bytes, "test-course").unwrap();
+        let played: Vec<_> = console
+            .hole()
+            .record()
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Stroke(stroke) => Some(stroke.facts.clone()),
+                Entry::Decision(_) => None,
+            })
+            .collect();
+        assert_eq!(played.len(), reference.entries.len(), "{id}: strokes");
+        for (n, (facts, entry)) in played.iter().zip(&reference.entries).enumerate() {
+            let ReferenceEntry::Stroke(expected) = entry else {
+                panic!("{id}: expected a stroke");
+            };
+            let (Played::Scheme(ours), Played::Scheme(theirs)) = (&facts.played, &expected.played)
+            else {
+                panic!("{id}[{n}]: expected scheme strokes");
+            };
+            assert_eq!(facts.club_id, expected.club_id, "{id}[{n}]: club");
+            // The reference reads the lie's slope in single precision, so the stance's tilt and
+            // the drawn speed agree within a few parts in a billion.
+            let (a, b) = (&ours.tape.spec, &theirs.tape.spec);
+            assert!(
+                a.club_id == b.club_id
+                    && a.swing_length == b.swing_length
+                    && a.pace_scale == b.pace_scale
+                    && a.body == b.body
+                    && (a.tilt_rad - b.tilt_rad).abs() < 1e-7
+                    && (a.pose_speed_mps - b.pose_speed_mps).abs() < 1e-6,
+                "{id}[{n}]: the scheme's spec {a:?} against {b:?}"
+            );
+            assert_eq!(
+                ours.tape.stamps, theirs.tape.stamps,
+                "{id}[{n}]: the stamps"
+            );
+            assert_eq!(ours.impact_usec, theirs.impact_usec, "{id}[{n}]: impact");
+            assert!(
+                ours.channels
+                    .numbers()
+                    .iter()
+                    .zip(theirs.channels.numbers())
+                    .all(|(&a, b)| close(a, b)),
+                "{id}[{n}]: channels {:?} against {:?}",
+                ours.channels.numbers(),
+                theirs.channels.numbers()
+            );
+            // A later address starts when the watch before it ends, which the playback's own
+            // rounding moves by microseconds.
+            let gust = (facts.gust_time_s - expected.gust_time_s).abs();
+            assert!(
+                if n == 0 { gust == 0.0 } else { gust < 1e-3 },
+                "{id}[{n}]: gust time differs by {gust} s"
+            );
+            let delta = (facts.rest - expected.rest).length();
+            assert!(delta <= 0.05, "{id}[{n}]: rest differs by {delta} m");
+        }
+        let bytes = console.hole().record().to_bytes().unwrap();
+        let course = Course::open(&testdata().join("courses/test-course")).unwrap();
+        let resumed = Hole::resume(course, &bytes).unwrap_or_else(|e| panic!("{id}: {e}"));
+        assert_eq!(resumed.record().to_bytes().unwrap(), bytes, "{id}: replays");
+    }
+}
+
+fn setup_text(style: &str, swings: i64) -> String {
+    format!(
+        r#"{{"calibrations":{{"{style}/mouse":"{{\"extra\":{{}},\"pointer\":0,\"px_per_unit\":400.0,\"swings\":{swings}}}"}},"forgiveness":"Club","format":"swing-setup/1","guide":false,"pointer":"Mouse","style":"{style}"}}"#
+    )
+}
+
+/// The first reference tape of `style`, its stamps moved to start at `t0`.
+fn stamps(style: &str, t0: i64) -> Vec<Command> {
+    let case = cases()
+        .into_iter()
+        .find(|case| {
+            get(case, "id")
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{style}/"))
+        })
+        .unwrap();
+    let output = get(&case, "output").as_dict().unwrap();
+    let Variant::PackedByteArray(bytes) = get(output, "record") else {
+        panic!("expected a record");
+    };
+    let reference = decode_hole(bytes, "test-course").unwrap();
+    let ReferenceEntry::Stroke(facts) = &reference.entries[0] else {
+        panic!("expected a stroke");
+    };
+    let Played::Scheme(swing) = &facts.played else {
+        panic!("expected a scheme stroke");
+    };
+    let swing: &SchemeSwing = swing;
+    swing
+        .tape
+        .stamps
+        .iter()
+        .map(|stamp| {
+            let (kind, code, raw) = stamp.parts();
+            Command::new(
+                stamp.usec - swing.tape.start_usec + t0,
+                Input::SwingInput { kind, code, raw },
+            )
+        })
+        .collect()
+}
+
+fn playing(style: &str, swings: i64) -> Console {
+    let input = cases()
+        .into_iter()
+        .find(|case| {
+            get(case, "id")
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{style}/"))
+        })
+        .map(|case| get(&case, "input").as_dict().unwrap().clone())
+        .unwrap();
+    let mut console = console(&input);
+    console.advance(250_000).unwrap();
+    console
+        .handle(Command::new(
+            250_000,
+            Input::SwingSetup(setup_text(style, swings)),
+        ))
+        .unwrap();
+    console
+}
+
+/// Plays the style's first reference tape from `t0` in the swing in hand, and returns the events
+/// and the time the swing is surely over.
+fn swing(console: &mut Console, style: &str, t0: i64) -> (Vec<EventKind>, i64) {
+    let mut kinds = Vec::new();
+    let mut last = t0;
+    for command in stamps(style, t0) {
+        last = command.time_usec;
+        kinds.extend(console.handle(command).unwrap().iter().map(|e| e.kind));
+    }
+    let over = last + 6_000_000;
+    kinds.extend(console.advance(over).unwrap().iter().map(|e| e.kind));
+    (kinds, over)
+}
+
+#[test]
+fn a_calibrating_style_plays_its_practice_swings_then_a_shot() {
+    let practice = golf_sim::swing::scheme::find("weighted_club")
+        .unwrap()
+        .practice_swings;
+    assert!(practice > 0);
+    let mut console = playing("weighted_club", 0);
+    console
+        .handle(Command::new(500_000, Input::SwingPress))
+        .unwrap();
+    let mut t = 500_000;
+    let mut calibrated = 0;
+    for n in 0..practice {
+        let (kinds, over) = swing(&mut console, "weighted_club", t + 100_000);
+        t = over;
+        calibrated += kinds
+            .iter()
+            .filter(|&&k| k == EventKind::Calibrated)
+            .count();
+        assert!(
+            console.hole().record().entries.is_empty(),
+            "practice swing {n} makes no entry"
+        );
+        assert_eq!(console.phase(), Phase::Swing, "the next swing steps in");
+        let setup = console.profile().swing.as_ref().unwrap();
+        assert_eq!(
+            setup.calibration().swings,
+            n + 1,
+            "the session keeps each practice swing's calibration"
+        );
+    }
+    assert_eq!(
+        calibrated as i64, practice,
+        "each one hands back its calibration"
+    );
+    swing(&mut console, "weighted_club", t + 100_000);
+    assert_eq!(
+        console.hole().record().entries.len(),
+        1,
+        "the swing after the practice swings plays its shot"
+    );
+}
+
+#[test]
+fn the_practice_key_steps_into_a_practice_swing_and_the_meter_takes_none() {
+    let mut console = playing("rolled_chord", 0);
+    let events = console
+        .handle(Command::new(500_000, Input::Practice))
+        .unwrap();
+    assert!(events.iter().any(|e| e.kind == EventKind::PhaseChanged));
+    assert_eq!(console.phase(), Phase::Swing);
+    swing(&mut console, "rolled_chord", 600_000);
+    assert!(
+        console.hole().record().entries.is_empty(),
+        "practice plays no shot"
+    );
+    assert_eq!(console.phase(), Phase::Swing, "the next swing steps in");
+
+    let mut meter = playing("rolled_chord", 0);
+    meter
+        .handle(Command::new(
+            300_000,
+            Input::SwingSetup(setup_text("meter", 0)),
+        ))
+        .unwrap();
+    let events = meter
+        .handle(Command::new(500_000, Input::Practice))
+        .unwrap();
+    assert!(events.iter().any(|e| e.kind == EventKind::Message));
+    assert_eq!(
+        meter.phase(),
+        Phase::Address,
+        "the meter takes no practice swing"
+    );
+}
+
+#[test]
+fn unreadable_setup_text_changes_nothing() {
+    let mut console = playing("rolled_chord", 0);
+    let before = console.profile().swing.clone();
+    assert!(before.is_some());
+    console
+        .handle(Command::new(300_000, Input::SwingSetup("{".into())))
+        .unwrap();
+    assert_eq!(console.profile().swing, before);
+}
+
+#[test]
+fn a_swing_steps_out_on_esc_and_a_hole_refuses_the_demo() {
+    let mut console = playing("rolled_chord", 0);
+    let events = console
+        .handle(Command::new(400_000, Input::SwingDemo(0)))
+        .unwrap();
+    assert!(
+        events.iter().any(|event| event.kind == EventKind::Refused),
+        "a hole refuses the demo"
+    );
+    console
+        .handle(Command::new(500_000, Input::SwingPress))
+        .unwrap();
+    assert_eq!(console.phase(), Phase::Swing);
+    console
+        .handle(Command::new(600_000, Input::StepOut))
+        .unwrap();
+    assert_eq!(
+        console.phase(),
+        Phase::Address,
+        "Esc steps out before a press"
+    );
+    assert!(console.hole().record().entries.is_empty());
+}
+
+#[test]
+fn a_setup_heard_as_a_practice_swing_ends_keeps_its_calibration() {
+    let mut console = playing("weighted_club", 0);
+    console
+        .handle(Command::new(500_000, Input::SwingPress))
+        .unwrap();
+    let mut last = 500_000;
+    for command in stamps("weighted_club", 600_000) {
+        last = command.time_usec;
+        console.handle(command).unwrap();
+    }
+    // The setup is heard before the practice swing's end falls due, so the swing's calibration
+    // lands in it.
+    console
+        .handle(Command::new(
+            last + 6_000_000,
+            Input::SwingSetup(setup_text("weighted_club", 0)),
+        ))
+        .unwrap();
+    console.advance(last + 6_000_000).unwrap();
+    let setup = console.profile().swing.as_ref().unwrap();
+    assert_eq!(setup.calibration().swings, 1);
+}

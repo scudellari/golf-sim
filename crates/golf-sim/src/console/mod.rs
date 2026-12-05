@@ -10,6 +10,7 @@ pub mod hole;
 pub mod round;
 pub(crate) mod stroke_loop;
 pub mod swing;
+pub mod swing_styles;
 pub mod view;
 pub mod watch;
 
@@ -377,8 +378,26 @@ impl Console {
         Ok(self.strokes.watch_exact(result, time_usec, report))
     }
 
+    /// Takes a swing setup command's text for this session.
+    pub(crate) fn set_swing(&mut self, text: &str) {
+        self.strokes.set_swing(text);
+    }
+
     /// Applies one command at its stamp, after whatever falls due without a command up to it.
     pub fn handle(&mut self, command: Command) -> Result<Vec<Event>, ActionRefusal> {
+        // The swing setup is heard in every phase, the briefing included, before anything falls
+        // due, and changes nothing else.
+        if let Input::SwingSetup(text) = &command.input {
+            self.strokes.set_swing(text);
+            return Ok(Vec::new());
+        }
+        // The demo plays on the range: a hole refuses its keys in every phase.
+        if matches!(
+            command.input,
+            Input::SwingDemo(_) | Input::Other(command::Kind::SwingReplay)
+        ) {
+            return Ok(vec![Event::new(EventKind::Refused, command.time_usec)]);
+        }
         if self.briefing {
             return self.handle_briefing(command);
         }
@@ -688,6 +707,7 @@ impl LoopMode for Console {
     fn after(&mut self, step: Step) -> Result<Vec<Event>, ActionRefusal> {
         match step {
             Step::Still => Ok(Vec::new()),
+            Step::Calibrated(time_usec) => Ok(vec![Event::new(EventKind::Calibrated, time_usec)]),
             Step::Play(job) => self.finish_stroke(*job),
             Step::Watched(time_usec) => {
                 self.shown = None;

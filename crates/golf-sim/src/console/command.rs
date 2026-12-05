@@ -163,6 +163,20 @@ pub enum Input {
         choice: i32,
     },
     RangeClearHistory,
+    /// One input of a swing style: a lane's key edge, a mouse button's edge, or the pointer's raw
+    /// motion in screen pixels. `kind` is the swing stamp's kind: motion, key down or up, button
+    /// down or up. `code` is the lane's index, or the button.
+    SwingInput {
+        kind: i64,
+        code: i64,
+        raw: Vec2,
+    },
+    /// The swing setup for this session, as the reference's `SwingSetup.to_text()` writes it.
+    SwingSetup(String),
+    StepOut,
+    Practice,
+    /// The demo key, by the reference's `Command.Demo`.
+    SwingDemo(i64),
     Other(Kind),
 }
 
@@ -276,6 +290,15 @@ impl Command {
                 choice: steps()?,
             },
             Kind::RangeClearHistory => Input::RangeClearHistory,
+            Kind::SwingInput => Input::SwingInput {
+                kind: int("index")?,
+                code: int("steps")?,
+                raw: vector()?,
+            },
+            Kind::SwingSetup => Input::SwingSetup(text("text")?),
+            Kind::StepOut => Input::StepOut,
+            Kind::Practice => Input::Practice,
+            Kind::SwingDemo => Input::SwingDemo(int("index")?),
             other => Input::Other(other),
         };
         Ok(Self::new(int("time_usec")?, input))

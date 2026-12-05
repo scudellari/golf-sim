@@ -269,6 +269,7 @@ dependencies = [
  "golf-sim-testkit",
  "schemars",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

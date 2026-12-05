@@ -324,3 +324,46 @@ fn live_pointer_motion_keeps_the_precision_its_record_keeps() {
     let back = Tape::from_variant(&tape.to_variant()).unwrap();
     assert_eq!(back.stamps, tape.stamps);
 }
+
+#[test]
+fn a_calibration_round_trips_through_its_record_form_as_its_tape_stores_it() {
+    let input = |case: &Dict| -> Variant {
+        let input = case.get("input").and_then(Variant::as_dict).unwrap();
+        input.get("tape").unwrap().clone()
+    };
+    let mut styles = std::collections::BTreeSet::new();
+    for key in ["schemes", "weighted_club"] {
+        let fixture = corpus::read(&testdata(key)).unwrap();
+        let Some(Variant::Array(cases)) = fixture.as_dict().unwrap().get("cases") else {
+            panic!("expected cases");
+        };
+        for case in cases.items.iter().map(|case| case.as_dict().unwrap()) {
+            if text(case, "call") != "swing_scheme.replay" || !text(case, "id").contains("/demo/") {
+                continue;
+            }
+            let recorded = input(case);
+            let tape = Tape::from_variant(&recorded).unwrap();
+            let stored = recorded.as_dict().unwrap().get("calibration").unwrap();
+            let form = tape.calibration.to_variant();
+            assert_eq!(
+                golf_sim_base::variant::encode(&form).unwrap(),
+                golf_sim_base::variant::encode(stored).unwrap(),
+                "{}: the record form is the tape's bytes",
+                text(case, "id")
+            );
+            let back = golf_sim_swing::scheme::tape::Calibration::from_variant(&form).unwrap();
+            assert_eq!(
+                back,
+                tape.calibration,
+                "{}: and reads back",
+                text(case, "id")
+            );
+            styles.insert(tape.scheme.clone());
+        }
+    }
+    assert_eq!(
+        styles.len(),
+        scheme::styles().len(),
+        "every style's demo tape"
+    );
+}

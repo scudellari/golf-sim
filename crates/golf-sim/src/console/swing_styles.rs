@@ -1,0 +1,295 @@
+//! The swing styles in play: the swing setup a session takes, and a scheme's swing in hand. The
+//! meter starts on one press as before. A scheme steps in on the swing key and starts on the first
+//! key or button down, hears lane edges and raw pointer motion, and says when it is done. A
+//! practice swing is judged, plays no shot, and hands back the style's new calibration.
+
+use golf_sim_base::{
+    Real, Vec2,
+    variant::{Array, Dict, Variant},
+};
+use golf_sim_stroke::{channels, delivery::DeliveryInput, played::SchemeSwing};
+use golf_sim_swing::scheme::{
+    self, Scheme, SchemeResult, Style,
+    forgiveness::Level,
+    stamp::Stamp,
+    tape::{Calibration, Pointer, SchemeSpec},
+};
+use serde_json::Value;
+
+use super::command::{Command, Input};
+
+const FORMAT: &str = "swing-setup/1";
+/// The reference's `SwingStamp.Kind` of a key or a button going down.
+const KEY_DOWN: i64 = 1;
+const BUTTON_DOWN: i64 = 3;
+
+/// The player's swing choice for one session: the style, the forgiveness, the guide, the pointer
+/// in use and the calibrations made, by style and pointer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SwingSetup {
+    pub style_id: String,
+    pub forgiveness: Level,
+    pub guide: bool,
+    pub pointer: Pointer,
+    /// `<style>/<mouse or trackpad>` to that calibration.
+    pub calibrations: Vec<(String, Calibration)>,
+}
+
+impl SwingSetup {
+    /// None when `text` is not a setup the reference's `SwingSetup.to_text()` wrote.
+    pub fn from_text(text: &str) -> Option<Self> {
+        let data: Value = serde_json::from_str(text).ok()?;
+        if data.get("format")?.as_str()? != FORMAT {
+            return None;
+        }
+        let forgiveness = data.get("forgiveness")?.as_str()?;
+        let pointer = match data.get("pointer")?.as_str()? {
+            "Mouse" => Pointer::Mouse,
+            "Trackpad" => Pointer::Trackpad,
+            _ => return None,
+        };
+        let calibrations = data
+            .get("calibrations")?
+            .as_object()?
+            .iter()
+            .filter_map(|(key, text)| {
+                let value: Value = serde_json::from_str(text.as_str()?).ok()?;
+                Some((key.clone(), Calibration::from_variant(&variant(&value))?))
+            })
+            .collect();
+        Some(Self {
+            style_id: data.get("style")?.as_str()?.to_owned(),
+            forgiveness: Level::ALL
+                .into_iter()
+                .find(|level| level.name() == forgiveness)?,
+            guide: data.get("guide")?.as_bool()?,
+            pointer,
+            calibrations,
+        })
+    }
+
+    /// The chosen scheme style, or None for the meter or a style this build does not list, which
+    /// plays as the meter.
+    pub fn style(&self) -> Option<Style> {
+        scheme::find(&self.style_id)
+    }
+
+    /// The calibration of the chosen style with the pointer in use: the saved one, or a new one.
+    pub fn calibration(&self) -> Calibration {
+        let key = calibration_key(&self.style_id, self.pointer);
+        self.calibrations
+            .iter()
+            .find(|(saved, _)| *saved == key)
+            .map_or_else(
+                || Calibration {
+                    pointer: self.pointer,
+                    ..Calibration::default()
+                },
+                |(_, calibration)| calibration.clone(),
+            )
+    }
+
+    /// This setup with `calibration` kept for the chosen style and the pointer it was made with.
+    pub fn with_calibration(&self, calibration: Calibration) -> Self {
+        self.with_calibration_for(&self.style_id, calibration)
+    }
+
+    /// This setup with `calibration` kept for `style_id` and the pointer it was made with.
+    pub fn with_calibration_for(&self, style_id: &str, calibration: Calibration) -> Self {
+        let key = calibration_key(style_id, calibration.pointer);
+        let mut setup = self.clone();
+        setup.calibrations.retain(|(saved, _)| *saved != key);
+        setup.calibrations.push((key, calibration));
+        setup
+    }
+}
+
+fn calibration_key(style_id: &str, pointer: Pointer) -> String {
+    let pointer = match pointer {
+        Pointer::Mouse => "mouse",
+        Pointer::Trackpad => "trackpad",
+    };
+    format!("{style_id}/{pointer}")
+}
+
+/// A JSON value as the engine's JSON parser hands it over: every number a float.
+fn variant(value: &Value) -> Variant {
+    match value {
+        Value::Null => Variant::Nil,
+        Value::Bool(flag) => Variant::Bool(*flag),
+        Value::Number(number) => number.as_f64().unwrap_or(Real::NAN).into(),
+        Value::String(text) => text.as_str().into(),
+        Value::Array(items) => Variant::Array(Array::new(items.iter().map(variant).collect())),
+        Value::Object(fields) => Variant::Dict(Dict::new(
+            fields
+                .iter()
+                .map(|(key, value)| (key.as_str().into(), variant(value)))
+                .collect(),
+        )),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    SteppedIn,
+    Swinging,
+    Done,
+}
+
+/// A scheme's swing from the step-in. The scheme judges its tape as the stamps come.
+pub struct LiveScheme {
+    setup: SwingSetup,
+    spec: SchemeSpec,
+    practice_swings: i64,
+    scheme: Box<dyn Scheme>,
+    state: State,
+    practice: bool,
+    calibration_at_start: Calibration,
+    judged: Option<SchemeResult>,
+}
+
+impl std::fmt::Debug for LiveScheme {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LiveScheme")
+            .field("style", &self.setup.style_id)
+            .field("state", &self.state)
+            .field("practice", &self.practice)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LiveScheme {
+    /// The setup's style stepped in at `now_usec` for the stroke `delivery` would play. None for
+    /// the meter, and for a putt, which plays the meter in every style.
+    pub fn start(setup: &SwingSetup, delivery: &DeliveryInput, now_usec: i64) -> Option<Self> {
+        Self::on(setup, channels::spec(delivery)?, now_usec)
+    }
+
+    fn on(setup: &SwingSetup, spec: SchemeSpec, now_usec: i64) -> Option<Self> {
+        let style = setup.style()?;
+        let calibration = setup.calibration();
+        let head = style.head(
+            spec.clone(),
+            setup.forgiveness,
+            calibration.clone(),
+            now_usec,
+        );
+        let mut live = Self {
+            setup: setup.clone(),
+            spec,
+            practice_swings: style.practice_swings,
+            scheme: style.make(&head),
+            state: State::SteppedIn,
+            practice: false,
+            calibration_at_start: calibration,
+            judged: None,
+        };
+        live.practice = live.calibrating();
+        Some(live)
+    }
+
+    /// A lane edge, a button edge or the pointer's motion, and the practice key while stepped in.
+    pub fn hear(&mut self, command: &Command) {
+        match command.input {
+            Input::SwingInput { kind, code, raw } => {
+                if self.state == State::Done || command.time_usec < self.scheme.tape().start_usec {
+                    return;
+                }
+                // A motion's raw pixels are the engine's single-precision vector, as a tape
+                // stores them, so a live judgment and its replay agree.
+                let stamp = if kind == 0 {
+                    Stamp::motion(command.time_usec, raw)
+                } else {
+                    let Some(stamp) = Stamp::from_parts(command.time_usec, kind, code, Vec2::ZERO)
+                    else {
+                        return;
+                    };
+                    stamp
+                };
+                self.scheme.feed(stamp);
+                if kind == KEY_DOWN || kind == BUTTON_DOWN {
+                    self.state = State::Swinging;
+                }
+                self.settle();
+            }
+            Input::Practice if self.state == State::SteppedIn => self.practice = true,
+            _ => {}
+        }
+    }
+
+    pub fn advance(&mut self, now_usec: i64) {
+        if self.state == State::Done {
+            return;
+        }
+        self.scheme.advance(now_usec);
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        if self.scheme.is_done() {
+            self.state = State::Done;
+            let judged = self.scheme.result(&[]);
+            self.judged =
+                Some(judged.expect("a finished scheme judges its swing with no placement"));
+        }
+    }
+
+    /// True while the golfer stands over the ball and the swing has not begun.
+    pub fn stepped_in(&self) -> bool {
+        self.state == State::SteppedIn
+    }
+
+    pub fn done(&self) -> bool {
+        self.state == State::Done
+    }
+
+    pub fn practising(&self) -> bool {
+        self.practice
+    }
+
+    pub fn impact_usec(&self) -> i64 {
+        self.scheme.impact_usec()
+    }
+
+    pub fn style_id(&self) -> &str {
+        &self.setup.style_id
+    }
+
+    /// The finished swing that plays a shot. None for a practice swing and a swing in flight.
+    pub fn played(&self) -> Option<SchemeSwing> {
+        if self.practice {
+            return None;
+        }
+        let judged = self.judged.as_ref()?;
+        Some(SchemeSwing::judged(judged, Some(self.setup.guide)))
+    }
+
+    /// The calibration a finished practice swing changed, or None.
+    pub fn calibrated(&self) -> Option<Calibration> {
+        if self.state != State::Done || !self.practice {
+            return None;
+        }
+        let calibration = self.scheme.calibrated();
+        (calibration != self.calibration_at_start).then_some(calibration)
+    }
+
+    /// The next swing after a practice swing, stepped in at `now_usec`, with the calibration the
+    /// practice swing made.
+    pub fn again(&self, now_usec: i64) -> Self {
+        Self::on(&self.setup(), self.spec.clone(), now_usec)
+            .expect("a scheme's style plays its next swing")
+    }
+
+    /// The setup the session keeps after this swing: a practice swing's new calibration in it.
+    pub fn setup(&self) -> SwingSetup {
+        self.calibrated().map_or_else(
+            || self.setup.clone(),
+            |cal| self.setup.with_calibration(cal),
+        )
+    }
+
+    /// A style that calibrates plays practice swings until its calibration has seen enough.
+    fn calibrating(&self) -> bool {
+        self.setup.calibration().swings < self.practice_swings
+    }
+}

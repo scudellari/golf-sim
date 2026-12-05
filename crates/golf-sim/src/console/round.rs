@@ -205,6 +205,18 @@ impl RoundConsole {
 
     /// Applies one command at its stamp, after whatever falls due without a command up to it.
     pub fn handle(&mut self, command: Command) -> Result<Vec<Event>, ActionRefusal> {
+        // The swing setup is heard in every stage, before anything falls due, and each hole's
+        // console takes up the profile that holds it.
+        if let Input::SwingSetup(text) = &command.input {
+            self.console.set_swing(text);
+            return Ok(Vec::new());
+        }
+        if matches!(
+            command.input,
+            Input::SwingDemo(_) | Input::Other(super::command::Kind::SwingReplay)
+        ) {
+            return Ok(vec![Event::new(EventKind::Refused, command.time_usec)]);
+        }
         let mut events = self.advance(command.time_usec)?;
         events.extend(self.hear(command)?);
         Ok(events)

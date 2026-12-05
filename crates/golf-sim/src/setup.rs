@@ -289,6 +289,9 @@ pub struct Profile {
     pub starter_choice_made: bool,
     pub range_choices: BTreeMap<String, i64>,
     pub problems: Vec<String>,
+    /// The swing setup a session took with its command, for that session only: the profile file
+    /// does not keep it. None until one is sent, which plays the meter.
+    pub swing: Option<crate::console::swing_styles::SwingSetup>,
 }
 
 impl Profile {

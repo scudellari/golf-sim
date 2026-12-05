@@ -241,7 +241,7 @@ impl Range {
             return Vec::new();
         }
         let stroke = job.stroke;
-        let execution = stroke.execution;
+        let impact_usec = stroke.played.impact_usec();
         let state = &self.strokes.address;
         let target = state.situation.target;
         let mut input = self.station().stroke_input(
@@ -251,13 +251,8 @@ impl Range {
             stroke.aim,
             stroke.flagstick_in,
         );
-        input.gust_time_s = ((execution.impact_usec - stroke.address_usec) as Real / 1e6).max(0.0);
-        let result = stroke::play(
-            &input,
-            &execution.into(),
-            &self.practice.world,
-            &mut NoProbe,
-        );
+        input.gust_time_s = ((impact_usec - stroke.address_usec) as Real / 1e6).max(0.0);
+        let result = stroke::play(&input, &stroke.played, &self.practice.world, &mut NoProbe);
         self.record(&result);
         let facts = StrokeFacts {
             attempt: self.attempt,
@@ -268,7 +263,7 @@ impl Range {
             height: stroke.height,
             aim: stroke.aim,
             flagstick_in: stroke.flagstick_in,
-            played: execution.into(),
+            played: stroke.played,
             gust_time_s: input.gust_time_s,
             clock_s: 0.0,
             rest: input.delivery.lie.ball.spot,
@@ -277,11 +272,15 @@ impl Range {
         let report = observe::shot_report(&facts, &result, target);
         // The range's shot card coaches, so the breakdown of the stroke is priced as it flies.
         self.breakdown_ready = true;
-        self.strokes.watch(result, execution.impact_usec, report)
+        self.strokes.watch(result, impact_usec, report)
     }
 
     /// Applies one command at its stamp, after whatever falls due without a command up to it.
     pub fn handle(&mut self, command: Command) -> Vec<Event> {
+        if let Input::SwingSetup(text) = &command.input {
+            self.strokes.set_swing(text);
+            return Vec::new();
+        }
         let now = command.time_usec;
         let mut events = self.advance(now);
         if self.strokes.at_address() {
@@ -537,6 +536,7 @@ impl LoopMode for Range {
     fn after(&mut self, step: Step) -> Result<Vec<Event>, Infallible> {
         Ok(match step {
             Step::Still => Vec::new(),
+            Step::Calibrated(time_usec) => vec![Event::new(EventKind::Calibrated, time_usec)],
             Step::Play(job) => self.finish_stroke(*job),
             Step::Watched(time_usec) => {
                 self.attempt += 1;

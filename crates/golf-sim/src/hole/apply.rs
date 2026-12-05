@@ -35,10 +35,7 @@ use super::{Hole, Step, prompt::ActionRefusal, relief_ground};
 use crate::{
     action::{Action, Aim, ChosenSwing, StrokeChoice},
     records::{
-        hole::{
-            DecisionEntry, DecisionKind, Entry, Fields, Refusal, StrokeEntry, StrokeFacts,
-            SwingPress,
-        },
+        hole::{DecisionEntry, DecisionKind, Entry, Fields, Refusal, StrokeEntry, StrokeFacts},
         swing_entry,
     },
     setup::{dictionary, vector3},
@@ -204,8 +201,8 @@ impl Hole {
             height,
             aim,
             flagstick_in,
-            execution,
-            presses,
+            played,
+            swing,
             address_usec,
         } = pressed;
         let entry = Entry::Stroke(Box::new(StrokeEntry {
@@ -218,13 +215,13 @@ impl Hole {
                 height,
                 aim,
                 flagstick_in,
-                played: Played::Meter(execution),
-                gust_time_s: gust_time(execution.impact_usec, address_usec)?,
+                gust_time_s: gust_time(played.impact_usec(), address_usec)?,
+                played,
                 clock_s: self.clock_s,
                 rest: self.ball_lie.spot,
                 lie: self.ball_lie,
             },
-            swing: StrokeEntry::pressed_swing(presses),
+            swing,
             address_usec: Some(address_usec),
         }));
         Ok(self.apply(entry, commit)?)
@@ -915,7 +912,8 @@ pub(crate) struct PressedStroke {
     pub height: i64,
     pub aim: Vec3,
     pub flagstick_in: bool,
-    pub execution: Execution,
-    pub presses: Vec<SwingPress>,
+    pub played: Played,
+    /// The entry's `swing`: the meter's presses, or the scheme swing whole.
+    pub swing: Dict,
     pub address_usec: i64,
 }

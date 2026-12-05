@@ -6,6 +6,7 @@
 
 use golf_sim_base::{ClubId, Real, Surface, Vec3};
 use golf_sim_conditions::world::World;
+use golf_sim_stroke::played::Played as PlayedSwing;
 use golf_sim_stroke::{
     address::{Address, Preset},
     bag,
@@ -20,12 +21,14 @@ use super::{
     command::{Command, Input},
     same_point,
     swing::LiveSwing,
+    swing_styles::{LiveScheme, SwingSetup},
     view::{AddressView, Phase},
     watch::{PlaybackView, REST_HOLD_S, Watch},
 };
 use crate::{
     hole::PressedStroke,
     observe::{self, ShotReport},
+    records::{hole::StrokeEntry, swing_entry},
     setup::{Mode, PlaySettings, Profile, SLOTS_PER_GROUP, Slot},
 };
 
@@ -112,7 +115,7 @@ pub struct StrokeJob {
 
 impl StrokeJob {
     pub fn impact_usec(&self) -> i64 {
-        self.stroke.execution.impact_usec
+        self.stroke.played.impact_usec()
     }
 }
 
@@ -126,13 +129,20 @@ pub(crate) enum Pause {
 #[derive(Debug)]
 enum Stage {
     Address,
-    Swing(LiveSwing),
+    Swing(Live),
     /// The swing has ended and its stroke waits to be played.
-    Commit(LiveSwing),
-    /// The playback of the last stroke played, with the meter of the swing that played it. An
-    /// exact stroke has no meter.
-    Watch(Option<LiveSwing>),
+    Commit(Live),
+    /// The playback of the last stroke played, with the swing that played it. An exact stroke
+    /// has none.
+    Watch(Option<Live>),
     Idle(Pause),
+}
+
+/// The swing in hand: the meter, or a scheme the swing key stepped into.
+#[derive(Debug)]
+enum Live {
+    Meter(Box<LiveSwing>),
+    Scheme(Box<LiveScheme>),
 }
 
 /// What the loop leaves its mode to carry through.
@@ -144,6 +154,9 @@ pub(crate) enum Step {
     Play(Box<StrokeJob>),
     /// The watch ended at this stamp: the mode begins the next address or a phase of its own.
     Watched(i64),
+    /// A practice swing changed its style's calibration at this stamp: the profile's swing setup
+    /// holds it.
+    Calibrated(i64),
 }
 
 /// The stock carry of a club and setup. It reads nothing of the world, so it changes only with
@@ -385,6 +398,16 @@ impl StrokeLoop {
                 events.extend(self.change_setting(*key, *value, now));
                 Change::Setup
             }
+            Input::Practice => {
+                if self.start_scheme(now, world, true) {
+                    events.push(Event::phase(Phase::Swing, now));
+                } else {
+                    events.push(Event::new(EventKind::Message, now));
+                }
+                Change::None
+            }
+            // The range's demo player is not ported: the demo key plays nothing there.
+            Input::SwingDemo(_) => Change::None,
             Input::PresetSave(_)
             | Input::PresetUpdate
             | Input::PresetDelete(_)
@@ -405,10 +428,13 @@ impl StrokeLoop {
             Change::Range => self.clear_range(),
             Change::Setup | Change::AimedAt(_) => self.refresh(now, world),
             Change::Swing => {
-                let input = world.input(&self.address);
-                let spec = world.meter(&input, self.profile.settings);
-                let seed = stroke::reticle_seed(input.delivery.attempt_seed);
-                self.stage = Stage::Swing(LiveSwing::start(spec, input.delivery, now, seed));
+                if !self.start_scheme(now, world, false) {
+                    let input = world.input(&self.address);
+                    let spec = world.meter(&input, self.profile.settings);
+                    let seed = stroke::reticle_seed(input.delivery.attempt_seed);
+                    let live = LiveSwing::start(spec, input.delivery, now, seed);
+                    self.stage = Stage::Swing(Live::Meter(Box::new(live)));
+                }
                 events.push(Event::phase(Phase::Swing, now));
             }
         }
@@ -416,10 +442,21 @@ impl StrokeLoop {
     }
 
     /// The swing in hand hears a command, or the player skips the rest of the flight or changes
-    /// a play setting while it plays.
+    /// a play setting while it plays. A scheme steps out on Esc until something is pressed.
     pub fn hear(&mut self, command: &Command) -> (Step, Vec<Event>) {
         match (&mut self.stage, &command.input) {
-            (Stage::Swing(live), _) => {
+            (Stage::Swing(Live::Scheme(live)), Input::StepOut) if live.stepped_in() => {
+                self.stage = Stage::Address;
+                (
+                    Step::Still,
+                    vec![Event::phase(Phase::Address, command.time_usec)],
+                )
+            }
+            (Stage::Swing(Live::Meter(live)), _) => {
+                live.hear(command);
+                (self.finish_swing(), Vec::new())
+            }
+            (Stage::Swing(Live::Scheme(live)), _) => {
                 live.hear(command);
                 (self.finish_swing(), Vec::new())
             }
@@ -432,6 +469,33 @@ impl StrokeLoop {
             ),
             _ => (Step::Still, Vec::new()),
         }
+    }
+
+    /// Takes the swing setup for the next swing. Text that does not read changes nothing, and a
+    /// style this build does not list plays the meter.
+    pub fn set_swing(&mut self, text: &str) {
+        if let Some(setup) = SwingSetup::from_text(text) {
+            self.profile.swing = Some(setup);
+        }
+    }
+
+    /// Steps into the setup's scheme at address, as a practice swing when `practice`. False for
+    /// the meter, which takes no practice swing, and for a putt.
+    fn start_scheme(&mut self, now: i64, world: &impl AddressWorld, practice: bool) -> bool {
+        let input = world.input(&self.address);
+        let Some(mut live) = self
+            .profile
+            .swing
+            .as_ref()
+            .and_then(|setup| LiveScheme::start(setup, &input.delivery, now))
+        else {
+            return false;
+        };
+        if practice {
+            live.hear(&Command::new(now, Input::Practice));
+        }
+        self.stage = Stage::Swing(Live::Scheme(Box::new(live)));
+        true
     }
 
     /// Changes one play setting of the profile, and says so when it changed.
@@ -550,7 +614,11 @@ impl StrokeLoop {
                 }
                 Step::Still
             }
-            Stage::Swing(live) => {
+            Stage::Swing(Live::Meter(live)) => {
+                live.advance(now_usec);
+                self.finish_swing()
+            }
+            Stage::Swing(Live::Scheme(live)) => {
                 live.advance(now_usec);
                 self.finish_swing()
             }
@@ -574,13 +642,25 @@ impl StrokeLoop {
     /// Commits the swing in hand once the meter has judged it. Its stroke waits for
     /// `take_stroke` when strokes are deferred, and is handed out to play now otherwise.
     fn finish_swing(&mut self) -> Step {
-        let Stage::Swing(live) = &self.stage else {
-            return Step::Still;
+        let (played, swing) = match &self.stage {
+            Stage::Swing(Live::Meter(live)) => {
+                let Some(execution) = live.played() else {
+                    return Step::Still;
+                };
+                (
+                    PlayedSwing::Meter(execution),
+                    StrokeEntry::pressed_swing(live.presses().iter().copied()),
+                )
+            }
+            Stage::Swing(Live::Scheme(live)) if live.done() => {
+                let Some(scheme) = live.played() else {
+                    return self.practise();
+                };
+                let swing = swing_entry::to_dict(&scheme);
+                (PlayedSwing::Scheme(Box::new(scheme)), swing)
+            }
+            _ => return Step::Still,
         };
-        let Some(execution) = live.played() else {
-            return Step::Still;
-        };
-        let presses = live.presses().to_vec();
         let state = &self.address;
         let setup = &state.setup;
         let job = StrokeJob {
@@ -592,8 +672,8 @@ impl StrokeLoop {
                 height: i64::from(setup.height),
                 aim: state.aim(),
                 flagstick_in: state.flagstick_in,
-                execution,
-                presses,
+                played,
+                swing,
                 address_usec: state.start_usec,
             },
         };
@@ -605,6 +685,28 @@ impl StrokeLoop {
             return Step::Still;
         }
         Step::Play(Box::new(job))
+    }
+
+    /// A practice swing played no shot: the next swing steps in at its impact, with the
+    /// calibration it made, which the session keeps for the swing's style and hands back.
+    fn practise(&mut self) -> Step {
+        let Stage::Swing(Live::Scheme(live)) = &self.stage else {
+            return Step::Still;
+        };
+        let impact = live.impact_usec();
+        let next = live.again(impact);
+        let calibrated = live.calibrated().map(|calibration| {
+            let style = live.style_id().to_owned();
+            if let Some(setup) = &mut self.profile.swing {
+                *setup = setup.with_calibration_for(&style, calibration);
+            }
+        });
+        self.stage = Stage::Swing(Live::Scheme(Box::new(next)));
+        if calibrated.is_some() {
+            Step::Calibrated(impact)
+        } else {
+            Step::Still
+        }
     }
 
     /// Whether a stroke's swing has ended and its stroke waits to be played.
@@ -647,7 +749,7 @@ impl StrokeLoop {
 
     fn start_watch(
         &mut self,
-        swing: Option<LiveSwing>,
+        swing: Option<Live>,
         result: StrokeResult,
         impact: i64,
         report: ShotReport,
@@ -708,9 +810,9 @@ impl StrokeLoop {
     /// The meter, from the swing key until the watch of its stroke ends.
     pub(super) fn meter(&self, now_usec: i64) -> Option<SwingView> {
         match &self.stage {
-            Stage::Swing(live) | Stage::Commit(live) | Stage::Watch(Some(live)) => {
-                Some(live.view_at(now_usec))
-            }
+            Stage::Swing(Live::Meter(live))
+            | Stage::Commit(Live::Meter(live))
+            | Stage::Watch(Some(Live::Meter(live))) => Some(live.view_at(now_usec)),
             _ => None,
         }
     }
