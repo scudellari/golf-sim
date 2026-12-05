@@ -1,6 +1,6 @@
 # 0009. Each recorded stroke is checked from its recorded rest
 
-- Status: Accepted, amended by 0017
+- Status: Accepted, amended by 0017 and below (2026-12-04)
 - Date: 2026-11-30
 
 ## Context
@@ -28,3 +28,12 @@ On the public test course every record passes that way. On real-course records s
 - The ill-conditioned strokes still fail. They need a precision answer, such as a bound proved by perturbing the start, and the flagstick case waits for playback that can support a comparison.
 - A record played with seeded rests does not resume exactly, because it carries the recorded rests and not the simulated ones. Only the chained replay checks resume.
 - The chained path keeps running on the public cases, so a fault that only shows over a whole hole still fails there.
+
+## Amendment (2026-12-04): a consumer's cached recording is local data
+
+A consumer checks its own real-course recordings with `golf corpus check` on the cached fixture itself, not through the local data root. Every case of that file was public to the runner, so its real-course records were also replayed as one chain. On a consumer's course at a new revision, 17 of 285 cached records failed that way. 15 of them pass stroke by stroke. Each of the 15 starts its failing stroke 0.04 mm to 41 mm from the recorded rest, 1 to 1006 single-precision steps, and that start alone reproduces its difference: rests 3 cm to 6.58 m away, two other rest surfaces, and one putt that the chain holes. That is the drift this ADR describes. The other two fail from the recorded rest; see the amendment of [ADR 0016](0016-a-trace-is-compared-up-to-its-listed-difference.md).
+
+- `golf corpus check --local` checks every case of the fixture as a case of the local data root, so its hole records are checked stroke by stroke only. A consumer passes it for the fixtures its cache holds. `golf corpus drift` already replays each record from its recorded rests, so it takes no flag.
+- A consumer that forgets the flag sees the chain's failures, so the mistake is loud, not silent.
+- Without the flag nothing changes: the public cases are still replayed as one chain too.
+- Two alternatives lost. Pointing `GOLF_SIM_LOCAL_DATA` at a staged ledger needs a `LICENCES.toml`, the matching public fixture and its courses for every key a consumer checks. Treating every case on a course outside the public fixtures as local ties the check to a list of public courses. The consumer knows its cache holds real-course data, so it says so.

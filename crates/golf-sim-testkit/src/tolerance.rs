@@ -1003,11 +1003,13 @@ pub(crate) struct PrecisionDepartureRule {
 }
 
 /// The fixtures a `trace_departure` lists cases of, with the array of their output it counts in:
-/// a trace's calls, or a round's holes.
-pub(crate) const LISTS: [(&str, &str); 3] = [
+/// a trace's calls, a round's holes, or a hole record's strokes. The records runner finds a
+/// listed stroke by its attempt through [`Listed::rule`], not through the output's array.
+pub(crate) const LISTS: [(&str, &str); 4] = [
     ("traces/hole", "calls"),
     ("traces/round", "calls"),
     ("records/rounds", "holes"),
+    ("records/holes", "strokes"),
 ];
 
 /// The cases of one fixture that a `trace_departure` lists, by the SHA-256 of their ids.
@@ -1017,6 +1019,13 @@ pub(crate) struct Listed<'a> {
 }
 
 impl Listed<'_> {
+    /// The listed entry of the case `id` and the change that moves it, when it is listed.
+    pub(crate) fn rule(&self, id: &str) -> Option<(usize, &str)> {
+        self.rules
+            .get(sha256_hex(id.as_bytes()).as_str())
+            .map(|rule| (rule.call, rule.change.as_str()))
+    }
+
     /// The case `id`'s outcome: compared up to its listed entry when it is listed, or whole.
     pub(crate) fn outcome(&self, id: &str, actual: Variant) -> CaseOutcome {
         match self.rules.get(sha256_hex(id.as_bytes()).as_str()) {

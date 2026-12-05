@@ -327,6 +327,8 @@ The core may correct a known residual, such as the short iron carries or the lif
 
 A `[[field_departure]]` rule relaxes only the fields it names. Set `reference_version` to the version of the reference implementation that first includes the change. The rule applies to recordings older than that version. Omit `reference_version` for changes exclusive to golf-sim. The two projects number their physics independently, so the version values have their own rules.
 
+`golf corpus check --local` checks every case of the fixture as local data, so a consumer's cached real-course recording is checked as the local data root's cases are: hole records stroke by stroke. `golf corpus drift` already replays each hole record from its recorded rests ([ADR 0009](../adr/0009-each-recorded-stroke-is-checked-from-its-recorded-rest.md)).
+
 `golf corpus precision <fixture>...` prints precision departures verified by replay. Supply all recordings for a fixture key in one run, and repeat `--course-dir` for their course folders. With `--write <departures.toml>`, the command replaces the precision rules for the supplied keys. It writes sorted SHA-256 case IDs. `golf corpus check` runs the proof again for each listed case.
 
 A proof restarts a stroke from the reference's recorded state before the first response that leaves its row, and the restart must then match. The reference keeps the ball's position in double precision, so the restart gets no allowance for the course's height.

@@ -41,7 +41,7 @@ use crate::{
         rules::{self, PROMPTS},
     },
     reference_records::ReferenceEntry,
-    tolerance::CaseOutcome,
+    tolerance::{CaseOutcome, Departures},
 };
 
 use super::{Fields, exact_stroke, id, read_record, relief_option, replay_action};
@@ -58,6 +58,8 @@ pub(in crate::corpus) fn project(
     drift: bool,
 ) -> Result<Vec<Projected>> {
     let companion = fixture.companion("rules/transitions")?;
+    let departures = Departures::load(&fixture.testdata)?;
+    let listed = departures.listed(&fixture.key)?;
     let mut by_record = BTreeMap::<_, Vec<_>>::new();
     for row in rows(
         companion
@@ -81,8 +83,11 @@ pub(in crate::corpus) fn project(
             }
             let course = fixture.require_course(case)?;
             let transitions = by_record.get(id(case)).map_or(&[][..], Vec::as_slice);
-            if fixture.is_local(case) {
-                replay_from(Start::Recorded, case, &course, transitions, drift)
+            let listing = listed
+                .rule(id(case))
+                .map(|(attempt, change)| Listing { attempt, change });
+            if fixture.is_local(case) || listing.is_some() {
+                replay_from(Start::Recorded, case, &course, transitions, drift, listing)
             } else {
                 replay_public(case, &course, transitions, drift)
             }
@@ -96,15 +101,24 @@ enum Start {
     Chained,
 }
 
+/// A stroke that a `trace_departure` lists: it must differ, and the strokes before and after it,
+/// each from its recorded rest, must match. A listed record is not replayed as one chain, which
+/// carries the listed difference into every later stroke.
+#[derive(Clone, Copy)]
+struct Listing<'a> {
+    attempt: usize,
+    change: &'a str,
+}
+
 fn replay_public(
     case: &Dict,
     course: &Arc<Course>,
     transitions: &[&Dict],
     drift: bool,
 ) -> Projected {
-    let seeded = replay_from(Start::Recorded, case, course, transitions, drift)?;
+    let seeded = replay_from(Start::Recorded, case, course, transitions, drift, None)?;
     if !drift {
-        replay_from(Start::Chained, case, course, transitions, drift)
+        replay_from(Start::Chained, case, course, transitions, drift, None)
             .map_err(|error| format!("chained replay: {error}"))?;
     }
     Ok(seeded)
@@ -116,6 +130,7 @@ fn replay_from(
     course: &Arc<Course>,
     transitions: &[&Dict],
     drift: bool,
+    listing: Option<Listing>,
 ) -> Projected {
     let id = id(case);
     let root = Fields::root(case);
@@ -179,6 +194,7 @@ fn replay_from(
     };
     let mut previous_rules = None;
     let mut stopped = false;
+    let mut departed = false;
     let mut previous_lie: Option<BallLie> = None;
     for (index, entry) in reference.entries.iter().enumerate() {
         let at = format!("{id}/entries[{index}]");
@@ -317,7 +333,7 @@ fn replay_from(
                 {
                     return Err(format!("{at}.{difference}").into());
                 }
-                let mut difference = recorded_outcome
+                let simulated = recorded_outcome
                     .as_ref()
                     .and_then(|(fields, expected)| {
                         first_outcome_difference(expected, outcome).map(
@@ -332,8 +348,23 @@ fn replay_from(
                         recorded_outcome.as_ref().and_then(|(fields, expected)| {
                             other_outcome_difference(fields, expected, outcome)
                         })
-                    })
-                    .or_else(|| lie_difference(facts.lie, lie));
+                    });
+                // A listing excuses only the simulated result. The lie and the rulings are
+                // settled at the recorded rest, so a start's rounding cannot move them.
+                let is_listed = listing.is_some_and(|listing| listing.attempt as i64 == attempt);
+                let mut difference = if is_listed {
+                    if simulated.is_none() {
+                        return Err(format!(
+                            "{id}: stroke {attempt} is listed as a departure and matches"
+                        )
+                        .into());
+                    }
+                    departed = true;
+                    None
+                } else {
+                    simulated
+                }
+                .or_else(|| lie_difference(facts.lie, lie));
                 if difference.is_none()
                     && let Some(row) = row
                 {
@@ -514,13 +545,32 @@ fn replay_from(
                 .collect(),
         ))
     };
-    Ok((
-        snapshot(expected_fields),
-        CaseOutcome::Compared {
-            actual: snapshot(actual_fields),
+    let actual = snapshot(actual_fields);
+    let outcome = match listing {
+        None => CaseOutcome::Compared {
+            actual,
             departures: Vec::new(),
         },
-    ))
+        Some(listing) if departed => CaseOutcome::PrecisionDeparture {
+            actual,
+            change: format!(
+                "{}, compared but for strokes[{}]",
+                listing.change, listing.attempt
+            ),
+        },
+        Some(_) if stopped => CaseOutcome::Compared {
+            actual,
+            departures: Vec::new(),
+        },
+        Some(listing) => {
+            return Err(format!(
+                "{id}: listed stroke {} is not in the record",
+                listing.attempt
+            )
+            .into());
+        }
+    };
+    Ok((snapshot(expected_fields), outcome))
 }
 
 const RESOLVED_COMMAND: &str = "Exact replay uses the resolved stroke or decision.";
@@ -3133,8 +3183,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn records_check_each_stroke_from_its_recorded_rest() {
+    /// A record of three putts on the test course, each recorded as resting `offsets[i]` times the
+    /// position tolerance past where it stops.
+    fn three_putts(offsets: [Real; 3]) -> (Arc<Course>, Dict) {
         use golf_sim::{
             action::{StrokeChoice, Swing},
             records::hole::decode_envelope,
@@ -3155,10 +3206,10 @@ mod tests {
                 strike_m: None,
             });
         let mut hole = Hole::start(course.clone(), setup).unwrap();
-        for _ in 0..3 {
+        for offset in offsets {
             let mut trial = hole.clone();
             let step = trial.act(Action::Stroke(putt.clone())).unwrap();
-            let rest = step.stroke.unwrap().outcome.rest + direction * (0.8 * POSITION_M);
+            let rest = step.stroke.unwrap().outcome.rest + direction * (offset * POSITION_M);
             hole.act_seeded(putt.clone(), rest).unwrap();
         }
 
@@ -3206,13 +3257,22 @@ mod tests {
                 ]),
             ),
         ]);
-        let case = case.as_dict().unwrap();
+        (course, case.as_dict().unwrap().clone())
+    }
 
-        let seeded = replay_from(Start::Recorded, case, &course, &[], false).unwrap();
+    #[test]
+    fn records_check_each_stroke_from_its_recorded_rest() {
+        use std::path::Path;
+
+        let (course, case) = three_putts([0.8; 3]);
+        let case = &case;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/courses/test-course");
+
+        let seeded = replay_from(Start::Recorded, case, &course, &[], false, None).unwrap();
         assert!(
             matches!(seeded.1, CaseOutcome::Compared { departures, .. } if departures.is_empty())
         );
-        let chained = replay_from(Start::Chained, case, &course, &[], false)
+        let chained = replay_from(Start::Chained, case, &course, &[], false, None)
             .err()
             .expect("the chained replay builds up the offsets")
             .to_string();
@@ -3225,6 +3285,205 @@ mod tests {
             .unwrap()
             .to_string();
         assert_eq!(public, format!("chained replay: {chained}"));
+
+        let case = mutate(
+            case,
+            "input.course",
+            Some(object([
+                ("id", "test-course".into()),
+                ("revision", course.revision().into()),
+            ])),
+        );
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/records/holes/fixture.bin");
+        let Variant::Dict(header) = corpus::read_with_local(&path, None).unwrap() else {
+            unreachable!()
+        };
+        let run = || {
+            crate::corpus::FixtureRun::from_fixture(
+                &path,
+                Some("records"),
+                &[dir.parent().unwrap().to_path_buf()],
+                crate::corpus::malformed_cases::fixture_with_cases(
+                    &header,
+                    vec![Variant::Dict(case.clone())],
+                ),
+            )
+            .unwrap()
+        };
+        let report = |run: crate::corpus::FixtureRun| {
+            crate::tolerance::CheckReport::from_result(run.check())
+                .unwrap()
+                .failure_count()
+        };
+        assert_eq!(
+            report(run()),
+            1,
+            "a public record is also replayed as one chain"
+        );
+        assert_eq!(
+            report(run().as_local()),
+            0,
+            "a fixture checked as local data replays each stroke from its recorded rest"
+        );
+    }
+
+    #[test]
+    fn a_rule_in_departures_lists_a_stroke_of_a_public_record() {
+        use std::{fs, path::Path};
+
+        let (course, case) = three_putts([0.0, 1.5, 0.0]);
+        let case = mutate(
+            &case,
+            "input.course",
+            Some(object([
+                ("id", "test-course".into()),
+                ("revision", course.revision().into()),
+            ])),
+        );
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let testdata = std::env::temp_dir()
+            .join(format!("golf-listed-{}", std::process::id()))
+            .join("testdata");
+        for key in ["records/holes", "rules/transitions"] {
+            fs::create_dir_all(testdata.join(key)).unwrap();
+            fs::copy(
+                workspace.join("testdata").join(key).join("fixture.bin"),
+                testdata.join(key).join("fixture.bin"),
+            )
+            .unwrap();
+        }
+        fs::copy(
+            workspace.join("testdata/tolerances.toml"),
+            testdata.join("tolerances.toml"),
+        )
+        .unwrap();
+        fs::write(
+            testdata.join("departures.toml"),
+            format!(
+                "[[trace_departure]]\nfixture = \"records/holes\"\nid_sha256 = \"{}\"\ncall = 1\nchange = \"precision\"\n",
+                golf_sim_base::digest::sha256_hex(b"record")
+            ),
+        )
+        .unwrap();
+        let path = testdata.join("records/holes/fixture.bin");
+        let Variant::Dict(header) = corpus::read_with_local(&path, None).unwrap() else {
+            unreachable!()
+        };
+        let run = crate::corpus::FixtureRun::from_fixture(
+            &path,
+            Some("records"),
+            &[workspace.join("testdata/courses")],
+            crate::corpus::malformed_cases::fixture_with_cases(&header, vec![Variant::Dict(case)]),
+        )
+        .unwrap();
+        let report = crate::tolerance::CheckReport::from_result(run.check()).unwrap();
+        fs::remove_dir_all(testdata.parent().unwrap()).unwrap();
+        assert_eq!(report.failure_count(), 0, "{report}");
+        assert!(
+            report
+                .to_string()
+                .contains("change precision, compared but for strokes[1]"),
+            "the listed public record is skipped at its stroke, not chained: {report}"
+        );
+    }
+
+    #[test]
+    fn a_listed_stroke_must_differ_and_the_others_must_match() {
+        let (course, case) = three_putts([0.0, 1.5, 0.0]);
+        let listed = |attempt| {
+            replay_from(
+                Start::Recorded,
+                &case,
+                &course,
+                &[],
+                false,
+                Some(Listing {
+                    attempt,
+                    change: "precision",
+                }),
+            )
+        };
+        let unlisted = replay_from(Start::Recorded, &case, &course, &[], false, None)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            unlisted.starts_with("record: stroke 1: rest differs"),
+            "{unlisted}"
+        );
+        assert!(matches!(
+            listed(1).unwrap().1,
+            CaseOutcome::PrecisionDeparture { change, .. } if change == "precision, compared but for strokes[1]"
+        ));
+        assert_eq!(
+            listed(2).err().unwrap().to_string(),
+            unlisted,
+            "a stroke before the listed one is compared"
+        );
+        assert_eq!(
+            listed(0).err().unwrap().to_string(),
+            "record: stroke 0 is listed as a departure and matches"
+        );
+        let (matching_course, matching) = three_putts([0.0; 3]);
+        let past_the_end = replay_from(
+            Start::Recorded,
+            &matching,
+            &matching_course,
+            &[],
+            false,
+            Some(Listing {
+                attempt: 3,
+                change: "precision",
+            }),
+        );
+        assert_eq!(
+            past_the_end.err().unwrap().to_string(),
+            "record: listed stroke 3 is not in the record"
+        );
+        let (course, case) = three_putts([0.0, 1.5, 1.5]);
+        let later = replay_from(
+            Start::Recorded,
+            &case,
+            &course,
+            &[],
+            false,
+            Some(Listing {
+                attempt: 1,
+                change: "precision",
+            }),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(
+            later.starts_with("record: stroke 2: rest differs"),
+            "a stroke after the listed one is compared: {later}"
+        );
+        let drifted = replay_from(
+            Start::Recorded,
+            &case,
+            &course,
+            &[],
+            true,
+            Some(Listing {
+                attempt: 1,
+                change: "precision",
+            }),
+        )
+        .unwrap()
+        .1;
+        let CaseOutcome::PrecisionDeparture { actual, .. } = drifted else {
+            panic!("drift reports a listed record as a departure");
+        };
+        assert!(
+            actual
+                .as_dict()
+                .unwrap()
+                .get("stroke 2: rest differs by 0.075000 m")
+                .is_some(),
+            "drift still reports a later stroke's difference: {actual:?}"
+        );
     }
 
     #[test]

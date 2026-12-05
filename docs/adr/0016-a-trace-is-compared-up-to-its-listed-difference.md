@@ -1,6 +1,6 @@
 # 0016. A trace is compared up to its listed difference
 
-- Status: Accepted, amended by 0017
+- Status: Accepted, amended by 0017 and below (2026-12-04)
 - Date: 2026-12-02
 
 ## Context
@@ -38,3 +38,11 @@ The physics layers prove precision at run time (ADR 0011) and find the model cha
 ## Amendment (2026-12-03): the model probe is gone
 
 Every fixture is now recorded at the reference's physics 0.12.0, which took the flagstick, slope-capture and green-bounce responses, so the physics layers no longer find model changes with a probe. The probe is deleted, and the alternative above no longer applies.
+
+## Amendment (2026-12-04): a hole record's stroke can be listed
+
+Two real-course records of `records/holes` fail from their recorded rests at a new course revision, each on its second stroke: one rests 0.155 m from the recorded rest and one 0.052 m. Moving the recorded rest of the stroke before by one single-precision step in each axis moves the second rest by up to 0.11 m, past its difference. For the first, a start one step up in z rests 0.8 mm from the recorded rest, and one step up in x 2.0 mm: a neighbouring start gives the reference's result. The same two strokes are listed as precision departures of `traces/hole`.
+
+- A `[[trace_departure]]` rule may name `records/holes`. Its `call` is the listed stroke's attempt, counted from 0.
+- The listed stroke's simulated result must differ. Its lie and rulings are settled at the recorded rest, so they are still compared. Every other stroke is still compared, each from its recorded rest, so strokes after the listed one are checked too, which a trace cannot do. A rule whose stroke matches, or is not in the record, fails.
+- A listed record is not replayed as one chain, because the chain carries the listed difference into every later stroke.

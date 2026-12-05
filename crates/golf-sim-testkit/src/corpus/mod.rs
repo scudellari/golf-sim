@@ -201,6 +201,17 @@ impl FixtureRun {
         })
     }
 
+    /// Checks every case of the fixture as a case of the local data root: real-course data, whose
+    /// hole records are checked stroke by stroke (ADR 0009). A consumer's cache of its real-course
+    /// recordings is checked this way.
+    pub fn as_local(mut self) -> Self {
+        self.local_cases = self
+            .cases()
+            .map(|case| projection::id(case).to_owned())
+            .collect();
+        self
+    }
+
     fn is_local(&self, case: &Dict) -> bool {
         self.local_cases.contains(projection::id(case))
     }

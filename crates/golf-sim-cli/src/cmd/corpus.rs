@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use golf_sim_testkit::corpus::{FixtureRun, rebuild_precision};
@@ -30,6 +30,10 @@ enum Action {
         /// Course bundle directory or parent of course bundles. May be repeated.
         #[arg(long)]
         course_dir: Vec<PathBuf>,
+        /// Check every case as local data: a real-course recording, whose hole records are
+        /// checked stroke by stroke.
+        #[arg(long)]
+        local: bool,
     },
     /// Report numeric drift and discrete differences in a fixture.
     Drift {
@@ -62,11 +66,9 @@ pub fn run(command: Command) -> Outcome {
                 fixture,
                 layer,
                 course_dir,
+                local,
             } => {
-                print!(
-                    "{}",
-                    FixtureRun::read(&fixture, layer.as_deref(), &course_dir)?.check()?
-                );
+                print!("{}", open(&fixture, layer, &course_dir, local)?.check()?);
                 Ok(())
             }
             Action::Precision {
@@ -94,4 +96,14 @@ pub fn run(command: Command) -> Outcome {
             }
         },
     }
+}
+
+fn open(
+    fixture: &Path,
+    layer: Option<String>,
+    course_dir: &[PathBuf],
+    local: bool,
+) -> Result<FixtureRun, Box<dyn std::error::Error>> {
+    let run = FixtureRun::read(fixture, layer.as_deref(), course_dir)?;
+    Ok(if local { run.as_local() } else { run })
 }
