@@ -3,9 +3,9 @@
 	"format_version": 1,
 	"bake_version": "0.9.0",
 	"baker_hash": "86f7ff7b4a8fe4bb9744cc460f1212e60ba8a37afcb600d198d942ccd4ebfd72",
-	"source_hash": "fe393b716a967cff23d9eccf14ab966119c43711c6ad6fa90f4edbd0b3146f02",
+	"source_hash": "12f5fa68d160b54f40a86bfc5ad7b15ea0a99c02346b3669c2950eed504b4c02",
 	"course_id": "test-coast",
-	"course_revision": "93e23ca1f7888629a13ab969dd4d635c73fc288a8bf7527cbf944a3ff5caec98",
+	"course_revision": "379af8c642e751456542d7786ed57f110b9b9d1d573bb5d64c7f1d7448d9f1eb",
 	"holes": [
 		1,
 		2,
@@ -14,9 +14,9 @@
 	"files": [
 		{
 			"path": "course.payload",
-			"sha256": "7c3dc193e13caa6568de1974097e254d8241a21efb0aa218e42c523227fb3bda",
-			"bytes": 1934997,
-			"uncompressed_bytes": 7118408,
+			"sha256": "3440087d4c7042e94df242f83edbf3f9e0756e16142ca7bc8f1ceb83e1444572",
+			"bytes": 1926428,
+			"uncompressed_bytes": 7119524,
 			"compression": "zstd"
 		}
 	],

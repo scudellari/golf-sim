@@ -29,11 +29,11 @@ fn reach_fails_when_a_cup_does_not_hold_a_ball() {
         "--bundle",
         coast.to_str().unwrap(),
         "--green-speed",
-        "4.0",
+        "4.6",
     ]);
     assert!(
         !output.status.success(),
-        "a cup on the steep green does not hold at 4.0 m"
+        "a cup on the steep green does not hold at 4.6 m"
     );
     assert!(String::from_utf8_lossy(&output.stderr).contains("cups do not hold a ball"));
     let printed: Value = serde_json::from_str(&stdout(&output)).unwrap();
