@@ -3,16 +3,13 @@
 //! so a cell shows what a player gets and what the shot card says about it.
 
 use golf_sim_base::{ClubId, Real, Seed, Surface, Vec2};
-use golf_sim_physics::values::{
-    Contact,
-    units::{FOOT, MPH, RPM, YARD},
-};
+use golf_sim_physics::values::units::{FOOT, MPH, RPM, YARD};
 use golf_sim_stroke::{bag, wrappers::StrikeQuality};
 use golf_sim_swing::session::SwingView;
 
 use crate::{
     console::command::{Command, Input},
-    observe::{ShotCause, ShotReport},
+    observe::{self, ShotCause, ShotReport},
     range::{
         Range,
         setup::{RangeOption, RangeSetup},
@@ -27,10 +24,6 @@ pub const HAND_PX: [Real; 11] = [
 ];
 /// Reticle travel a pixel of mouse travel gives, the game's default.
 const STEER_M_PER_PIXEL: Real = 0.00005;
-/// A press within this share of the window's half-width is on time.
-const ON_TIME_FAULT: Real = 0.35;
-/// A strike this far from the sweet spot is named.
-const STRIKE_NAMED_M: Real = 0.0025;
 
 /// One cell of a sweep: its label and its inputs as [`swing_with`] takes them.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,7 +70,8 @@ fn cell(label: String, power_points: Real, ring_windows: Real, steer_m: Vec2) ->
     }
 }
 
-fn signed(value: Real) -> String {
+/// A whole number with its sign, as the sweep labels its cells.
+pub fn signed(value: Real) -> String {
     format!("{:+}", value.round() as i64)
 }
 
@@ -409,9 +403,9 @@ pub struct StrokeNumbers {
 impl Stroke {
     pub fn numbers(&self) -> StrokeNumbers {
         let r = &self.report;
-        let strike = strike_text(r, self.turf_behind_cm / 100.0, self.in_sand);
-        let fault = fault_text(r);
-        let power_words = power_text(r.power, r.target_power);
+        let strike = observe::strike_text(r, self.turf_behind_cm / 100.0, self.in_sand);
+        let fault = observe::fault_text(r);
+        let power_words = observe::power_text(r.power, r.target_power);
         let cause = match r.cause {
             ShotCause::Strike => strike.clone(),
             ShotCause::Power => power_words.clone(),
@@ -438,140 +432,11 @@ impl Stroke {
                 StrikeQuality::Solid => "Solid",
                 StrikeQuality::Mishit => "Mishit",
             },
-            shape: shape_text(r.launch_direction_rad, r.spin_axis_rad),
+            shape: observe::shape_text(r.launch_direction_rad, r.spin_axis_rad),
             cause,
             strike,
             fault,
             power_words,
         }
     }
-}
-
-/// The ball's shape from its start line and its curve.
-pub fn shape_text(launch_direction_rad: Real, spin_axis_rad: Real) -> String {
-    let start_deg = launch_direction_rad.to_degrees();
-    let axis_deg = spin_axis_rad.to_degrees();
-    let start = if start_deg.abs() < 1.5 {
-        ""
-    } else if start_deg > 0.0 {
-        "Push"
-    } else {
-        "Pull"
-    };
-    let curve = if axis_deg.abs() > 12.0 {
-        if axis_deg > 0.0 { "slice" } else { "hook" }
-    } else if axis_deg.abs() > 3.0 {
-        if axis_deg > 0.0 { "fade" } else { "draw" }
-    } else {
-        ""
-    };
-    match (start.is_empty(), curve.is_empty()) {
-        (true, true) => "Straight".into(),
-        (true, false) => format!("{}{}", curve[..1].to_uppercase(), &curve[1..]),
-        (false, true) => start.into(),
-        (false, false) => format!("{start} {curve}"),
-    }
-}
-
-fn round(value: Real) -> i64 {
-    value.round() as i64
-}
-
-/// What the club did at the ball, named from the player's side, measured from the sweet spot.
-pub fn strike_text(r: &ShotReport, turf_entry_behind_m: Real, in_sand: bool) -> String {
-    match r.contact {
-        Contact::Miss => return "Missed the ball".into(),
-        Contact::LeadingEdge => {
-            let how = if r.launch_angle_rad < 0.0 {
-                "Topped"
-            } else {
-                "Thin"
-            };
-            return format!("{how}: the leading edge hit the ball");
-        }
-        Contact::TopEdge => return "Skied: the top edge hit the ball".into(),
-        Contact::SideEdge => {
-            return format!(
-                "Off the {} edge of the face",
-                if r.strike_toe_m > 0.0 { "toe" } else { "heel" }
-            );
-        }
-        Contact::Face | Contact::Sand => {}
-    }
-    if r.fat {
-        let what = if in_sand {
-            "Sand first: the club went in"
-        } else {
-            "Fat: the club hit the ground"
-        };
-        return format!(
-            "{what} {} cm behind the ball",
-            round(turf_entry_behind_m * 100.0)
-        );
-    }
-    let toe = r.strike_toe_m;
-    let up = r.strike_up_m - r.best_up_m;
-    let mut at = Vec::new();
-    if toe.abs() >= STRIKE_NAMED_M {
-        at.push(format!(
-            "{} mm toward the {}",
-            round(toe.abs() * 1000.0),
-            if toe > 0.0 { "toe" } else { "heel" }
-        ));
-    }
-    if up.abs() >= STRIKE_NAMED_M {
-        at.push(format!(
-            "{} mm {}",
-            round(up.abs() * 1000.0),
-            if up > 0.0 { "high" } else { "low" }
-        ));
-    }
-    let text = if at.is_empty() {
-        "Struck the sweet spot".to_owned()
-    } else {
-        format!("Struck {}, from the sweet spot", at.join(", "))
-    };
-    if r.contact == Contact::Sand {
-        text + ", sand first"
-    } else {
-        text
-    }
-}
-
-/// The swing fault, named from the player's side.
-pub fn fault_text(r: &ShotReport) -> String {
-    if r.timed_out {
-        return "No ring press: a heavy mishit".into();
-    }
-    let ms = r.timing_error_s * 1000.0;
-    let x = r.timing_fault.abs();
-    if x <= ON_TIME_FAULT {
-        return format!("On time ({:+} ms)", round(ms));
-    }
-    let size = if x <= 1.0 {
-        "small"
-    } else if x <= 2.5 {
-        "big"
-    } else {
-        "huge"
-    };
-    if r.timing_fault < 0.0 {
-        format!("Early {} ms, {size}: over the top", round(-ms))
-    } else {
-        format!("Late {} ms, {size}: hanging back", round(ms))
-    }
-}
-
-/// The power press against the swing-length mark.
-pub fn power_text(power: Real, target_power: Real) -> String {
-    let mark = round(target_power * 100.0);
-    let points = round(power * 100.0) - mark;
-    if points == 0 {
-        return format!("Power on your {mark}% mark");
-    }
-    format!(
-        "Power {} {} your {mark}% mark",
-        points.abs(),
-        if points > 0 { "past" } else { "short of" }
-    )
 }

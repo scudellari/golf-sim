@@ -4,16 +4,12 @@ use clap::{Args, Subcommand};
 use golf_sim::{
     base::Real,
     course::course::Course,
-    physics::{
-        tunables::VERSION as SIM_VERSION,
-        values::{EndReason, Zone},
-    },
-    tools::reach,
+    physics::tunables::VERSION as SIM_VERSION,
+    tools::{end_key, reach, zone_key},
 };
-use serde::Serialize;
-use serde_json::{Value, json, ser::PrettyFormatter};
+use serde_json::{Value, json};
 
-use super::Outcome;
+use super::{Outcome, printed};
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -74,37 +70,13 @@ pub fn run(command: Command) -> Outcome {
                 "hitters": hitters.iter().map(|(tee, mph)| (tee.clone(), json!(mph))).collect::<serde_json::Map<_, _>>(),
                 "holes": holes.iter().map(hole_json).collect::<Vec<_>>(),
             });
-            println!("{}", tabbed(&out)?);
+            println!("{}", printed::tabbed(&out)?);
             if unheld > 0 {
                 return Err(format!("{unheld} cups do not hold a ball").into());
             }
             Ok(())
         }
     }
-}
-
-/// JSON indented with tabs, as the reference tools print it, with each real number written to
-/// the 15 significant digits the reference prints.
-pub(super) fn tabbed(value: &Value) -> Result<String, Box<dyn std::error::Error>> {
-    fn printed(value: &mut Value) {
-        match value {
-            Value::Number(number) if number.is_f64() => {
-                let real = number.as_f64().unwrap_or_default();
-                let shown = format!("{real:.14e}").parse().unwrap_or(real);
-                *value = json!(shown);
-            }
-            Value::Array(items) => items.iter_mut().for_each(printed),
-            Value::Object(fields) => fields.values_mut().for_each(printed),
-            _ => {}
-        }
-    }
-    let mut value = value.clone();
-    printed(&mut value);
-    let mut bytes = Vec::new();
-    let mut serializer =
-        serde_json::Serializer::with_formatter(&mut bytes, PrettyFormatter::with_indent(b"\t"));
-    value.serialize(&mut serializer)?;
-    Ok(String::from_utf8(bytes)?)
 }
 
 fn hole_json(hole: &reach::HoleReach) -> Value {
@@ -132,26 +104,13 @@ fn hole_json(hole: &reach::HoleReach) -> Value {
 }
 
 fn shot_json(shot: &reach::ReachShot) -> Value {
-    let zone = match shot.zone {
-        Zone::InPlay => "IN_PLAY",
-        Zone::PenaltyArea => "PENALTY_AREA",
-        Zone::OutOfBounds => "OUT_OF_BOUNDS",
-    };
-    let end = match shot.end {
-        EndReason::Rest => "REST",
-        EndReason::Holed => "HOLED",
-        EndReason::Water => "WATER",
-        EndReason::Timeout => "TIMEOUT",
-        EndReason::InvalidRelease => "INVALID_RELEASE",
-        EndReason::InvalidInput => "INVALID_INPUT",
-    };
     json!({
         "club": shot.club.name(),
         "carry_yd": shot.carry_yd,
         "total_yd": shot.total_yd,
         "rest": shot.rest.as_deref().unwrap_or("off the course"),
-        "zone": zone,
-        "end": end,
+        "zone": zone_key(shot.zone),
+        "end": end_key(shot.end),
         "rest_at": shot.rest_at,
         "carry_m": shot.carry_m,
         "total_m": shot.total_m,

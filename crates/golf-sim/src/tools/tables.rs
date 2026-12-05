@@ -148,7 +148,7 @@ pub fn tee_rows(clubs: &[ClubId]) -> Vec<TeeRow> {
                 false,
                 &mut NoProbe,
             );
-            let shot = kit::nominal(&input, &world);
+            let shot = stroke::nominal_shot(&input, &world);
             let launch = shot.launch.as_ref().expect("a nominal shot has a launch");
             let spec = stroke::swing_spec(&input, assists);
             rows.push(TeeRow {
@@ -242,7 +242,7 @@ pub fn lie_rows(clubs: &[&str], lies: &[&str], seeds: i64, setup: &LieSetup) -> 
             Surface::Fairway
         };
         let reference_world = setup.world(reference_surface, Sit::Normal);
-        let reference = kit::nominal(
+        let reference = stroke::nominal_shot(
             &kit::input(club, &reference_world, setup.address(club), 1),
             &reference_world,
         )
@@ -282,7 +282,7 @@ fn lie_row(
         &world,
         &mut NoProbe,
     );
-    let nominal = kit::nominal(&perfect_input, &world);
+    let nominal = stroke::nominal_shot(&perfect_input, &world);
     let launch = nominal
         .launch
         .as_ref()

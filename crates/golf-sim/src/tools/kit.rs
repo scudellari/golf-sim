@@ -11,7 +11,6 @@ use golf_sim_physics::{
     facade,
     plane::{ConstantAir, PlaneGround},
     samplers::{AirSample, GroundSample},
-    values::ShotResult,
 };
 use golf_sim_stroke::{
     address::Address,
@@ -81,11 +80,6 @@ pub fn input(
         },
         FORWARD,
     )
-}
-
-/// The nominal shot of `input`: on the mark, on time, centred, with no noise, in the world's mean air.
-pub fn nominal(input: &StrokeInput, world: &World<'_>) -> ShotResult {
-    stroke::nominal_shot(input, world)
 }
 
 /// An execution of `input` with the given timing fault in windows, power (the mark when None),

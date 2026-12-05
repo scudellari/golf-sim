@@ -10,10 +10,7 @@ use golf_sim_physics::{
     plane::{ConstantAir, PlaneGround},
     samplers::{AirSample, GroundSample},
     tunables::{standard_ball, standard_club},
-    values::{
-        BallSpec, Delivery, EndReason, Launch, LaunchReadout, Lie, ShotRequest,
-        units::{MPH, YARD},
-    },
+    values::{BallSpec, EndReason, Launch, LaunchReadout, Lie, ShotRequest, units::YARD},
 };
 
 use super::{bag, kit::FORWARD};
@@ -134,7 +131,7 @@ pub fn run(spec: &Spec) -> Vec<CaseResult> {
         .collect()
 }
 
-/// The reference's `snappedf`: the nearest multiple of `step`, halves away from below.
+/// The reference's `snappedf`: the nearest multiple of `step`, halves rounding up.
 pub fn snapped(value: Real, step: Real) -> Real {
     (value / step + 0.5).floor() * step
 }
@@ -203,12 +200,7 @@ fn play(case: &Case, ball: &BallSpec, temperature_c: Real, pressure_pa: Real) ->
             continue;
         };
         let club = standard_club(club_id);
-        let mut delivery = Delivery {
-            club_speed_mps: row.tour_mph * hitter_mph / bag::TOUR_DRIVER_MPH * MPH,
-            attack_rad: row.attack_deg.to_radians(),
-            dynamic_loft_rad: club.loft_rad + row.loft_delta_deg.to_radians(),
-            ..Delivery::default()
-        };
+        let mut delivery = row.delivery(club.loft_rad, hitter_mph);
         let mut lie = Lie {
             surface: Surface::Fairway,
             ball_height_m: 0.005,

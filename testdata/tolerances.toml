@@ -197,11 +197,13 @@ rel = 1e-5
 f32_steps = 8
 discrete_share = 0.005
 
-[tools.fields]
-rest = { abs = 0.05, rel = 0.0 }
-samples = { abs = 0.05, rel = 0.0 }
-carry_m = { abs = 0.1, rel = 0.0 }
-speed_mps = { abs = 0.0, rel = 1e-4 }
+["tools/probe"]
+abs = 1e-6
+rel = 1e-5
+f32_steps = 8
+discrete_share = 0.005
+
+["tools/probe".fields]
 # A strike near the face's centre or a shallow turf contact is a few nanometres. The tables print
 # them in millimetres, where the stroke layer's 1e-6 bound is a nanometre; 1e-5 mm is 10 nm.
 "rows[*].strike_up_mm" = { abs = 1e-5, rel = 0.0 }
@@ -210,12 +212,11 @@ speed_mps = { abs = 0.0, rel = 1e-4 }
 "rows[*].toe_mm" = { abs = 1e-5, rel = 0.0 }
 "rows[*].up_mm" = { abs = 1e-5, rel = 0.0 }
 # A range stroke's rest takes the stroke facade's bound on a rest, 0.05 m, here in yards; its
-# face angle takes the bound on a spin axis, 1e-4 rad, in degrees. Measured worst: 0.0027 yd and
-# 4.9e-6 degrees.
+# face angle 1e-4 degrees, 20 times its measured worst of 4.9e-6. Measured worst rest: 0.0027 yd.
 "rows[*].carry_yd" = { abs = 0.05, rel = 0.0 }
 "rows[*].total_yd" = { abs = 0.05, rel = 0.0 }
 "rows[*].offline_yd" = { abs = 0.05, rel = 0.0 }
-"rows[*].face_deg" = { abs = 0.005, rel = 0.0 }
+"rows[*].face_deg" = { abs = 1e-4, rel = 0.0 }
 # The shot probe snaps its yards and metres to a tenth and its roll to a hundredth, so a value at
 # a boundary moves by one step. A rest takes the stroke facade's 0.05 m.
 "cases[*].shots[*].carry_yd" = { abs = 0.1, rel = 0.0 }

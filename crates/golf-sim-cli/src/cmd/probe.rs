@@ -37,7 +37,7 @@ pub fn run(command: Command) -> Outcome {
                 "temperature_c": spec.temperature_c,
                 "cases": probe::run(&spec).iter().map(case_json).collect::<Vec<_>>(),
             });
-            println!("{}", super::reach::tabbed(&out)?);
+            println!("{}", super::printed::tabbed(&out)?);
             Ok(())
         }
     }

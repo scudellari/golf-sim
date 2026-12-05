@@ -136,3 +136,55 @@ fn the_range_tables_print_a_row_for_each_club_height_and_sole() {
     let unknown = golf(&["lie-table", "--clubs", "spoon"]);
     assert!(!unknown.status.success(), "an unknown club is refused");
 }
+
+#[test]
+fn sweep_swing_writes_a_csv_row_a_stroke_and_refuses_the_putter() {
+    let csv = env::temp_dir().join(format!("golf-sweep-{}.csv", std::process::id()));
+    let output = golf(&[
+        "sweep-swing",
+        "--club",
+        "7iron",
+        "--variant",
+        "b",
+        "--seeds",
+        "1",
+        "--csv",
+        csv.to_str().unwrap(),
+    ]);
+    let written = fs::read_to_string(&csv).unwrap();
+    fs::remove_file(&csv).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = stdout(&output);
+    let cells = text
+        .lines()
+        .filter(|line| {
+            line.starts_with("| ") && !line.starts_with("| Cell") && !line.starts_with("| --")
+        })
+        .count();
+    let strokes = written.lines().count() - 1;
+    assert!(
+        strokes > cells,
+        "the CSV holds the grids' strokes as well as the tables' rows"
+    );
+    assert!(
+        written
+            .lines()
+            .nth(1)
+            .unwrap()
+            .starts_with("stock,perfect,1,"),
+        "the perfect swing's cell comes first"
+    );
+    assert!(text.contains("## Cliffs"));
+
+    let putter = golf(&["sweep-swing", "--club", "putter"]);
+    assert!(
+        !putter.status.success(),
+        "the putter has no full swing to sweep"
+    );
+    let no_seeds = golf(&["lie-table", "--seeds", "0"]);
+    assert!(!no_seeds.status.success(), "a lie table needs a seed");
+}

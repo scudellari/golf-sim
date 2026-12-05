@@ -8,10 +8,10 @@ use golf_sim::{
     range::setup::{RangeOption, RangeSetup},
     setup::StrikeVariant,
     stroke::{bag, tuning::VERSION as TUNING_VERSION, wrappers::StrikeQuality},
-    tools::{sweep, tables},
+    tools::{self, sweep, tables},
 };
 
-use super::Outcome;
+use super::{Outcome, printed::real};
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -105,18 +105,6 @@ fn club(name: &str) -> Result<ClubId, String> {
     ClubId::from_name(name).ok_or_else(|| format!("no club named {name}"))
 }
 
-/// A contact by the reference's enum key.
-fn contact_key(contact: Contact) -> &'static str {
-    match contact {
-        Contact::Face => "FACE",
-        Contact::LeadingEdge => "LEADING_EDGE",
-        Contact::TopEdge => "TOP_EDGE",
-        Contact::Sand => "SAND",
-        Contact::SideEdge => "SIDE_EDGE",
-        Contact::Miss => "MISS",
-    }
-}
-
 fn tee_table(args: &TeeTableArgs) -> Result<String, String> {
     let clubs = args
         .clubs
@@ -135,7 +123,7 @@ fn tee_table(args: &TeeTableArgs) -> Result<String, String> {
         let contact = if r.contact == Contact::Face {
             String::new()
         } else {
-            format!("  {}", contact_key(r.contact))
+            format!("  {}", tools::contact_key(r.contact))
         };
         let _ = writeln!(
             out,
@@ -176,7 +164,7 @@ fn fat_table(args: &FatTableArgs) -> Result<String, String> {
             r.speed_left_pct,
             r.soil_alone_pct,
             r.face_blocked,
-            contact_key(r.contact),
+            tools::contact_key(r.contact),
             if r.fat { "fat" } else { "-" }
         );
     }
@@ -189,6 +177,9 @@ fn lie_table(args: &LieTableArgs) -> Result<String, String> {
     }
     for name in &args.lies {
         tables::lie(name).ok_or_else(|| format!("no lie named {name}"))?;
+    }
+    if args.seeds < 1 {
+        return Err("--seeds: give at least one seed".into());
     }
     let setup = tables::LieSetup::new(args.grade, &args.preset)
         .ok_or_else(|| format!("no starter preset or shot type '{}'", args.preset))?;
@@ -220,7 +211,9 @@ fn lie_table(args: &LieTableArgs) -> Result<String, String> {
             r.carry_pct,
             r.launch_deg,
             r.strike_up_mm,
-            contact_key(r.contact).to_lowercase().replace('_', " "),
+            tools::contact_key(r.contact)
+                .to_lowercase()
+                .replace('_', " "),
             r.speed_at_ball_pct,
             r.ground_behind_cm,
             r.ground_depth_mm,
@@ -316,26 +309,26 @@ fn csv(strokes: &[sweep::Stroke]) -> String {
             s.sweep.to_owned(),
             s.cell.label.clone(),
             s.seed.to_string(),
-            r.power.to_string(),
-            r.target_power.to_string(),
-            n.timing_ms.to_string(),
+            real(r.power),
+            real(r.target_power),
+            real(n.timing_ms),
             r.timed_out.to_string(),
-            n.carry_yd.to_string(),
-            n.total_yd.to_string(),
-            n.offline_yd.to_string(),
-            n.apex_ft.to_string(),
-            n.ball_mph.to_string(),
-            n.club_mph.to_string(),
-            n.attack_deg.to_string(),
-            n.loft_deg.to_string(),
-            s.low_point_cm.to_string(),
-            s.turf_behind_cm.to_string(),
-            n.toe_mm.to_string(),
-            n.up_mm.to_string(),
-            n.face_deg.to_string(),
-            n.path_deg.to_string(),
-            n.launch_deg.to_string(),
-            n.spin_rpm.to_string(),
+            real(n.carry_yd),
+            real(n.total_yd),
+            real(n.offline_yd),
+            real(n.apex_ft),
+            real(n.ball_mph),
+            real(n.club_mph),
+            real(n.attack_deg),
+            real(n.loft_deg),
+            real(s.low_point_cm),
+            real(s.turf_behind_cm),
+            real(n.toe_mm),
+            real(n.up_mm),
+            real(n.face_deg),
+            real(n.path_deg),
+            real(n.launch_deg),
+            real(n.spin_rpm),
             n.quality.to_owned(),
             n.shape,
             n.cause,
@@ -400,15 +393,15 @@ fn sweep_text(
         if let Some((rows, columns)) = &section.grid {
             let _ = writeln!(out, "\n## {}: median carry, % of stock\n", section.title);
             let head: Vec<String> = std::iter::once(String::new())
-                .chain(columns.iter().map(|&c| signed(c)))
+                .chain(columns.iter().map(|&c| sweep::signed(c)))
                 .collect();
             let rule = vec!["---"; columns.len() + 1];
             let _ = writeln!(out, "| {} |", head.join(" | "));
             let _ = writeln!(out, "| {} |", rule.join(" | "));
             for &row in rows {
-                let mut line = vec![signed(row)];
+                let mut line = vec![sweep::signed(row)];
                 for &column in columns {
-                    let label = format!("{}, {}", signed(row), signed(column));
+                    let label = format!("{}, {}", sweep::signed(row), sweep::signed(column));
                     let cell = &by_cell[&(sweep, label.as_str())];
                     line.push(format!(
                         "{}",
@@ -476,10 +469,6 @@ fn sweep_text(
     };
     out += "\n";
     out
-}
-
-fn signed(value: Real) -> String {
-    format!("{:+}", value.round() as i64)
 }
 
 fn median<'a>(cell: &[&'a sweep::Stroke]) -> &'a sweep::Stroke {

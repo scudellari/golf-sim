@@ -39,6 +39,10 @@ const LANDING_SHORT_OF_FLAG_M: Real = 25.0;
 const WIND_HEIGHTS_M: [Real; 6] = [0.01, 0.03, 0.06, 0.15, 0.4, 1.0];
 /// A putt pushed or pulled less than this has started on its line.
 const PUTT_ON_LINE_M: Real = 0.04;
+/// A ring press within this share of the window's half-width is on time.
+pub const ON_TIME_FAULT: Real = 0.35;
+/// A strike this far from the sweet spot is named on the shot card.
+const STRIKE_NAMED_M: Real = 0.0025;
 
 type Point = [Real; 3];
 
@@ -797,7 +801,7 @@ pub(crate) fn shot_report(facts: &StrokeFacts, result: &StrokeResult, cup: Vec3)
     let target_power = facts.address.swing_length;
     let club = standard_club(facts.club_id);
     let putting = shot.carry_m() == 0.0;
-    let on_time = !execution.timed_out && execution.timing_fault.abs() <= 0.35;
+    let on_time = !execution.timed_out && execution.timing_fault.abs() <= ON_TIME_FAULT;
     let power_points = (execution.power * 100.0).round() - (target_power * 100.0).round();
     let cause = if execution.timed_out {
         ShotCause::Timing
@@ -867,4 +871,135 @@ pub(crate) fn shot_report(facts: &StrokeFacts, result: &StrokeResult, cup: Vec3)
         timed_out: execution.timed_out,
         on_time,
     }
+}
+
+// The shot card's words, as the reference's inform and live meter name a stroke.
+
+/// The ball's shape from its start line and its curve.
+pub fn shape_text(launch_direction_rad: Real, spin_axis_rad: Real) -> String {
+    let start_deg = launch_direction_rad.to_degrees();
+    let axis_deg = spin_axis_rad.to_degrees();
+    let start = if start_deg.abs() < 1.5 {
+        ""
+    } else if start_deg > 0.0 {
+        "Push"
+    } else {
+        "Pull"
+    };
+    let curve = if axis_deg.abs() > 12.0 {
+        if axis_deg > 0.0 { "slice" } else { "hook" }
+    } else if axis_deg.abs() > 3.0 {
+        if axis_deg > 0.0 { "fade" } else { "draw" }
+    } else {
+        ""
+    };
+    match (start.is_empty(), curve.is_empty()) {
+        (true, true) => "Straight".into(),
+        (true, false) => format!("{}{}", curve[..1].to_uppercase(), &curve[1..]),
+        (false, true) => start.into(),
+        (false, false) => format!("{start} {curve}"),
+    }
+}
+
+fn round_half_away(value: Real) -> i64 {
+    value.round() as i64
+}
+
+/// What the club did at the ball, named from the player's side, measured from the sweet spot.
+pub fn strike_text(r: &ShotReport, turf_entry_behind_m: Real, in_sand: bool) -> String {
+    match r.contact {
+        Contact::Miss => return "Missed the ball".into(),
+        Contact::LeadingEdge => {
+            let how = if r.launch_angle_rad < 0.0 {
+                "Topped"
+            } else {
+                "Thin"
+            };
+            return format!("{how}: the leading edge hit the ball");
+        }
+        Contact::TopEdge => return "Skied: the top edge hit the ball".into(),
+        Contact::SideEdge => {
+            return format!(
+                "Off the {} edge of the face",
+                if r.strike_toe_m > 0.0 { "toe" } else { "heel" }
+            );
+        }
+        Contact::Face | Contact::Sand => {}
+    }
+    if r.fat {
+        let what = if in_sand {
+            "Sand first: the club went in"
+        } else {
+            "Fat: the club hit the ground"
+        };
+        return format!(
+            "{what} {} cm behind the ball",
+            round_half_away(turf_entry_behind_m * 100.0)
+        );
+    }
+    let toe = r.strike_toe_m;
+    let up = r.strike_up_m - r.best_up_m;
+    let mut at = Vec::new();
+    if toe.abs() >= STRIKE_NAMED_M {
+        at.push(format!(
+            "{} mm toward the {}",
+            round_half_away(toe.abs() * 1000.0),
+            if toe > 0.0 { "toe" } else { "heel" }
+        ));
+    }
+    if up.abs() >= STRIKE_NAMED_M {
+        at.push(format!(
+            "{} mm {}",
+            round_half_away(up.abs() * 1000.0),
+            if up > 0.0 { "high" } else { "low" }
+        ));
+    }
+    let text = if at.is_empty() {
+        "Struck the sweet spot".to_owned()
+    } else {
+        format!("Struck {}, from the sweet spot", at.join(", "))
+    };
+    if r.contact == Contact::Sand {
+        text + ", sand first"
+    } else {
+        text
+    }
+}
+
+/// The swing fault, named from the player's side.
+pub fn fault_text(r: &ShotReport) -> String {
+    if r.timed_out {
+        return "No ring press: a heavy mishit".into();
+    }
+    let ms = r.timing_error_s * 1000.0;
+    let x = r.timing_fault.abs();
+    if x <= ON_TIME_FAULT {
+        return format!("On time ({:+} ms)", round_half_away(ms));
+    }
+    let size = if x <= 1.0 {
+        "small"
+    } else if x <= 2.5 {
+        "big"
+    } else {
+        "huge"
+    };
+    if r.timing_fault < 0.0 {
+        format!("Early {} ms, {size}: over the top", round_half_away(-ms))
+    } else {
+        format!("Late {} ms, {size}: hanging back", round_half_away(ms))
+    }
+}
+
+/// The power press against the swing-length mark.
+pub fn power_text(power: Real, target_power: Real) -> String {
+    let mark = round_half_away(target_power * 100.0);
+    let points = round_half_away(power * 100.0) - mark;
+    if points == 0 {
+        return format!("Power on your {mark}% mark");
+    }
+    format!(
+        "Power {} {} your {mark}% mark",
+        points.abs(),
+        if points > 0 { "past" } else { "short of" }
+    )
 }

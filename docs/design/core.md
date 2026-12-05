@@ -83,8 +83,8 @@ Other commands:
 - `golf replay <record or bundle> [--stroke N]` applies a record and names the first entry that diverges. A round record, or a hole record of a round, also takes `--day <fixture>`, a `days/exported` fixture that holds its day, since such a record names the earlier implementation's round.
 - `golf explain <record or bundle> --stroke N` tells the story of one stroke, phase by phase. A round record takes `--hole N` and `--day <fixture>` too.
 - `golf validate` runs the measured-data targets and prints the residuals.
-- `golf stroke`, `golf day`, `golf digests`, `golf probe` and `golf course check` run single pieces for tools and tests. `golf play`, `golf batch` and `golf sweep` take a generated day's seed with `--day` (`--days FIRST-LAST` for a sweep).
-- `golf probe`, `golf reach`, `golf bag`, `golf lie-table`, `golf fat-table`, `golf tee-table` and `golf sweep-swing` are the course and tuning tools. Each prints the lines its reference tool prints, from values in `golf_sim::tools` that `tools/probe` holds row by row to the stroke layer's bounds: the reference records each tool's values before its printer rounds them.
+- `golf stroke`, `golf day`, `golf digests` and `golf course check` run single pieces for tools and tests. `golf play`, `golf batch` and `golf sweep` take a generated day's seed with `--day` (`--days FIRST-LAST` for a sweep).
+- `golf probe`, `golf reach`, `golf bag`, `golf lie-table`, `golf fat-table`, `golf tee-table` and `golf sweep-swing` are the course and tuning tools. Each prints the lines its reference tool prints, from values in `golf_sim::tools` that `tools/probe` holds row by row to the stroke layer's bounds: the reference records each tool's values before its printer rounds them. They refuse what the reference warns about and plays through: an unknown club, lie or preset, no seeds, and a putter on the swing sweep.
 
 ### A game engine through Godot
 

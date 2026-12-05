@@ -8,6 +8,7 @@ pub mod explain;
 pub mod fit;
 pub mod play;
 pub mod play_course;
+mod printed;
 pub mod probe;
 pub mod reach;
 pub mod replay;

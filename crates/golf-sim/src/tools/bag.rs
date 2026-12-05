@@ -7,8 +7,13 @@ use golf_sim_conditions::lies::Sit;
 use golf_sim_physics::{
     facade,
     samplers::AirSample,
-    values::units::{MPH, RPM, YARD},
+    values::{
+        Delivery,
+        units::{MPH, RPM, YARD},
+    },
 };
+
+use golf_sim_stroke::stroke;
 
 use super::kit;
 
@@ -58,6 +63,19 @@ pub const BAG: [StandIn; 13] = [
     stand_in(ClubId::LobWedge, 77.0, -5.0, -5.0, 80),
 ];
 
+impl StandIn {
+    /// The stand-in Stock delivery of a club of loft `loft_rad` for a golfer whose driver speed is
+    /// `driver_mph`: the tour speed scaled to the golfer, the attack, and the loft changed.
+    pub fn delivery(&self, loft_rad: Real, driver_mph: Real) -> Delivery {
+        Delivery {
+            club_speed_mps: self.tour_mph * driver_mph / TOUR_DRIVER_MPH * MPH,
+            attack_rad: self.attack_deg.to_radians(),
+            dynamic_loft_rad: loft_rad + self.loft_delta_deg.to_radians(),
+            ..Delivery::default()
+        }
+    }
+}
+
 /// The stand-in of `club`, if the bag has one.
 pub fn stand_in_of(club: ClubId) -> Option<&'static StandIn> {
     BAG.iter().find(|row| row.club == club)
@@ -96,7 +114,7 @@ pub fn rows() -> Vec<BagRow> {
             } else {
                 &fairway
             };
-            let shot = kit::nominal(&kit::input(row.club, world, None, 1), world);
+            let shot = stroke::nominal_shot(&kit::input(row.club, world, None, 1), world);
             let l = shot.launch.as_ref().expect("a nominal shot has a launch");
             BagRow {
                 club: row.club,

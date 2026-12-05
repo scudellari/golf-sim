@@ -16,10 +16,7 @@ use golf_sim_physics::{
     plane::{ConstantAir, PlaneGround},
     samplers::{AirSample, GroundSample, GroundSampler},
     tunables::{standard_ball, standard_club},
-    values::{
-        BallSpec, Delivery, EndReason, Lie, ShotRequest, Zone,
-        units::{MPH, YARD},
-    },
+    values::{BallSpec, EndReason, Lie, ShotRequest, Zone, units::YARD},
 };
 
 use super::{bag, probe::snapped};
@@ -140,7 +137,7 @@ impl<'a> Probe<'a> {
             .iter()
             .map(|row| {
                 let club = standard_club(row.club);
-                let delivery = stand_in_delivery(row, &club.loft_rad, bag::DRIVER_MPH);
+                let delivery = row.delivery(club.loft_rad, bag::DRIVER_MPH);
                 let lie = Lie {
                     surface: Surface::Fairway,
                     ball_height_m: 0.005,
@@ -237,7 +234,7 @@ impl<'a> Probe<'a> {
     fn shot(&self, club_id: ClubId, mph: Real, from: Vec3, aim: Vec3, teed: bool) -> ReachShot {
         let row = bag::stand_in_of(club_id).expect("the probe plays clubs of the bag");
         let club = standard_club(club_id);
-        let mut delivery = stand_in_delivery(row, &club.loft_rad, mph);
+        let mut delivery = row.delivery(club.loft_rad, mph);
         let mut lie = Lie {
             surface: self.ground.sample_ground(from.x, from.z).surface,
             ball_height_m: 0.005,
@@ -272,29 +269,14 @@ impl<'a> Probe<'a> {
 
     /// The club whose Stock shot on level fairway stops nearest `metres`.
     fn club_for(&self, metres: Real) -> ClubId {
-        let mut best = (ClubId::SandWedge, self.length(ClubId::SandWedge));
+        let sand_wedge = self.lengths.iter().find(|(id, _)| *id == ClubId::SandWedge);
+        let mut best = *sand_wedge.expect("the bag has a sand wedge");
         for &(club, length) in &self.lengths {
             if (length - metres).abs() < (best.1 - metres).abs() {
                 best = (club, length);
             }
         }
         best.0
-    }
-
-    fn length(&self, club: ClubId) -> Real {
-        self.lengths
-            .iter()
-            .find(|(id, _)| *id == club)
-            .map_or(Real::INFINITY, |&(_, length)| length)
-    }
-}
-
-fn stand_in_delivery(row: &bag::StandIn, loft_rad: &Real, mph: Real) -> Delivery {
-    Delivery {
-        club_speed_mps: row.tour_mph * mph / bag::TOUR_DRIVER_MPH * MPH,
-        attack_rad: row.attack_deg.to_radians(),
-        dynamic_loft_rad: loft_rad + row.loft_delta_deg.to_radians(),
-        ..Delivery::default()
     }
 }
 

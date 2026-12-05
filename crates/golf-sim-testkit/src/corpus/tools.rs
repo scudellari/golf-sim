@@ -5,12 +5,12 @@
 use golf_sim::{
     range::setup::{RangeOption, RangeSetup},
     setup::StrikeVariant,
-    tools::{bag, probe, reach, sweep, tables},
+    tools::{self, bag, probe, reach, sweep, tables},
 };
 use golf_sim_base::ClubId;
 use golf_sim_base::variant::{Array, ContainerType, Dict, Variant};
 use golf_sim_conditions::lies::Sit;
-use golf_sim_physics::values::{Contact, EndReason, Zone};
+use golf_sim_physics::values::Contact;
 use golf_sim_stroke::wrappers::StrikeQuality;
 
 use golf_sim_course::course::Course;
@@ -118,7 +118,7 @@ fn call(case: &Dict) -> Result<Variant> {
                         .ok_or_else(|| format!("args.lie: the range tee has no lie {label:?}"))?,
                 ),
             };
-            let variant = if read::text_at(args, "variant")? == "b" {
+            let variant = if read::text_at(args, "variant")?.eq_ignore_ascii_case("b") {
                 StrikeVariant::B
             } else {
                 StrikeVariant::A
@@ -167,17 +167,8 @@ fn club(name: &str) -> Result<ClubId> {
     ClubId::from_name(name).ok_or_else(|| format!("no club {name:?}").into())
 }
 
-/// A contact by the reference's enum key.
 fn contact(contact: Contact) -> Variant {
-    match contact {
-        Contact::Face => "FACE",
-        Contact::LeadingEdge => "LEADING_EDGE",
-        Contact::TopEdge => "TOP_EDGE",
-        Contact::Sand => "SAND",
-        Contact::SideEdge => "SIDE_EDGE",
-        Contact::Miss => "MISS",
-    }
-    .into()
+    tools::contact_key(contact).into()
 }
 
 fn fat_row(row: &tables::FatRow) -> Variant {
@@ -467,19 +458,8 @@ fn reach_hole(hole: &reach::HoleReach) -> Variant {
 }
 
 fn reach_shot(shot: &reach::ReachShot) -> Variant {
-    let zone = match shot.zone {
-        Zone::InPlay => "IN_PLAY",
-        Zone::PenaltyArea => "PENALTY_AREA",
-        Zone::OutOfBounds => "OUT_OF_BOUNDS",
-    };
-    let end = match shot.end {
-        EndReason::Rest => "REST",
-        EndReason::Holed => "HOLED",
-        EndReason::Water => "WATER",
-        EndReason::Timeout => "TIMEOUT",
-        EndReason::InvalidRelease => "INVALID_RELEASE",
-        EndReason::InvalidInput => "INVALID_INPUT",
-    };
+    let zone = tools::zone_key(shot.zone);
+    let end = tools::end_key(shot.end);
     let reals = |values: &[f64]| {
         Variant::Array(Array::new(
             values.iter().map(|&v| Variant::from(v)).collect(),
