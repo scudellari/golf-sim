@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 (2026-12-04)
+
+A consumer can check its cached real-course recordings as the local data root's cases are checked.
+
+- **`golf corpus check --local`.** It checks every case of the fixture as local data, so hole records on a real course are checked stroke by stroke from their recorded rests and not also replayed as one chain (ADR 0009, amended).
+- **Listed hole-record strokes.** A `[[trace_departure]]` rule can name `records/holes` with a stroke's attempt. The stroke's simulated result must differ, and its lie, its rulings and every other stroke must match (ADR 0016, amended). Two real-course strokes are listed.
+- **Public API changes.** `FixtureRun::as_local` is new.
+
 ## 0.5.0 (2026-12-04)
 
 golf-sim generates the day's conditions on any seed and analyses a course itself.
