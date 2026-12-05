@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.0 (2026-12-05)
+
+Wedges check on a green, the swing styles judge a swing from its tape, and a game that judges its own swing plays through the binding.
+
+- **Wedges check on a green.** Every green takes the slipping class at any firmness, so a loaded wedge or iron landing keeps its backspin, as every measured green of the fit did. The rolling class stays for an explicit argument (ADR 0023). Physics 0.16.0.
+- **The apex's spin.** The apex event holds the spin of its own time, decayed from the step's start, so an apex at a step's end and one at the next step's start agree. Physics 0.16.0.
+- **A relief extent's proof.** A relief extent far from a course's origin is replayed at the reference's single precision, and passes when the replay gives the recorded output to the bit (ADR 0025).
+- **A cut flight step's height.** A flight step cut at an obstacle, a cup crossing or the ground takes its height as the reference does, so the precision proof replays a trunk contact to the bit.
+- **Swing styles.** `swing::scheme` holds the styles' shared contract: the swing tape, forgiveness, checkpoints, channels and the `Scheme` trait. Rolled Chord, with four keys and with two, and Weighted Club, with its pendulum and its reference table, judge a swing from its tape alone. `Bindings` turn a host's keys and mouse buttons into lanes, and refuse one control on two lanes. Weighted Club's `click_hinge` option plays the hinge as clicks (ADR 0024).
+- **Deliveries from channels.** One `deliver()` builds every delivery from terms. `stroke::channels::{build, fault, pure}` turn a scheme's channels into a delivery, and `BuiltDelivery::would_shank` says when a strike was held at the heel.
+- **`golf corpus`.** It gains `swing/schemes`, `swing/weighted_club` and `stroke/channels`.
+- **An exact stroke on the binding.** `Console::stroke_exact`, `RoundConsole::stroke_exact` and `GolfSession.stroke_exact` play a club from the address with an exact swing, as `Hole::act` plays it, so a game that judges its own swing plays through the session. The stroke is recorded and replays.
+- **Playback as doubles.** `GolfSession.last_result()` gains `positions_xyz`, each event's and touchdown's `position_xyz`, and `sample_interval_s`.
+- **Fresh public data.** Every fixture is recorded again at a newer reference with both physics changes, and the precision departures are rebuilt from them.
+- **Public API and format changes.**
+  - `bounce::impact` gives every green the slipping class.
+  - `ActionRefusal::NotAtAddress` is new.
+  - `Console::stroke_exact`, `RoundConsole::stroke_exact` and `GolfSession.stroke_exact` are new.
+  - `swing::scheme` (with `rolled_chord` and `weighted_club`) and `stroke::channels` are new, and `BuiltDelivery` gains `would_shank`.
+
 ## 0.7.0 (2026-12-05)
 
 A game engine can call the core, and the physics data follow the reference's latest swing.
