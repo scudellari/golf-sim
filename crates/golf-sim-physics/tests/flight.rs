@@ -321,3 +321,55 @@ fn traced_flight_records_phases_without_changing_the_result() {
         sample_times.len()
     );
 }
+
+/// The apex holds the launch spin decayed to the apex's own time, whichever flight step boundary
+/// the apex falls next to. A step's end spin would be up to one step's decay, 4.6e-4, too low.
+/// The core's spin is double precision, so the bound is tight.
+#[test]
+fn the_apex_holds_the_spin_of_its_own_time() {
+    use golf_sim_physics::{
+        facade,
+        plane::{ConstantAir, PlaneGround},
+        samplers::GroundSample,
+        values::EventKind,
+    };
+    let mut worst: Real = 0.0;
+    for (speed, degrees, rpm) in [
+        (19.09, 36.6, 4870.0),
+        (71.53, 11.0, 2600.0),
+        (53.64, 18.0, 6500.0),
+        (60.35, 14.5, 5200.0),
+        (44.70, 25.0, 7800.0),
+        (76.0, 9.0, 2200.0),
+    ] {
+        let ball = t::standard_ball();
+        let launch = Launch::from_readout(
+            &ball,
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, -1.0),
+            LaunchReadout {
+                ball_speed_mps: speed,
+                launch_angle_rad: deg_to_rad(degrees),
+                spin_rate_rad_s: rpm * std::f64::consts::TAU / 60.0,
+                ..LaunchReadout::default()
+            },
+        );
+        let shot = facade::simulate_launch(
+            &launch,
+            &ball,
+            0.0,
+            &ConstantAir::default(),
+            &PlaneGround::new(GroundSample::default(), Vec3::ZERO),
+            None,
+            false,
+            &mut NoProbe,
+        );
+        let apex = shot.first_event(EventKind::Apex).unwrap();
+        let expected = launch.spin.length() * fm::exp(-t::SPIN_DECAY_PER_S * apex.time_s);
+        worst = worst.max((apex.spin.length() / expected - 1.0).abs());
+    }
+    assert!(
+        worst < 1e-12,
+        "apex spin off the decayed launch spin by {worst:e}"
+    );
+}

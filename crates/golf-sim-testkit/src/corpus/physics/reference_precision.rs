@@ -283,11 +283,13 @@ pub(crate) fn first_event(flight: &Flight<'_>, p: Precision) -> Result<FirstEven
         y = to.y;
         z += travel.z;
         velocity = after;
+        let spin_before = spin;
         spin = p.scale(spin, fm::exp(-t::SPIN_DECAY_PER_S * dt));
         time += dt;
         ground_height = next.height_m;
         if before.y > 0.0 && velocity.y <= 0.0 {
             let f = before.y / (before.y - velocity.y);
+            let spin = p.scale(spin_before, fm::exp(-t::SPIN_DECAY_PER_S * (dt * f)));
             return Ok(FirstEvent {
                 kind: EventKind::Apex,
                 time_s: time - dt * (1.0 - f),

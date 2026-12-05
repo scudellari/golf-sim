@@ -392,9 +392,18 @@ impl Run<'_> {
         } else {
             step.velocity
         };
+        let spin_before = self.spin;
         self.spin = flight::decay_spin(self.spin, before, self.velocity, &air, self.ball, elapsed);
         self.time += elapsed;
-        self.check_apex(from, before, step.travel * fraction, elapsed, probe);
+        self.check_apex(
+            from,
+            before,
+            spin_before,
+            &air,
+            step.travel * fraction,
+            elapsed,
+            probe,
+        );
         self.track_zones();
         self.current_ground = if fraction < 1.0 {
             self.ground_at(self.position)
@@ -531,10 +540,13 @@ impl Run<'_> {
         self.atmosphere.sample(&sample, height, canopy)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_apex<P: Probe>(
         &mut self,
         from: Vec3,
         before: Vec3,
+        spin_before: Vec3,
+        air: &FlightAir,
         travel: Vec3,
         dt: Real,
         probe: &mut P,
@@ -551,13 +563,12 @@ impl Run<'_> {
         let mut point = self.position - travel * (1.0 - fraction);
         point.y = from.y + before.y * fraction * dt * 0.5;
         let time = self.time - dt * (1.0 - fraction);
+        let velocity = before.lerp(self.velocity, fraction);
+        // The spin of the apex's own time, so an apex at a step's end and one at the next step's
+        // start agree.
+        let spin = flight::decay_spin(spin_before, before, velocity, air, self.ball, dt * fraction);
         // Apex is backdated within the step and has no playback stamp.
-        self.insert_event(
-            EventKind::Apex,
-            time,
-            point,
-            before.lerp(self.velocity, fraction),
-        );
+        self.insert_event_with_spin(EventKind::Apex, time, point, velocity, spin);
         if P::ENABLED {
             probe.value("apex_time_s", time, "s", Source::Computed);
             probe.value("apex_height_m", point.y, "m", Source::Computed);
@@ -1023,6 +1034,17 @@ impl Run<'_> {
     }
 
     fn insert_event(&mut self, kind: EventKind, time: Real, position: Vec3, velocity: Vec3) {
+        self.insert_event_with_spin(kind, time, position, velocity, self.spin);
+    }
+
+    fn insert_event_with_spin(
+        &mut self,
+        kind: EventKind,
+        time: Real,
+        position: Vec3,
+        velocity: Vec3,
+        spin: Vec3,
+    ) {
         let index = self
             .result
             .events
@@ -1034,7 +1056,7 @@ impl Run<'_> {
                 time_s: time,
                 position,
                 velocity,
-                spin: self.spin,
+                spin,
                 surface: self.surface,
                 zone: self.zone,
             },
