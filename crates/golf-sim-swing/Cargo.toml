@@ -1,6 +1,6 @@
 [package]
 name = "golf-sim-swing"
-description = "The swing meter's judgment and the skilled hands that press it."
+description = "The swing meter's judgment, the skilled hands that press it, and the swing styles."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

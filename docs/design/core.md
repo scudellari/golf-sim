@@ -131,6 +131,8 @@ Each record entry says which way its execution was made, with an exact swing's v
 
 The scripted golfer behind `golf batch` and `golf sweep` decides mostly from what a player would know: the `observe` numbers, the caddie's preview and his plan. At Easy and Caddie, away from a putt, he swings on the mark of the caddie's plan whenever he holds its club and setup, because the plan already plays the stroke to rest at the target, by the physics at Easy and by the caddie's read at Caddie. He fits a putt's pace to the preview's roll at both levels, as a player judges it, though Caddie shows only the line. That is a choice inside that golfer, not a limit of the interface. The library and the program read the whole hole.
 
+A swing style judges stamped input instead of a meter. The `swing::scheme` module holds the styles' shared contract: the stamps and tapes, the three forgiveness levels, the checkpoints and the channels, which are the delivery's errors with the faults behind them. A scheme's result depends only on its tape, so a replay at any frame rate gives the same bits. A stamp names a lane, never a key: the host turns its keys and mouse buttons into lane edges through `Bindings`, which refuse one control on two lanes. Rolled Chord, with four keys or two, is ported. Weighted Club and the delivery built from the channels follow.
+
 ### The person's console
 
 A person drives a game with key presses, not decisions. The `Console` turns stamped input into actions. It owns, partly through its stroke loop, the state that belongs to a screen: the address being built, the swing meter in progress, the relief option under the cursor, the drop spot being picked, the club the caddie handed over, the briefing, and the end of a flight's playback. It schedules the caddie's preview 150 ms after a change settles. Its `view(now)` builds the values a screen draws and changes nothing. A pressed stroke's entry keeps its stamped presses, so a replay can judge the meter again.
@@ -162,7 +164,7 @@ The crates follow the dependency order of the domain, so the compiler enforces w
 | `golf-sim-physics` | Flight, bounce, roll, the cup, obstacles, the strike, tunables, the sampler traits, the plane ground, constant air, the zone map | base |
 | `golf-sim-course` | The course bundle reader, grids, materials, regions, obstacles, the legal map, `ray_hit` | base, physics |
 | `golf-sim-conditions` | The world, the samplers, wear, lies, the round plan, the generator, course analysis | base, physics, course |
-| `golf-sim-swing` | The meter judgment, exact swings and skill profiles | base |
+| `golf-sim-swing` | The meter judgment, exact swings, skill profiles and the swing styles | base |
 | `golf-sim-stroke` | The bag, the address, the delivery, a stroke, a preview, a drop, the caddie's read and the yardage chart | base, physics, course, conditions, swing |
 | `golf-sim-rules` | The hole's rules state, rulings, relief | base, physics, course, stroke |
 | `golf-sim` | `Hole`, `Round`, `Action`, records, observation, the console, the range | every crate above |

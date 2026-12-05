@@ -57,6 +57,13 @@ rel = 1e-5
 f32_steps = 8
 discrete_share = 0.0
 
+# The judging is all double precision. Only the soft band's asinh differs from the reference's
+# platform maths, by about a unit in the last place.
+["swing/schemes"]
+abs = 1e-12
+rel = 1e-12
+discrete_share = 0.0
+
 # The caddie's read and line, his plan and the strokes it read or played, and the yardage chart
 # marks a call added. A mark is a whole nominal stroke to rest on level ground; the public marks
 # agree within 3e-4 m. The plan reads its distances between marks, so they take the marks' bounds,

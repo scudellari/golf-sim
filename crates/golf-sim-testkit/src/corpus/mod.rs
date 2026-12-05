@@ -27,6 +27,7 @@ mod range;
 mod read;
 mod round;
 pub mod rules;
+pub mod schemes;
 pub mod stroke;
 pub mod swing;
 mod tools;
@@ -81,6 +82,7 @@ enum Runner {
     StrokeAdvise,
     StrokePlan,
     SwingStreams,
+    SwingSchemes,
     RulesTransitions,
     RulesRelief,
     RecordsHoles,
@@ -152,6 +154,7 @@ impl Runner {
             "stroke/advise" => Self::StrokeAdvise,
             "stroke/plan" => Self::StrokePlan,
             "swing/streams" => Self::SwingStreams,
+            "swing/schemes" => Self::SwingSchemes,
             "rules/transitions" => Self::RulesTransitions,
             "rules/relief" => Self::RulesRelief,
             "records/holes" => Self::RecordsHoles,
@@ -699,6 +702,7 @@ impl FixtureRun {
             Runner::WorldConstant => world::replay(case, course, shared_ground)?,
             Runner::StrokeDelivery => stroke::delivery::run(case)?,
             Runner::SwingStreams => swing::run(case)?,
+            Runner::SwingSchemes => schemes::run(case)?,
             Runner::RulesTransitions => rules::run(case, course, drift)?,
             Runner::MathPrims
             | Runner::SeedStreams
