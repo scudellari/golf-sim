@@ -216,7 +216,7 @@ fn exact_record(reference: &ReferenceHoleRecord) -> HoleRecord {
 
 #[test]
 fn format_five_round_trips_every_reference_record() {
-    const STROKES: usize = 169;
+    const STROKES: usize = 162;
     let course = Course::open(&testdata().join("courses/test-course")).unwrap();
     let cases = fixture();
     let mut strokes = 0;

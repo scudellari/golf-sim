@@ -23,24 +23,24 @@ aim_at = [448.1613136068941, 24.903489891862794, 75.27450091381132]
 club = "sw"
 
 [actions.stroke.address]
-swing_length = 0.68
+swing_length = 0.74
 
 [actions.stroke.swing.exact]
-power = 0.68
+power = 0.74
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
 [[actions]]
 
 [actions.stroke]
-aim_at = [506.09576843900743, 25.84958541194932, 42.87750811992229]
+aim_at = [507.41939720686753, 25.850861970761926, 48.4047658953257]
 club = "putter"
 
 [actions.stroke.address]
-swing_length = 0.39999999999999963
+swing_length = 0.3
 
 [actions.stroke.swing.exact]
-power = 0.3318192556802397
+power = 0.3
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
@@ -57,7 +57,7 @@ surface = "fairway"
 
 [[expected.strokes]]
 end = "at_rest"
-rest = [411.3590678474079, 25.84958541194932, 74.89246651467293]
+rest = [410.9737997135144, 25.850861970761926, 74.82912443342695]
 
 [expected.strokes.lie]
 sit = "normal"

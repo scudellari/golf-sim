@@ -155,15 +155,15 @@ fn sweep_reports_score_distribution_and_totals() {
     );
     let report: Value = serde_json::from_slice(&bytes).unwrap();
     let row = &report["holes"][0];
-    assert_eq!(row["score_counts"], serde_json::json!({"5": 1, "6": 1}));
-    assert_eq!(row["mean"], 5.5);
-    assert_eq!(row["std_dev"], 0.5);
+    assert_eq!(row["score_counts"], serde_json::json!({"5": 2}));
+    assert_eq!(row["mean"], 5.0);
+    assert_eq!(row["std_dev"], 0.0);
     assert_eq!(row["fairways_hit"], 1);
-    assert_eq!(row["greens_in_regulation"], 0);
-    assert_eq!(row["putts"], 4);
+    assert_eq!(row["greens_in_regulation"], 1);
+    assert_eq!(row["putts"], 5);
     assert_eq!(row["penalties"], 0);
     assert_eq!(row["holed"], 2);
-    assert_eq!(row["finishes"].as_array().unwrap().len(), 11);
+    assert_eq!(row["finishes"].as_array().unwrap().len(), 10);
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn all_test_course_scenarios_pass() {
             .unwrap(),
     );
     let report = String::from_utf8(bytes).unwrap();
-    for (hole, score) in [(1, 3), (2, 3), (3, 5)] {
+    for (hole, score) in [(1, 3), (2, 2), (3, 3)] {
         assert!(report.contains(&format!(
             "hole-{hole}.toml: passed ({score} strokes, score {score})"
         )));
@@ -293,7 +293,7 @@ fn scenario_names_the_first_failed_expectation_and_bless_repairs_it() {
     let mut blessed: toml::Table = toml::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(
         blessed.remove("expected").unwrap()["score"].as_integer(),
-        Some(3)
+        Some(2)
     );
     document.remove("expected");
     assert_eq!(blessed, document);

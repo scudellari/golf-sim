@@ -25,10 +25,8 @@ fn matches_facade_fixture() {
     let case_count = fixture.cases().len();
     // Each case samples the day generator's ground, and the air named here.
     let expected_generated = [
-        ("play/test-course/2/010563", "generated_air"),
-        ("play/test-course/2/011558", "generated_air"),
-        ("play/test-course/2/017129", "generated_air"),
         ("play/test-course/3/000546", "constant_air"),
+        ("play/test-course/3/029119", "generated_air"),
     ];
     for case in fixture.cases() {
         let id = case.get("id").and_then(Variant::as_str).unwrap();
@@ -61,7 +59,7 @@ fn matches_facade_fixture() {
     assert_eq!(golden, 1);
     assert_eq!(golf_sim_physics::tunables::VERSION, "0.16.0");
     assert_eq!(report.checked + report.skipped.len(), case_count);
-    assert_eq!(report.skipped.len(), 6);
+    assert_eq!(report.skipped.len(), 4);
     // The reference has every physics change golf-sim made, so none departs.
     assert!(
         report

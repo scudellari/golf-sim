@@ -19,61 +19,33 @@ timing_fault = 0.0
 [[actions]]
 
 [actions.stroke]
-aim_at = [115.90275469064724, 21.559830176675195, 207.29014868213295]
-club = "4iron"
+aim_at = [115.91385081057298, 21.559830176675195, 207.24208983581127]
+club = "hybrid"
 
 [actions.stroke.address]
-swing_length = 0.93
+swing_length = 0.9400000000000001
 
 [actions.stroke.swing.exact]
-power = 0.93
+power = 0.9400000000000001
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
 [[actions]]
 
 [actions.stroke]
-aim_at = [84.37108959640234, 19.169912801770195, 106.5198657409003]
+aim_at = [124.98352846695931, 19.222817916184045, 141.8872796870608]
 club = "putter"
 
 [actions.stroke.address]
-swing_length = 0.8499999999999999
+swing_length = 0.37
 
 [actions.stroke.swing.exact]
-power = 0.48838016233679704
-strike_m = [0.0, 0.0]
-timing_fault = 0.0
-
-[[actions]]
-
-[actions.stroke]
-aim_at = [-10.605746319795678, 19.14605445427889, 271.76792037609334]
-club = "putter"
-
-[actions.stroke.address]
-swing_length = 0.34999999999999964
-
-[actions.stroke.swing.exact]
-power = 0.32027649714069745
-strike_m = [0.0, 0.0]
-timing_fault = 0.0
-
-[[actions]]
-
-[actions.stroke]
-aim_at = [67.94805560646344, 19.153938540054934, 95.31447201426727]
-club = "putter"
-
-[actions.stroke.address]
-swing_length = 0.29999999999999966
-
-[actions.stroke.swing.exact]
-power = 0.17642252649524484
+power = 0.34577558201759373
 strike_m = [0.0, 0.0]
 timing_fault = 0.0
 
 [expected]
-score = 5
+score = 3
 
 [[expected.strokes]]
 end = "at_rest"
@@ -85,23 +57,7 @@ surface = "fairway"
 
 [[expected.strokes]]
 end = "at_rest"
-rest = [41.66572731966076, 19.1699128017702, 196.9424958332189]
-
-[expected.strokes.lie]
-sit = "normal"
-surface = "green"
-
-[[expected.strokes]]
-end = "at_rest"
-rest = [45.882158196712915, 19.146054454278893, 189.25054860909037]
-
-[expected.strokes.lie]
-sit = "normal"
-surface = "green"
-
-[[expected.strokes]]
-end = "at_rest"
-rest = [43.90340246153134, 19.153938540054934, 192.38071050706108]
+rest = [39.78111326334707, 19.22281791618405, 194.23752747512106]
 
 [expected.strokes.lie]
 sit = "normal"

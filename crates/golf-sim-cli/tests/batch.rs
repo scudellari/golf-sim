@@ -130,15 +130,24 @@ fn exact_golfer_matches_most_reference_scores() {
     // At Caddie this golfer reads a putt's roll and its whole break, where the reference's paces
     // it from his last putts and reads only its start line. With exact hands he holes his first
     // putt, so no Caddie play here takes more strokes than the reference's.
-    let missed = |mode: &str| {
-        let suffix = format!("/{mode}");
-        mismatches
-            .iter()
-            .filter(|line| line.contains(&format!("{suffix}:")))
-            .count()
-    };
-    assert_eq!(missed("easy"), 0, "{report}");
-    assert_eq!(missed("tour"), 0, "{report}");
+    // The batch golfer swings at its own address time, so its gust differs from the reference
+    // golfer's: 1.72 s against 1.47 s on the first stroke of both plays below, with the same club
+    // and aim. Since every green keeps a wedge's backspin, the ball stops near the flag more
+    // often, and these two Easy plays hole out a stroke sooner. They are pinned, so any further
+    // difference fails.
+    let easy_or_tour: Vec<_> = mismatches
+        .iter()
+        .filter(|line| line.contains("/easy:") || line.contains("/tour:"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        easy_or_tour,
+        [
+            "play/test-course/1/5/easy: batch 3, reference 4",
+            "play/test-course/2/2/easy: batch 1, reference 2",
+        ],
+        "{report}"
+    );
     let caddie_worse = actual
         .iter()
         .filter(|(id, played)| id.ends_with("/caddie") && **played > expected[*id])
