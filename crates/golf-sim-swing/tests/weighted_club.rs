@@ -1,0 +1,179 @@
+use std::path::{Path, PathBuf};
+
+use golf_sim_base::{
+    Real,
+    variant::{Dict, Variant},
+};
+use golf_sim_swing::scheme::{
+    self,
+    forgiveness::Level,
+    stamp::{Input, Stamp},
+    tape::{Calibration, ClubBody, Tape},
+    weighted_club::{
+        self, reference, table,
+        tapes::{self, Script},
+    },
+};
+use golf_sim_testkit::corpus::FixtureRun;
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/swing/weighted_club/fixture.bin")
+}
+
+#[test]
+fn every_weighted_club_case_matches_the_reference() {
+    let fixture = FixtureRun::read(&fixture(), Some("swing"), &[]).unwrap();
+    let case_count = fixture.cases().len();
+    let report = fixture.check().unwrap();
+    assert_eq!(report.checked, case_count);
+    assert!(
+        report.skipped.is_empty() && report.discrete.is_empty(),
+        "{report}"
+    );
+    print!("{report}");
+}
+
+/// The search's numbers may differ from the reference's by the last bits its platform's sine and
+/// cosine round differently.
+const TABLE_REL: Real = 1e-12;
+
+/// The search reproduces the table's entry for `club` on every level: every let-go to the
+/// microsecond, and every number within TABLE_REL. Returns the largest relative difference.
+fn search_matches_the_table(club: &str) -> Real {
+    let entry = table::BODIES
+        .iter()
+        .find(|entry| entry.club == club)
+        .unwrap();
+    let found = reference::search(club, &body_of(entry));
+    assert!(found.problems.is_empty(), "{:?}", found.problems);
+    let mut worst: Real = 0.0;
+    let mut near = |what: &str, got: &[Real], want: &[u64]| {
+        assert_eq!(got.len(), want.len(), "{club}: {what}");
+        for (k, (&got, &want)) in got.iter().zip(want).enumerate() {
+            let want = Real::from_bits(want);
+            let rel = (got - want).abs() / want.abs().max(1.0);
+            worst = worst.max(rel);
+            assert!(rel <= TABLE_REL, "{club}: {what}[{k}] {got} against {want}");
+        }
+    };
+    near("tempo", &[found.tempo_s], &[entry.tempo_s]);
+    near("pace", &[found.pace_s], &[entry.pace_s]);
+    near("decel gains", &found.decel_gains, &entry.decel_gains);
+    for (level, (offset, rows)) in entry.levels.iter().zip(&found.levels) {
+        assert_eq!(*offset, level.release_after_top_usec, "{club}: let-go");
+        near("rows", rows, level.rows);
+    }
+    worst
+}
+
+fn body_of(entry: &table::Entry) -> ClubBody {
+    let [length_m, head_mass_kg, arc_radius_m, plane_rad, nominal_mps] =
+        entry.body.map(Real::from_bits);
+    ClubBody {
+        length_m,
+        head_mass_kg,
+        arc_radius_m,
+        plane_rad,
+        nominal_mps,
+    }
+}
+
+#[test]
+fn the_search_finds_the_whole_table() {
+    let worst = table::BODIES
+        .iter()
+        .map(|entry| search_matches_the_table(entry.club))
+        .fold(0.0, Real::max);
+    println!("largest relative difference {worst:e}");
+}
+
+/// The judgment's every bit: the impact, the channels with their faults, and the checkpoints.
+fn bits(tape: &Tape) -> String {
+    let scheme = scheme::replay(tape).unwrap();
+    assert!(scheme.is_done(), "{}: not done", tape.note);
+    let result = scheme.result(&[]).unwrap();
+    format!(
+        "{} {:?} {:?}",
+        result.impact_usec, result.channels, result.checkpoints
+    )
+}
+
+/// The 7-iron's head on Club, past practice, with the click hinge as given.
+fn head(click_hinge: bool) -> Tape {
+    let style = scheme::find(weighted_club::ID).unwrap();
+    let calibration = Calibration {
+        swings: weighted_club::PRACTICE,
+        ..Calibration::default()
+    };
+    let mut head = style.head(Default::default(), Level::Club, calibration, 0);
+    if click_hinge {
+        head.options = Dict::new(vec![(
+            weighted_club::CLICK_HINGE.into(),
+            Variant::Bool(true),
+        )]);
+    }
+    head
+}
+
+/// `held` with its hold turned into two clicks: a bare one at address, and one to let go.
+fn clicked(held: &Tape) -> Tape {
+    let mut out = held.head();
+    for &stamp in &held.stamps {
+        match stamp.input {
+            Input::ButtonDown(button) => {
+                out.stamps.push(stamp);
+                out.stamps
+                    .push(Stamp::new(stamp.usec + 60_000, Input::ButtonUp(button)));
+            }
+            Input::ButtonUp(button) => {
+                out.stamps
+                    .push(Stamp::new(stamp.usec, Input::ButtonDown(button)));
+                out.stamps
+                    .push(Stamp::new(stamp.usec + 80_000, Input::ButtonUp(button)));
+            }
+            Input::Motion(_) | Input::LaneDown(_) | Input::LaneUp(_) => out.stamps.push(stamp),
+        }
+    }
+    out.stamps.sort_by_key(|stamp| stamp.usec);
+    out
+}
+
+#[test]
+fn a_clicked_hinge_plays_as_the_hold_from_click_to_click() {
+    let script = Script::default();
+    let held = tapes::script_tape(&head(true), "held", &script);
+    let clicks = clicked(&held);
+    assert_eq!(bits(&clicks), bits(&held));
+    // A hold that is no bare click plays as it always did.
+    let plain = tapes::script_tape(&head(false), "held", &script);
+    assert_eq!(bits(&held), bits(&plain));
+}
+
+#[test]
+fn without_the_option_a_bare_click_lets_go_at_once() {
+    let script = Script::default();
+    let held = tapes::script_tape(&head(false), "held", &script);
+    let scheme = scheme::replay(&clicked(&held)).unwrap();
+    let release = scheme.result(&[]).unwrap();
+    let release = release.checkpoint(weighted_club::RELEASE).unwrap();
+    assert_eq!(release.side, "early", "{}", release.text);
+}
+
+#[test]
+fn the_hold_lane_plays_as_the_left_button() {
+    let held = tapes::script_tape(&head(false), "held", &Script::default());
+    let mut lane = held.head();
+    lane.stamps = held
+        .stamps
+        .iter()
+        .map(|&stamp| match stamp.input {
+            Input::ButtonDown(_) => {
+                Stamp::new(stamp.usec, Input::LaneDown(weighted_club::HOLD_LANE))
+            }
+            Input::ButtonUp(_) => Stamp::new(stamp.usec, Input::LaneUp(weighted_club::HOLD_LANE)),
+            _ => stamp,
+        })
+        .collect();
+    assert_ne!(lane.stamps, held.stamps);
+    assert_eq!(bits(&lane), bits(&held));
+}

@@ -156,7 +156,7 @@ impl Runner {
             "stroke/advise" => Self::StrokeAdvise,
             "stroke/plan" => Self::StrokePlan,
             "swing/streams" => Self::SwingStreams,
-            "swing/schemes" => Self::SwingSchemes,
+            "swing/schemes" | "swing/weighted_club" => Self::SwingSchemes,
             "rules/transitions" => Self::RulesTransitions,
             "rules/relief" => Self::RulesRelief,
             "records/holes" => Self::RecordsHoles,

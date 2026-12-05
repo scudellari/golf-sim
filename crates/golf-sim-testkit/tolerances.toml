@@ -64,6 +64,11 @@ abs = 1e-12
 rel = 1e-12
 discrete_share = 0.0
 
+["swing/weighted_club"]
+abs = 1e-12
+rel = 1e-12
+discrete_share = 0.0
+
 # The caddie's read and line, his plan and the strokes it read or played, and the yardage chart
 # marks a call added. A mark is a whole nominal stroke to rest on level ground; the public marks
 # agree within 3e-4 m. The plan reads its distances between marks, so they take the marks' bounds,

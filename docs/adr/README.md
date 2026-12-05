@@ -28,6 +28,7 @@ An ADR records one decision that shapes the core. It says what was decided, why,
 | [0020](0020-a-round-patch-s-turn-is-not-compared.md) | A round patch's turn is not compared | Accepted | 2026-12-04 |
 | [0021](0021-generated-days-are-compared-field-by-field.md) | Generated days are compared field by field | Accepted, amended on 2026-12-04 | 2026-12-04 |
 | [0022](0022-a-precision-departure-lists-the-shot-itself.md) | A precision departure lists the shot itself | Accepted | 2026-12-05 |
+| [0024](0024-a-clicked-hinge-is-an-option-of-weighted-club.md) | A clicked hinge is an option of Weighted Club | Accepted | 2026-12-05 |
 
 ## When to write one
 

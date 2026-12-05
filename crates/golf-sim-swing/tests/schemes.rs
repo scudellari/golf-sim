@@ -19,12 +19,23 @@ const FRAME_PHASE: Real = 0.37;
 const RATES: [Real; 3] = [30.0, 60.0, 144.0];
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/swing/schemes/fixture.bin")
+    testdata("schemes")
 }
 
-/// Every recorded case: its id and its tape, for the replay cases.
+fn testdata(key: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../testdata/swing/{key}/fixture.bin"))
+}
+
+/// Every recorded case of both keys: its id and its tape, for the replay cases.
 fn tapes() -> Vec<(String, Tape)> {
-    let fixture = corpus::read(&fixture()).unwrap();
+    ["schemes", "weighted_club"]
+        .into_iter()
+        .flat_map(|key| tapes_of(&testdata(key)))
+        .collect()
+}
+
+fn tapes_of(path: &Path) -> Vec<(String, Tape)> {
+    let fixture = corpus::read(path).unwrap();
     let Some(Variant::Array(cases)) = fixture.as_dict().unwrap().get("cases") else {
         panic!("expected cases");
     };
@@ -55,7 +66,7 @@ fn every_rolled_chord_case_matches_the_reference() {
         report.skipped.is_empty() && report.discrete.is_empty(),
         "{report}"
     );
-    let styles: Vec<_> = tapes()
+    let styles: Vec<_> = tapes_of(&testdata("schemes"))
         .iter()
         .map(|(_, tape)| tape.scheme.clone())
         .collect();
@@ -157,7 +168,7 @@ fn the_demos_and_the_catalogue_rebuild_the_recorded_tapes() {
         assert_eq!(made[n], tape, "{id}");
         rebuilt += 1;
     }
-    assert!(rebuilt > 100, "{rebuilt} tapes rebuilt");
+    assert!(rebuilt > 130, "{rebuilt} tapes rebuilt");
 }
 
 #[test]

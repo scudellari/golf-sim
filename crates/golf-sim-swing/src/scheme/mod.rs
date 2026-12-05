@@ -18,6 +18,7 @@ pub mod forgiveness;
 pub mod rolled_chord;
 pub mod stamp;
 pub mod tape;
+pub mod weighted_club;
 
 use golf_sim_base::{Real, variant::Dict};
 
@@ -280,7 +281,9 @@ impl Style {
 
 /// Every scheme style, in the reference's order.
 pub fn styles() -> Vec<Style> {
-    rolled_chord::styles()
+    let mut out = rolled_chord::styles();
+    out.push(weighted_club::style());
+    out
 }
 
 pub fn find(id: &str) -> Option<Style> {

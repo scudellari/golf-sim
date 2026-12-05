@@ -12,6 +12,7 @@ use golf_sim_swing::scheme::{
     channels::Channels,
     checkpoint::{Checkpoint, Window},
     tape::{Calibration, Tape},
+    weighted_club::table,
 };
 
 use super::read;
@@ -35,8 +36,46 @@ pub(super) fn run(case: &Dict) -> Result<Variant, String> {
             let texts = matches!(input.get("texts"), Some(Variant::Bool(true)));
             replayed(&tape, texts).map_err(|error| format!("{id}: {error}"))
         }
+        "weighted_club.reference_table" => {
+            let step = |key| read::integer_at(input, key).map_err(|error| error.to_string());
+            if (step("first_step")?, step("last_step")?) != (table::FIRST_STEP, table::LAST_STEP) {
+                return Err(format!("{id}: the table's reach steps differ"));
+            }
+            Ok(reference_table())
+        }
         call => Err(format!("{id}: unknown call {call:?}")),
     }
+}
+
+/// Weighted Club's reference table as the scheme reads it.
+fn reference_table() -> Variant {
+    let floats = |bits: &[u64]| {
+        Variant::PackedFloat64Array(bits.iter().map(|&b| Real::from_bits(b)).collect())
+    };
+    let clubs = table::BODIES.iter().map(|entry| {
+        let levels = entry.levels.iter().map(|level| {
+            object([
+                (
+                    "release_after_top_usec",
+                    level.release_after_top_usec.into(),
+                ),
+                ("rows", floats(level.rows)),
+            ])
+        });
+        object([
+            ("club", entry.club.into()),
+            ("body", floats(&entry.body)),
+            ("tempo_s", Real::from_bits(entry.tempo_s).into()),
+            ("pace_s", Real::from_bits(entry.pace_s).into()),
+            ("decel_gains", floats(&entry.decel_gains)),
+            ("levels", list(levels)),
+        ])
+    });
+    object([
+        ("stroke_version", table::STROKE_VERSION.into()),
+        ("pendulum_version", table::PENDULUM_VERSION.into()),
+        ("clubs", list(clubs)),
+    ])
 }
 
 /// The style's row, its lanes and what it reads, and its refusals on its first example.
