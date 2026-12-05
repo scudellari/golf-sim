@@ -229,6 +229,11 @@ impl Range {
         self.strokes.take_stroke()
     }
 
+    /// The last stroke played, as the physics returned it. None before the first.
+    pub fn last_result(&self) -> Option<&StrokeResult> {
+        self.strokes.last_result()
+    }
+
     /// Plays a stroke whose swing has ended, puts it in the history and starts its playback.
     /// Outside the stroke's commit it plays nothing.
     pub fn finish_stroke(&mut self, job: StrokeJob) -> Vec<Event> {

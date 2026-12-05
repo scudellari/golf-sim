@@ -7,6 +7,7 @@ pub mod range;
 pub mod records;
 pub mod round;
 pub mod setup;
+pub mod tools;
 
 pub use golf_sim_base as base;
 pub use golf_sim_base::GOLF_SIM_COMMIT;

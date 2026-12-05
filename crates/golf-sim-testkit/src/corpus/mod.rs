@@ -29,6 +29,7 @@ mod round;
 pub mod rules;
 pub mod stroke;
 pub mod swing;
+mod tools;
 mod world;
 
 use std::{
@@ -99,6 +100,7 @@ enum Runner {
     GeneratorChecks,
     GeneratorAnalysis,
     GeneratorRounds,
+    ToolsProbe,
 }
 
 impl Runner {
@@ -126,6 +128,7 @@ impl Runner {
                 | Self::GeneratorChecks
                 | Self::GeneratorAnalysis
                 | Self::GeneratorRounds
+                | Self::ToolsProbe
         )
     }
 
@@ -168,6 +171,7 @@ impl Runner {
             "generator/checks" => Self::GeneratorChecks,
             "generator/analysis" => Self::GeneratorAnalysis,
             "generator/rounds" => Self::GeneratorRounds,
+            "tools/probe" => Self::ToolsProbe,
             _ => return Err(format!("no corpus runner for fixture key {key:?}").into()),
         })
     }
@@ -429,6 +433,7 @@ impl FixtureRun {
             Runner::GeneratorChecks => (generator::check_runs(self, replay)?, None),
             Runner::GeneratorAnalysis => (generator::analysis(self, replay), None),
             Runner::GeneratorRounds => (generator::round_runs(self, replay)?, None),
+            Runner::ToolsProbe => (tools::probe(self, replay), None),
             _ => return Err("runner uses unprojected output".into()),
         };
         let departures = if self.runner == Runner::RulesRelief {
@@ -713,7 +718,8 @@ impl FixtureRun {
             | Runner::GeneratorPasses
             | Runner::GeneratorChecks
             | Runner::GeneratorAnalysis
-            | Runner::GeneratorRounds => {
+            | Runner::GeneratorRounds
+            | Runner::ToolsProbe => {
                 return Err("runner uses projected output".into());
             }
         }
