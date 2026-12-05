@@ -156,6 +156,21 @@ fn a_headless_godot_plays_hole_one_to_the_cup() {
         "an unknown club is refused"
     );
     assert_eq!(exact["replays"], true, "its record replays");
+    let scheme = &result["scheme"];
+    assert_eq!(
+        scheme["kinds"],
+        serde_json::json!([1, 0]),
+        "a scheme stroke from a recorded tape impacts and starts its watch"
+    );
+    assert_eq!(scheme["strokes"].as_f64(), Some(1.0), "it is one stroke");
+    assert!(
+        scheme["refused"]
+            .as_str()
+            .unwrap()
+            .contains("unplayable tape"),
+        "a dictionary that is not a tape is refused"
+    );
+    assert_eq!(scheme["replays"], true, "its record replays");
     assert!(number("record_bytes") > 0.0, "the record holds the strokes");
     assert_eq!(
         number("resumed_strokes"),

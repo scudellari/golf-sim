@@ -16,6 +16,8 @@ use golf_sim::{
         round::PickUpRule,
     },
     setup::{HoleSetup, Profile},
+    stroke::played::SchemeSwing,
+    swing::scheme::tape::Tape,
 };
 
 use crate::{GolfCourse, convert, log, view};
@@ -203,6 +205,57 @@ impl GolfSession {
         let result = match &mut self.play {
             Play::Hole(console) => console.stroke_exact(time_usec, club, aim, power, timing_fault),
             Play::Round(console) => console.stroke_exact(time_usec, club, aim, power, timing_fault),
+            Play::Range(_) => unreachable!("refused above"),
+        };
+        events.extend_array(&self.events(result, time_usec));
+        events
+    }
+
+    /// Plays `club` from the address at `time_usec` with the scheme swing `tape` judges to, along
+    /// `aim` with the club's stock address, as the core's `Hole::act` plays that choice, and
+    /// starts its playback. `tape` is a swing tape in its record form, `SwingTape.to_dict()`,
+    /// stamped in the session's clock. The core judges the tape, and the stroke plays its
+    /// channels with no meter noise. `guide` is null, or whether the guide was drawn. The record
+    /// keeps the swing and its tape, so it replays. A tape that does not judge to a shot, a putt,
+    /// a club the core does not know, or a call away from an address or on the range gives one
+    /// `Refused` event that says why.
+    #[func]
+    fn stroke_scheme(
+        &mut self,
+        time_usec: i64,
+        club: GString,
+        aim: Vector3,
+        tape: Variant,
+        guide: Variant,
+    ) -> VarArray {
+        let Some(club) = ClubId::from_name(&club.to_string()) else {
+            return self.refused(time_usec, &format!("unknown club {club}"));
+        };
+        if matches!(self.play, Play::Range(_)) {
+            return self.refused(time_usec, "the range plays no scheme stroke");
+        }
+        let guide = match guide.get_type() {
+            VariantType::NIL => None,
+            VariantType::BOOL => Some(guide.to::<bool>()),
+            other => {
+                return self.refused(time_usec, &format!("guide: expected a bool, got {other:?}"));
+            }
+        };
+        let swing = convert::core_dict(&tape)
+            .and_then(|dict| {
+                Tape::from_variant(&Variant_::Dict(dict))
+                    .ok_or_else(|| "expected a swing tape in its record form".to_owned())
+            })
+            .and_then(|tape| SchemeSwing::from_tape(&tape, guide));
+        let swing = match swing {
+            Ok(swing) => swing,
+            Err(why) => return self.refused(time_usec, &format!("unplayable tape: {why}")),
+        };
+        let aim = convert::vec3(aim);
+        let mut events = self.advance(time_usec);
+        let result = match &mut self.play {
+            Play::Hole(console) => console.stroke_scheme(time_usec, club, aim, swing),
+            Play::Round(console) => console.stroke_scheme(time_usec, club, aim, swing),
             Play::Range(_) => unreachable!("refused above"),
         };
         events.extend_array(&self.events(result, time_usec));

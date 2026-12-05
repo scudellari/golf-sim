@@ -27,6 +27,7 @@ mod range;
 mod read;
 mod round;
 pub mod rules;
+mod scheme_holes;
 pub mod schemes;
 pub mod stroke;
 pub mod swing;
@@ -95,6 +96,7 @@ enum Runner {
     DaysExported,
     WorldRound,
     RecordsRounds,
+    RecordsSchemeHoles,
     GeneratorEngine,
     GeneratorTerrain,
     GeneratorPasses,
@@ -124,6 +126,7 @@ impl Runner {
                 | Self::DaysExported
                 | Self::WorldRound
                 | Self::RecordsRounds
+                | Self::RecordsSchemeHoles
                 | Self::GeneratorEngine
                 | Self::GeneratorTerrain
                 | Self::GeneratorPasses
@@ -168,6 +171,7 @@ impl Runner {
             "days/exported" => Self::DaysExported,
             "world/round" => Self::WorldRound,
             "records/rounds" => Self::RecordsRounds,
+            "records/scheme_holes" => Self::RecordsSchemeHoles,
             "generator/engine" => Self::GeneratorEngine,
             "generator/terrain" => Self::GeneratorTerrain,
             "generator/passes-a" | "generator/passes-b" | "generator/passes-c" => {
@@ -433,6 +437,7 @@ impl FixtureRun {
             Runner::DaysExported => (days::exported(self, replay)?, None),
             Runner::WorldRound => (round::worlds(self, replay)?, None),
             Runner::RecordsRounds => (hole::rounds(self, replay)?, None),
+            Runner::RecordsSchemeHoles => (scheme_holes::run(self, replay), None),
             Runner::GeneratorEngine => (generator::engine(self, replay)?, None),
             Runner::GeneratorTerrain => (generator::terrain(self, replay), None),
             Runner::GeneratorPasses => (generator::pass_runs(self, replay)?, None),
@@ -722,6 +727,7 @@ impl FixtureRun {
             | Runner::DaysExported
             | Runner::WorldRound
             | Runner::RecordsRounds
+            | Runner::RecordsSchemeHoles
             | Runner::GeneratorEngine
             | Runner::GeneratorTerrain
             | Runner::GeneratorPasses

@@ -5,6 +5,7 @@ use golf_sim::{
     hole::Hole,
     records::hole::{DecisionKind, StrokeFacts},
     setup::Mode,
+    stroke::played::Played,
 };
 use golf_sim_base::{
     PromptKind, Real, Vec3,
@@ -213,13 +214,15 @@ fn read_record(case: &Dict, course: &Course) -> Result<ReferenceHoleRecord> {
 }
 
 fn exact_stroke(facts: &StrokeFacts) -> StrokeChoice {
-    let mut choice = StrokeChoice::stock(facts.club_id, facts.aim)
-        .with_aim_direction(facts.aim)
-        .with_swing(Swing::Exact {
-            power: facts.execution.power,
-            timing_fault: facts.execution.timing_fault,
-            strike_m: facts.execution.strike_m,
-        });
+    let choice = StrokeChoice::stock(facts.club_id, facts.aim).with_aim_direction(facts.aim);
+    let mut choice = match &facts.played {
+        Played::Meter(execution) => choice.with_swing(Swing::Exact {
+            power: execution.power,
+            timing_fault: execution.timing_fault,
+            strike_m: execution.strike_m,
+        }),
+        Played::Scheme(scheme) => choice.with_scheme((**scheme).clone()),
+    };
     choice.address = facts.address.clone();
     choice.flagstick_in = Some(facts.flagstick_in);
     choice

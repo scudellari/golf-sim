@@ -5,6 +5,7 @@ pub mod channels;
 pub mod chart;
 pub mod delivery;
 pub mod plan;
+pub mod played;
 pub mod repro;
 pub mod results;
 pub mod stroke;

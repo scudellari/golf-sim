@@ -317,12 +317,18 @@ fn replay(case: &Dict, world: &World<'_>) -> Result<Variant, String> {
                         window("window_floor_s")?,
                     ))
                 }
-                "stroke.launch" => {
-                    launch_snapshot(stroke::launch(&input, execution()?, world, &mut NoProbe))
-                }
-                "stroke.play" => {
-                    stroke_snapshot(&stroke::play(&input, execution()?, world, &mut NoProbe))
-                }
+                "stroke.launch" => launch_snapshot(stroke::launch(
+                    &input,
+                    &execution()?.into(),
+                    world,
+                    &mut NoProbe,
+                )),
+                "stroke.play" => stroke_snapshot(&stroke::play(
+                    &input,
+                    &execution()?.into(),
+                    world,
+                    &mut NoProbe,
+                )),
                 "stroke.preview" => {
                     let target = read::input_at(args, "target", read::vec3)?;
                     let stock = read::input_at(args, "stock_address", |value| {
@@ -840,7 +846,7 @@ pub(in crate::corpus) fn replay_from_launch(
     let execution = recorded_execution(args)?;
     let result = stroke::play_with_simulation(
         &input,
-        execution,
+        &execution.into(),
         &world,
         &mut NoProbe,
         |request, air, ground, probe| match checkpoint {

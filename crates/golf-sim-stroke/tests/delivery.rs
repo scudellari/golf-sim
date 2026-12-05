@@ -252,18 +252,18 @@ fn strike_reading_distinguishes_splash_and_fat_contact() {
     );
     assert!(!wrappers::fat(&request, &launch, &air, &ground));
     assert_eq!(
-        wrappers::quality(ClubId::SandWedge, execution, &launch, false),
+        wrappers::quality(ClubId::SandWedge, &execution.into(), &launch, false),
         StrikeQuality::Solid
     );
     launch.contact = Contact::Face;
     assert!(wrappers::fat(&request, &launch, &air, &ground));
     assert_eq!(
-        wrappers::quality(ClubId::SandWedge, execution, &launch, true),
+        wrappers::quality(ClubId::SandWedge, &execution.into(), &launch, true),
         StrikeQuality::Mishit
     );
     launch.interference = 0.0;
     assert_eq!(
-        wrappers::quality(ClubId::SandWedge, execution, &launch, false),
+        wrappers::quality(ClubId::SandWedge, &execution.into(), &launch, false),
         StrikeQuality::Pure
     );
     request.delivery.sole_height_m = -0.012;
@@ -289,7 +289,7 @@ fn a_pure_swing_is_on_time_within_the_spec_pure_zone() {
         );
         (
             execution.pure_fault,
-            wrappers::quality(ClubId::SandWedge, execution, &launch, false),
+            wrappers::quality(ClubId::SandWedge, &execution.into(), &launch, false),
         )
     };
     assert_eq!(late(&SwingSpec::default()), (0.35, StrikeQuality::Pure));

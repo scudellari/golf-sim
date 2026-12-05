@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Scheme strokes in a hole.** A hole plays a swing a scheme style judged: `StrokeChoice::with_scheme` takes it to `Hole::act`, and the stroke plays its channels through `stroke::channels` with no meter noise. A putt plays the meter in every style. The tape's start is the step-in, and the address starts 0.25 s before it, so the gust is timed from there; a tape that starts sooner, or whose impact comes before its start, is refused. A scheme stroke's record entry keeps the channels, the checkpoints and the tape in its `swing` and holds no `execution`, as the reference writes it. A resumed hole plays the stored channels without judging the tape, and refuses a scheme stroke that names another mapper version.
+- **A scheme stroke on the binding.** `Console::stroke_scheme`, `RoundConsole::stroke_scheme` and `GolfSession.stroke_scheme` play a club from the address with the swing a recorded tape judges to. The stroke is recorded and replays.
+- **`golf corpus`.** It gains `records/scheme_holes`: holes the reference played in each swing style, whose tapes judge again to the stored channels and checkpoints, and whose strokes come to the recorded rests.
+- **Two listings removed.** A generated round's hole and a hole trace no longer differ from the reference since 0.8.0, so their listings are gone.
+- **Public API and format changes.**
+  - `stroke::played` (`Played`, `SchemeSwing`, `KeptCheckpoint`) is new. `stroke::play`, `play_with_simulation` and `launch` take `&Played`, and `wrappers::quality` takes `&Played`.
+  - `StrokeFacts::execution` is now `StrokeFacts::played`.
+  - `StrokeChoice::swing` is a `ChosenSwing`, and `StrokeChoice::with_scheme` is new.
+  - `stroke::channels::{build, fault, pure}` take `KeptCheckpoint`s, and `stroke::channels::MAPPER_VERSION` is new.
+  - `records::swing_entry` is new, and `golf_sim::swing` re-exports the swing crate.
+
 ## 0.8.0 (2026-12-05)
 
 Wedges check on a green, the swing styles judge a swing from its tape, and a game that judges its own swing plays through the binding.

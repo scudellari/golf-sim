@@ -2,15 +2,13 @@
 
 use std::cell::Cell;
 
+use crate::{played::Played, tuning as t};
 use golf_sim_base::{ClubId, Real, Surface, Vec2, Vec3, trace::NoProbe};
 use golf_sim_physics::{
     facade,
     samplers::{AirSample, AirSampler, GroundSample, GroundSampler},
     values::{Contact, Launch, ShotRequest},
 };
-use golf_sim_swing::execution::Execution;
-
-use crate::tuning as t;
 
 /// A ground sampler for remeasuring contact with only the soil and sand.
 pub struct MownGround<'a>(pub &'a dyn GroundSampler);
@@ -88,17 +86,19 @@ pub enum StrikeQuality {
     Mishit,
 }
 
-pub fn quality(club: ClubId, execution: Execution, launch: &Launch, fat: bool) -> StrikeQuality {
+/// A pure strike is near the club's Stock strike point, from a clean swing, and clean. A scheme
+/// swing mishits only by the physics.
+pub fn quality(club: ClubId, swing: &Played, launch: &Launch, fat: bool) -> StrikeQuality {
     let best_up = t::club(club).strike_up_mm / 1000.0;
     let miss = Vec2::new(launch.strike_toe_m, launch.strike_up_m - best_up).length();
-    if execution.timed_out
+    if swing.blocked()
         || fat
         || !matches!(launch.contact, Contact::Face | Contact::Sand)
         || miss > t::MISHIT_RADIUS_M
     {
         StrikeQuality::Mishit
     } else if miss <= t::PURE_RADIUS_M
-        && execution.timing_fault.abs() <= execution.pure_fault
+        && swing.pure_swing()
         && launch.interference <= t::PURE_INTERFERENCE
     {
         StrikeQuality::Pure

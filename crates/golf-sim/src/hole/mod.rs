@@ -31,6 +31,7 @@ use golf_sim_stroke::{
     chart::Chart,
     delivery::DeliveryInput,
     plan::{self, Ask, ShotPlan},
+    played::Played,
     results::StrokeResult,
     stroke::{self, StrokeInput},
 };
@@ -41,7 +42,10 @@ use golf_sim_swing::hands::Swing;
 
 use crate::{
     action::{Action, StrokeChoice},
-    records::hole::{Entry, HoleRecord, Refusal, StrokeEntry, StrokeFacts},
+    records::{
+        hole::{Entry, HoleRecord, Refusal, StrokeEntry, StrokeFacts},
+        swing_entry,
+    },
     setup::{HoleSetup, Mode, PlaySettings, Profile},
 };
 
@@ -493,11 +497,14 @@ impl Hole {
     /// impact time.
     #[doc(hidden)]
     pub fn act_recorded(&mut self, facts: StrokeFacts, rest: Vec3) -> Result<Step, Refusal> {
-        let swing = StrokeEntry::swing_dict(Swing::Exact {
-            power: facts.execution.power,
-            timing_fault: facts.execution.timing_fault,
-            strike_m: facts.execution.strike_m,
-        });
+        let swing = match &facts.played {
+            Played::Meter(execution) => StrokeEntry::swing_dict(Swing::Exact {
+                power: execution.power,
+                timing_fault: execution.timing_fault,
+                strike_m: execution.strike_m,
+            }),
+            Played::Scheme(scheme) => swing_entry::to_dict(scheme),
+        };
         let entry = Entry::Stroke(Box::new(StrokeEntry {
             facts,
             swing,
@@ -623,7 +630,7 @@ impl Hole {
         };
         Some((
             last,
-            stroke::play(&input, last.execution, &world, &mut NoProbe),
+            stroke::play(&input, &last.played, &world, &mut NoProbe),
         ))
     }
 

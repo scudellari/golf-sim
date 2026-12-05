@@ -278,7 +278,7 @@ fn lie_row(
     let perfect_input = kit::input(club, &world, setup.address(club), 1);
     let perfect = stroke::play(
         &perfect_input,
-        kit::execution(&perfect_input, 0.0, None, Vec2::ZERO),
+        &kit::execution(&perfect_input, 0.0, None, Vec2::ZERO).into(),
         &world,
         &mut NoProbe,
     );
@@ -297,7 +297,7 @@ fn lie_row(
                 for toe in [-0.005, 0.005] {
                     let played = stroke::play(
                         &input,
-                        kit::execution(&input, fault, Some(power), Vec2::new(toe, 0.0)),
+                        &kit::execution(&input, fault, Some(power), Vec2::new(toe, 0.0)).into(),
                         &world,
                         &mut NoProbe,
                     );

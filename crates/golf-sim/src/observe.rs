@@ -19,6 +19,7 @@ use golf_sim_stroke::{
     bag::{self, Group},
     caddie::{self, CaddieRead, Term},
     delivery::DeliveryInput,
+    played::Played,
     results::{Aloft, End, Preview, StrikeQuality, StrokeResult},
     stroke::{self, StrokeInput},
 };
@@ -797,17 +798,26 @@ pub(crate) fn card(hole: &Hole, rules: &HoleRules) -> Vec<CardStroke> {
 pub(crate) fn shot_report(facts: &StrokeFacts, result: &StrokeResult, cup: Vec3) -> ShotReport {
     let shot = &result.playback;
     let launch = shot.launch.expect("a played stroke records its launch");
-    let execution = facts.execution;
     let target_power = facts.address.swing_length;
+    // A scheme swing has no ring to time and no meter power: only its strike can cost it here.
+    let (timed_out, timing_error_s, timing_fault, power) = match &facts.played {
+        Played::Meter(execution) => (
+            execution.timed_out,
+            execution.timing_error_s,
+            execution.timing_fault,
+            execution.power,
+        ),
+        Played::Scheme(_) => (false, 0.0, 0.0, target_power),
+    };
     let club = standard_club(facts.club_id);
     let putting = shot.carry_m() == 0.0;
-    let on_time = !execution.timed_out && execution.timing_fault.abs() <= ON_TIME_FAULT;
-    let power_points = (execution.power * 100.0).round() - (target_power * 100.0).round();
-    let cause = if execution.timed_out {
+    let on_time = !timed_out && timing_fault.abs() <= ON_TIME_FAULT;
+    let power_points = (power * 100.0).round() - (target_power * 100.0).round();
+    let cause = if timed_out {
         ShotCause::Timing
     } else if result.fat || !matches!(launch.contact, Contact::Face | Contact::Sand) {
         ShotCause::Strike
-    } else if execution.timing_fault.abs() > 1.0 {
+    } else if timing_fault.abs() > 1.0 {
         ShotCause::Timing
     } else if result.quality == StrikeQuality::Mishit {
         ShotCause::Strike
@@ -822,7 +832,7 @@ pub(crate) fn shot_report(facts: &StrokeFacts, result: &StrokeResult, cup: Vec3)
     let pushed_m = shot.total_m() * fm::tan(launch.readout.launch_direction_rad);
     let cause = if facts.club_id == ClubId::Putter
         && cause == ShotCause::Timing
-        && !execution.timed_out
+        && !timed_out
         && pushed_m.abs() < PUTT_ON_LINE_M
     {
         ShotCause::None
@@ -864,11 +874,11 @@ pub(crate) fn shot_report(facts: &StrokeFacts, result: &StrokeResult, cup: Vec3)
         face_center_height_m: club.face_center_height_m,
         is_wood: bag::group(facts.club_id) == Group::Woods,
         fat: result.fat,
-        power: execution.power,
+        power,
         target_power,
-        timing_error_s: execution.timing_error_s,
-        timing_fault: execution.timing_fault,
-        timed_out: execution.timed_out,
+        timing_error_s,
+        timing_fault,
+        timed_out,
         on_time,
     }
 }

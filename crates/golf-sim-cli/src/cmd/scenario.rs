@@ -7,7 +7,7 @@ use std::{
 
 use clap::Subcommand;
 use golf_sim::{
-    action::{Action, Swing},
+    action::{Action, ChosenSwing, Swing},
     base::{
         Real, Seed, Vec3,
         variant::{self, Array, Components, Dict, FloatWidth, Variant},
@@ -601,7 +601,7 @@ fn scenario_action(
         .action(course, None)
         .map_err(|_| "a stroke must specify an exact swing")?;
     if let Action::Stroke(choice) = &mut action {
-        if !matches!(choice.swing, Swing::Exact { .. }) {
+        if !matches!(choice.swing, ChosenSwing::Meter(Swing::Exact { .. })) {
             return Err("a stroke must specify an exact swing".into());
         }
         if let Some(address) = address {

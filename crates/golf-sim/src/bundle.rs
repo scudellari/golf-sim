@@ -159,7 +159,7 @@ impl Hole {
             gust_time_s: facts.gust_time_s,
             flagstick_in: facts.flagstick_in,
         };
-        let result = stroke::play(&input, facts.execution, &world, trace);
+        let result = stroke::play(&input, &facts.played, &world, trace);
         let next = self.world_at(facts.clock_s);
         next.settle(
             result.outcome.rest,

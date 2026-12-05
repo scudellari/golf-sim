@@ -288,7 +288,12 @@ fn replay_from(
                 {
                     return Err(format!("{at}.club_id or flagstick_in differs").into());
                 }
-                if facts.execution.strike_m.is_none() {
+                let (Some(recorded), Some(execution)) =
+                    (facts.played.meter(), actual.facts.played.meter())
+                else {
+                    return Err(format!("{at}: only meter strokes are checked here").into());
+                };
+                if recorded.strike_m.is_none() {
                     let entry = raw_entry(reference.dictionary(), index)?;
                     let strike = entry
                         .get("execution")
@@ -302,9 +307,9 @@ fn replay_from(
                         .into());
                     }
                 }
-                if facts.execution.power != actual.facts.execution.power
-                    || facts.execution.timing_fault != actual.facts.execution.timing_fault
-                    || facts.execution.strike_m != actual.facts.execution.strike_m
+                if recorded.power != execution.power
+                    || recorded.timing_fault != execution.timing_fault
+                    || recorded.strike_m != execution.strike_m
                 {
                     return Err(format!("{at}.execution differs").into());
                 }

@@ -197,7 +197,7 @@ fn exact_record(reference: &ReferenceHoleRecord) -> HoleRecord {
         .iter()
         .map(|entry| match entry {
             ReferenceEntry::Stroke(facts) => {
-                let execution = facts.execution;
+                let execution = *facts.played.meter().expect("a meter stroke");
                 Entry::Stroke(Box::new(StrokeEntry {
                     facts: (**facts).clone(),
                     swing: StrokeEntry::swing_dict(Swing::Exact {

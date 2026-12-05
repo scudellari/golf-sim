@@ -16,7 +16,7 @@ use std::sync::Arc;
 use golf_sim_base::{ClubId, Real, Vec3, variant::Dict};
 use golf_sim_conditions::{analysis::value::CourseAnalysis, plan::RoundPlan};
 use golf_sim_course::course::Course;
-use golf_sim_stroke::results::StrokeResult;
+use golf_sim_stroke::{played::SchemeSwing, results::StrokeResult};
 
 use super::{
     Console, Event, EventKind, PreviewJob, StrokeJob,
@@ -179,6 +179,26 @@ impl RoundConsole {
         let played =
             self.console
                 .stroke_exact(time_usec, club, aim_direction, power, timing_fault)?;
+        self.offered = false;
+        Ok(self.follow(played))
+    }
+
+    /// Plays a scheme stroke from the address of the hole in play, as `Console::stroke_scheme`
+    /// does, with what the round makes of it. Advance the round to `time_usec` first. Refused
+    /// between holes.
+    pub fn stroke_scheme(
+        &mut self,
+        time_usec: i64,
+        club: ClubId,
+        aim_direction: Vec3,
+        swing: SchemeSwing,
+    ) -> Result<Vec<Event>, ActionRefusal> {
+        if self.shown() != Shown::Playing {
+            return Err(ActionRefusal::NotAtAddress);
+        }
+        let played = self
+            .console
+            .stroke_scheme(time_usec, club, aim_direction, swing)?;
         self.offered = false;
         Ok(self.follow(played))
     }

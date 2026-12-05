@@ -20,7 +20,10 @@ use golf_sim_base::{
 };
 use golf_sim_conditions::lies::{BallLie, DivotLie, Sit};
 use golf_sim_course::course::Course;
-use golf_sim_stroke::address::{Address, Setting};
+use golf_sim_stroke::{
+    address::{Address, Setting},
+    played::Played,
+};
 use golf_sim_swing::{
     execution::{DEFAULT_PURE_FAULT, Execution},
     hands::Swing,
@@ -355,6 +358,13 @@ impl StrokeEntry {
     fn read(fields: Fields<'_>, agent: bool) -> Result<Self, Error> {
         let swing = fields.nested("swing")?;
         check_swing(&swing)?;
+        let scheme = swing.string("mode")? == super::swing_entry::MODE;
+        if scheme == fields.dict.get("execution").is_some() {
+            return Err(malformed(
+                &fields.key("execution"),
+                "a stroke holds an execution unless its swing is a scheme's",
+            ));
+        }
         let address_usec = fields
             .dict
             .get("address_usec")
@@ -370,7 +380,10 @@ impl StrokeEntry {
 
     fn to_dict(&self, index: usize, agent: bool) -> Result<Dict, Error> {
         let path = format!("entries[{index}]");
-        let mut swing = self.swing.clone();
+        let mut swing = match &self.facts.played {
+            Played::Scheme(scheme) => super::swing_entry::to_dict(scheme),
+            Played::Meter(_) => self.swing.clone(),
+        };
         if let Some(Variant::Vector2(strike)) = swing.get_mut("strike_m")
             && self.swing.get("mode").and_then(Variant::as_str) == Some("exact")
         {
@@ -418,6 +431,9 @@ fn check_swing(swing: &Fields<'_>) -> Result<(), Error> {
                 swing.vector2("strike_m")?;
             }
         }
+        super::swing_entry::MODE => {
+            super::swing_entry::read(swing.dict, &swing.path)?;
+        }
         "skill" => {
             let profile = swing.nested("profile")?;
             profile.string("name")?;
@@ -448,7 +464,9 @@ pub struct StrokeFacts {
     pub height: i64,
     pub aim: Vec3,
     pub flagstick_in: bool,
-    pub execution: Execution,
+    /// The swing as it played: a meter swing's execution, or a scheme swing, which the entry's
+    /// `swing` holds in place of an `execution`.
+    pub played: Played,
     pub gust_time_s: Real,
     pub clock_s: Real,
     pub rest: Vec3,
@@ -475,7 +493,7 @@ impl StrokeFacts {
             height: fields.integer("height")?,
             aim: fields.vector3("aim")?,
             flagstick_in: fields.boolean("flagstick_in")?,
-            execution: read_execution(fields.nested("execution")?)?,
+            played: read_played(fields)?,
             gust_time_s: fields.real("gust_time_s")?,
             clock_s: fields.real("clock_s")?,
             rest: fields.vector3("rest")?,
@@ -484,7 +502,11 @@ impl StrokeFacts {
     }
 
     fn fields(&self) -> Vec<(&str, Variant)> {
-        vec![
+        let execution = self
+            .played
+            .meter()
+            .map(|execution| ("execution", Variant::Dict(execution_dict(*execution))));
+        let mut fields = vec![
             ("kind", "stroke".into()),
             ("attempt", self.attempt.into()),
             ("club_id", self.club_id.name().into()),
@@ -494,13 +516,26 @@ impl StrokeFacts {
             ("height", self.height.into()),
             ("aim", vector3(self.aim)),
             ("flagstick_in", Variant::Bool(self.flagstick_in)),
-            ("execution", Variant::Dict(execution_dict(self.execution))),
+        ];
+        fields.extend(execution);
+        fields.extend([
             ("gust_time_s", self.gust_time_s.into()),
             ("clock_s", self.clock_s.into()),
             ("rest", vector3(self.rest)),
             ("lie", Variant::Dict(lie_dict(self.lie))),
-        ]
+        ]);
+        fields
     }
+}
+
+/// A meter swing's `execution`, or else the scheme swing that the entry's `swing` holds.
+fn read_played(fields: &Fields<'_>) -> Result<Played, Error> {
+    if fields.dict.get("execution").is_some() {
+        return Ok(Played::Meter(read_execution(fields.nested("execution")?)?));
+    }
+    let swing = fields.nested("swing")?;
+    let scheme = super::swing_entry::read(swing.dict, &fields.key("swing"))?;
+    Ok(Played::Scheme(Box::new(scheme)))
 }
 
 fn execution_dict(execution: Execution) -> Dict {

@@ -252,7 +252,12 @@ impl Range {
             stroke.flagstick_in,
         );
         input.gust_time_s = ((execution.impact_usec - stroke.address_usec) as Real / 1e6).max(0.0);
-        let result = stroke::play(&input, execution, &self.practice.world, &mut NoProbe);
+        let result = stroke::play(
+            &input,
+            &execution.into(),
+            &self.practice.world,
+            &mut NoProbe,
+        );
         self.record(&result);
         let facts = StrokeFacts {
             attempt: self.attempt,
@@ -263,7 +268,7 @@ impl Range {
             height: stroke.height,
             aim: stroke.aim,
             flagstick_in: stroke.flagstick_in,
-            execution,
+            played: execution.into(),
             gust_time_s: input.gust_time_s,
             clock_s: 0.0,
             rest: input.delivery.lie.ball.spot,

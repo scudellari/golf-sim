@@ -122,7 +122,7 @@ fn played_hole() -> Variant {
         let ReferenceEntry::Stroke(facts) = entry else {
             panic!("this hole is played without a relief decision");
         };
-        let execution = facts.execution;
+        let execution = *facts.played.meter().expect("a meter stroke");
         let mut choice = StrokeChoice::stock(facts.club_id, facts.aim)
             .with_aim_direction(facts.aim)
             .with_swing(Swing::Exact {

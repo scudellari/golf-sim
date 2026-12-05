@@ -32,6 +32,7 @@ use golf_sim::{
     round::Round,
     stroke::{
         delivery::DeliveryInput,
+        played::Played,
         repro::StrokeRepro,
         stroke::{self, StrokeInput},
     },
@@ -505,26 +506,29 @@ fn recompute_stroke(
             return false;
         };
         let spec = setup.settings.meter_spec(&input);
-        facts.execution = swing.execute(
+        facts.played = Played::Meter(swing.execute(
             &spec,
             entry.address_usec.expect("checked swing start"),
             seed,
-        );
+        ));
         return true;
     }
     if path == "gust_time_s" {
-        let origin = if entry.swing.get("mode").and_then(Variant::as_str) == Some("pressed") {
+        let origin = if matches!(
+            entry.swing.get("mode").and_then(Variant::as_str),
+            Some("pressed" | "scheme")
+        ) {
             entry.address_usec.unwrap_or(0)
         } else {
             0
         };
-        facts.gust_time_s = (facts.execution.impact_usec - origin).max(0) as Real / 1_000_000.0;
+        facts.gust_time_s = (facts.played.impact_usec() - origin).max(0) as Real / 1_000_000.0;
         return true;
     }
     if !(path.starts_with("rest") || path.starts_with("lie")) {
         return false;
     }
-    let result = stroke::play(&input, facts.execution, &world, &mut NoProbe);
+    let result = stroke::play(&input, &facts.played, &world, &mut NoProbe);
     facts.clock_s = hole.clock_s() + 150.0;
     facts.rest = result.outcome.rest;
     let next = setup.world(course, facts.clock_s).expect("checked course");

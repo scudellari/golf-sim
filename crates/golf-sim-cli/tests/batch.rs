@@ -194,8 +194,9 @@ fn batch_saves_replayable_records_and_continues_past_refused_plays() {
         assert_eq!(hole.prompt().kind == PromptKind::Done, played["holed"]);
         for entry in &hole.record().entries {
             if let Entry::Stroke(stroke) = entry {
-                assert_eq!(stroke.facts.execution.timing_fault, 0.0);
-                assert_eq!(stroke.facts.execution.strike_m, Some(Vec2::ZERO));
+                let execution = stroke.facts.played.meter().expect("a meter stroke");
+                assert_eq!(execution.timing_fault, 0.0);
+                assert_eq!(execution.strike_m, Some(Vec2::ZERO));
             }
         }
     }

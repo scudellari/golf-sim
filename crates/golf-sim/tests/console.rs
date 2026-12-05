@@ -71,7 +71,7 @@ fn a_pressed_stroke_replays_from_its_presses_and_its_address_start() {
     assert_eq!(stroke.address_usec, Some(1_000_000));
     assert_eq!(
         stroke.facts.gust_time_s,
-        (stroke.facts.execution.impact_usec - 1_000_000) as f64 / 1e6
+        (stroke.facts.played.impact_usec() - 1_000_000) as f64 / 1e6
     );
     assert_eq!(
         stroke.swing.get("presses"),

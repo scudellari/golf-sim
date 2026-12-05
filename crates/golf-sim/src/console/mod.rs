@@ -20,7 +20,9 @@ use golf_sim_conditions::{
     lies::{BallLie, Sit},
     world::World,
 };
-use golf_sim_stroke::{bag, caddie, results::StrokeResult, stroke::StrokeInput};
+use golf_sim_stroke::{
+    bag, caddie, played::SchemeSwing, results::StrokeResult, stroke::StrokeInput,
+};
 use golf_sim_swing::spec::SwingSpec;
 
 pub use self::stroke_loop::StrokeJob;
@@ -31,7 +33,7 @@ use self::{
     view::{ConsoleView, HudView, Phase},
 };
 use crate::{
-    action::{Action, StrokeChoice, Swing},
+    action::{Action, ChosenSwing, StrokeChoice, Swing},
     hole::{FIRST_CLUB, Hole, prompt::ActionRefusal},
     observe,
     setup::{Mode, PlaySetting, PlaySettings, Profile},
@@ -323,6 +325,36 @@ impl Console {
         power: Real,
         timing_fault: Real,
     ) -> Result<Vec<Event>, ActionRefusal> {
+        let swing = ChosenSwing::Meter(Swing::Exact {
+            power,
+            timing_fault,
+            strike_m: None,
+        });
+        self.stroke_chosen(time_usec, club, aim_direction, swing)
+    }
+
+    /// Plays `club` as [`Console::stroke_exact`] does, with a swing a scheme style judged: the
+    /// stroke plays its channels with no meter noise, and the record keeps the swing whole, with
+    /// its tape, so the stroke replays. Its gust is timed as `Hole::act` times it: from 0.25 s
+    /// before the tape's start, the step-in.
+    pub fn stroke_scheme(
+        &mut self,
+        time_usec: i64,
+        club: ClubId,
+        aim_direction: Vec3,
+        swing: SchemeSwing,
+    ) -> Result<Vec<Event>, ActionRefusal> {
+        let swing = ChosenSwing::Scheme(Box::new(swing));
+        self.stroke_chosen(time_usec, club, aim_direction, swing)
+    }
+
+    fn stroke_chosen(
+        &mut self,
+        time_usec: i64,
+        club: ClubId,
+        aim_direction: Vec3,
+        swing: ChosenSwing,
+    ) -> Result<Vec<Event>, ActionRefusal> {
         if self.briefing || !self.strokes.at_address() {
             return Err(ActionRefusal::NotAtAddress);
         }
@@ -331,13 +363,8 @@ impl Console {
         }
         self.strokes
             .address_exact(club, aim_direction, time_usec, &self.hole);
-        let choice = StrokeChoice::stock(club, Vec3::ZERO)
-            .with_aim_direction(aim_direction)
-            .with_swing(Swing::Exact {
-                power,
-                timing_fault,
-                strike_m: None,
-            });
+        let mut choice = StrokeChoice::stock(club, Vec3::ZERO).with_aim_direction(aim_direction);
+        choice.swing = swing;
         let shown = self.hole.rules().clone();
         let step = self.hole.act(Action::Stroke(choice))?;
         let result = step.stroke.expect("a played stroke has a result");

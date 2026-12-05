@@ -1,5 +1,5 @@
 use golf_sim::{
-    action::{Action, ReliefOption, StrokeChoice, Swing},
+    action::{Action, ChosenSwing, ReliefOption, StrokeChoice, Swing},
     base::{
         ClubId, PromptKind, Real, Seed, Surface, Vec2, Vec3, fm, num::snappedf, seed::SeedStream,
     },
@@ -251,7 +251,7 @@ impl Golfer {
         hands: Hands,
     ) -> Action {
         let power = power.clamp(0.05, 1.0);
-        choice.swing = match hands {
+        choice.swing = ChosenSwing::Meter(match hands {
             Hands::Exact => Swing::Exact {
                 power,
                 timing_fault: 0.0,
@@ -263,7 +263,7 @@ impl Golfer {
                 choice.address.swing_length = power.max(min);
                 profile.swing()
             }
-        };
+        });
         self.last = Some(Shot {
             ball,
             penalties: view.score.penalties,
@@ -408,11 +408,11 @@ fn read_break(
     let pass = |angle: Real| -> Result<Option<Real>, String> {
         let mut trial = hole.clone();
         let mut putt = choice.clone().with_aim_direction(turn_aim(at_cup, angle));
-        putt.swing = Swing::Exact {
+        putt = putt.with_swing(Swing::Exact {
             power,
             timing_fault: 0.0,
             strike_m: Some(Vec2::ZERO),
-        };
+        });
         let step = trial
             .act(Action::Stroke(putt))
             .map_err(|error| error.to_string())?;

@@ -169,7 +169,7 @@ fn play(args: StrokeArgs) -> Outcome {
         }
         execution.power = power;
     }
-    let result = stroke::play(&input, execution, &world, &mut NoProbe);
+    let result = stroke::play(&input, &execution.into(), &world, &mut NoProbe);
     if let Some(dir) = &args.repro {
         save_repro(
             dir,

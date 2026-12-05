@@ -69,6 +69,15 @@ abs = 1e-12
 rel = 1e-12
 discrete_share = 0.0
 
+# A hole played in a swing style. Its tapes judge again within the scheme fixtures' tolerance:
+# Weighted Club's checkpoint positions move by up to 4.9e-15. Each stroke played from its recorded
+# rest comes to rest within 1.4e-4 m of the recorded one, held to 1 mm.
+["records/scheme_holes"]
+abs = 1e-12
+rel = 1e-12
+discrete_share = 0.0
+fields = { "strokes[*].rest" = { abs = 1e-3, rel = 0.0 } }
+
 # The caddie's read and line, his plan and the strokes it read or played, and the yardage chart
 # marks a call added. A mark is a whole nominal stroke to rest on level ground; the public marks
 # agree within 3e-4 m. The plan reads its distances between marks, so they take the marks' bounds,

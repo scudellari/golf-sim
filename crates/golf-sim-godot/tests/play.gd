@@ -58,6 +58,7 @@ func _init() -> void:
 		"result_samples": session.last_result()["positions"].size(),
 		"doubles": _doubles(session.last_result()),
 		"exact": _exact(course, profile),
+		"scheme": _scheme(course, profile),
 		"observed": session.observe() != null,
 		"commit": GolfSession.versions().get("commit", ""),
 		"round_columns": round.view(0)["round"]["columns"].size() if round != null else -1,
@@ -147,6 +148,28 @@ func _doubles(shot: Dictionary) -> Dictionary:
 			var p: PackedFloat64Array = each["position_xyz"]
 			narrows = narrows and p.size() == 3 and Vector3(p[0], p[1], p[2]) == each["position"]
 	return {"narrows": narrows, "finer": finer, "interval": shot["sample_interval_s"]}
+
+
+## A scheme stroke from the first address with the first tape the reference played on this hole,
+## a tape that is not one refused, and the record replayed.
+func _scheme(course: GolfCourse, profile: Dictionary) -> Dictionary:
+	var path := OS.get_cmdline_user_args()[0].path_join("../../records/scheme_holes/fixture.bin")
+	var fixture: Dictionary = bytes_to_var(FileAccess.get_file_as_bytes(path).slice(12))
+	var record: PackedByteArray = fixture["cases"][0]["output"]["record"]
+	var entry: Dictionary = bytes_to_var(record.slice(12))["entries"][0]
+	var tape: Dictionary = entry["swing"]["tape"]
+	var session := GolfSession.open_hole(course, 1, "middle", null, 1, profile, 0)
+	var t: int = tape["start_usec"]
+	var refused := session.stroke_scheme(t, entry["club_id"], entry["aim"], {"format": "none"}, null)
+	var played := session.stroke_scheme(t, entry["club_id"], entry["aim"], tape, entry["swing"].get("guide"))
+	var resumed := GolfSession.resume(course, session.record(), 0, profile, 0)
+	session.advance(t + 60_000_000)
+	return {
+		"kinds": played.map(func(event: Dictionary) -> int: return event["kind"]),
+		"strokes": session.view(t + 60_000_000)["hole"]["strokes"],
+		"refused": refused[0]["text"] if refused.size() == 1 else "",
+		"replays": resumed != null and resumed.record() == session.record(),
+	}
 
 
 ## An exact stroke from the first address, a second one refused while the first plays, and the

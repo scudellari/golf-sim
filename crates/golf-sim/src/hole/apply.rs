@@ -20,6 +20,7 @@ use golf_sim_rules::{
 use golf_sim_stroke::{
     address::{Address, Setting},
     delivery::DeliveryInput,
+    played::{Played, SchemeSwing},
     results::{DropResult, StrokeOutcome, StrokeResult},
     stroke::{self, StrokeInput},
 };
@@ -32,9 +33,13 @@ use golf_sim_swing::{
 
 use super::{Hole, Step, prompt::ActionRefusal, relief_ground};
 use crate::{
-    action::{Action, Aim, StrokeChoice},
-    records::hole::{
-        DecisionEntry, DecisionKind, Entry, Fields, Refusal, StrokeEntry, StrokeFacts, SwingPress,
+    action::{Action, Aim, ChosenSwing, StrokeChoice},
+    records::{
+        hole::{
+            DecisionEntry, DecisionKind, Entry, Fields, Refusal, StrokeEntry, StrokeFacts,
+            SwingPress,
+        },
+        swing_entry,
     },
     setup::{dictionary, vector3},
 };
@@ -110,12 +115,32 @@ impl Hole {
             .unwrap_or_else(|| self.ball_lie.surface != golf_sim_base::Surface::Green);
         let world = self.world_at(self.clock_s);
         let input = self.stroke_input(club, &address, aim, flagstick_in, &world);
-        let spec = self.record.setup.settings.meter_spec(&input);
-        validate_swing(choice.swing, &spec)?;
-        let execution = choice
-            .swing
-            .execute(&spec, SETTLE_USEC, input.delivery.attempt_seed);
-        let gust_time_s = gust_time(execution.impact_usec, 0)?;
+        let (played, swing, address_usec, origin) = match choice.swing {
+            ChosenSwing::Meter(swing) => {
+                let spec = self.record.setup.settings.meter_spec(&input);
+                validate_swing(swing, &spec)?;
+                let execution = swing.execute(&spec, SETTLE_USEC, input.delivery.attempt_seed);
+                (
+                    Played::Meter(execution),
+                    StrokeEntry::swing_dict(swing),
+                    SETTLE_USEC,
+                    0,
+                )
+            }
+            // The step-in starts the swing, so the address starts the settle before it, as an exact
+            // swing's address does.
+            ChosenSwing::Scheme(scheme) => {
+                validate_scheme(&scheme, club)?;
+                let address_usec = scheme.tape.start_usec - SETTLE_USEC;
+                (
+                    Played::Scheme(scheme.clone()),
+                    swing_entry::to_dict(&scheme),
+                    address_usec,
+                    address_usec,
+                )
+            }
+        };
+        let gust_time_s = gust_time(played.impact_usec(), origin)?;
         Ok(Entry::Stroke(Box::new(StrokeEntry {
             facts: StrokeFacts {
                 attempt: self.attempt as i64,
@@ -126,14 +151,14 @@ impl Hole {
                 height: 0,
                 aim,
                 flagstick_in,
-                execution,
+                played,
                 gust_time_s,
                 clock_s: self.clock_s,
                 rest: self.ball_lie.spot,
                 lie: self.ball_lie,
             },
-            swing: StrokeEntry::swing_dict(choice.swing),
-            address_usec: Some(SETTLE_USEC),
+            swing,
+            address_usec: Some(address_usec),
         })))
     }
 
@@ -193,7 +218,7 @@ impl Hole {
                 height,
                 aim,
                 flagstick_in,
-                execution,
+                played: Played::Meter(execution),
                 gust_time_s: gust_time(execution.impact_usec, address_usec)?,
                 clock_s: self.clock_s,
                 rest: self.ball_lie.spot,
@@ -240,29 +265,40 @@ impl Hole {
             &world,
         );
         if replay {
-            let spec = self.record.setup.settings.meter_spec(&input);
-            let (execution, gust) = replay_swing(entry, &spec, input.delivery.attempt_seed)?;
-            self.compare(
-                "execution",
-                execution_value(entry.facts.execution),
-                execution_value(execution),
-            )?;
+            let gust = match &entry.facts.played {
+                Played::Meter(recorded) => {
+                    let spec = self.record.setup.settings.meter_spec(&input);
+                    let (execution, gust) =
+                        replay_swing(entry, &spec, input.delivery.attempt_seed)?;
+                    self.compare(
+                        "execution",
+                        execution_value(*recorded),
+                        execution_value(execution),
+                    )?;
+                    gust
+                }
+                // A scheme stroke plays its stored channels: its tape is never judged again.
+                Played::Scheme(scheme) => {
+                    validate_scheme(scheme, entry.facts.club_id)?;
+                    let origin = entry
+                        .address_usec
+                        .ok_or_else(|| invalid("address_usec", "missing swing start"))?;
+                    gust_time(scheme.impact_usec, origin)?
+                }
+            };
             self.compare("gust_time_s", entry.facts.gust_time_s.into(), gust.into())?;
         }
         input.gust_time_s = entry.facts.gust_time_s;
-        let execution = entry.facts.execution;
+        let played = &entry.facts.played;
         let seed = match commit {
             Commit::Seeded { rest } => Some(rest),
             Commit::Live | Commit::Replay => None,
         };
         let (committed, trace) = if self.trace_limit == 0 {
-            (
-                self.play(&input, execution, &world, seed, &mut NoProbe),
-                None,
-            )
+            (self.play(&input, played, &world, seed, &mut NoProbe), None)
         } else {
             let mut trace = Trace::default();
-            let committed = self.play(&input, execution, &world, seed, &mut trace);
+            let committed = self.play(&input, played, &world, seed, &mut trace);
             (committed, Some(trace))
         };
         let CommittedStroke {
@@ -329,12 +365,12 @@ impl Hole {
     fn play<P: Probe>(
         &self,
         input: &StrokeInput,
-        execution: Execution,
+        played: &Played,
         world: &World<'_>,
         seed: Option<Vec3>,
         probe: &mut P,
     ) -> CommittedStroke {
-        let result = stroke::play(input, execution, world, probe);
+        let result = stroke::play(input, played, world, probe);
         let outcome = seed.map_or(Cow::Borrowed(&result.outcome), |rest| {
             Cow::Owned(StrokeOutcome {
                 rest,
@@ -693,6 +729,27 @@ fn validate_swing(swing: Swing, spec: &SwingSpec) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// A scheme swing this build can play: its mapper's, on a club its style swings. A putt plays the
+/// meter in every style.
+fn validate_scheme(scheme: &SchemeSwing, club: ClubId) -> Result<(), Refusal> {
+    if let Some(why) = scheme.refusal() {
+        return Err(invalid("swing.mapper", why));
+    }
+    if scheme.tape.start_usec < SETTLE_USEC || scheme.impact_usec < scheme.tape.start_usec {
+        return Err(invalid(
+            "swing.tape.start_usec",
+            "expected a step-in after the address's settle and before the impact",
+        ));
+    }
+    if club == ClubId::Putter {
+        return Err(invalid("swing", "a putt plays the meter in every style"));
+    }
+    if scheme.channels.numbers().iter().any(|n| n.is_infinite()) {
+        return Err(invalid("swing.channels", "expected finite channels"));
+    }
+    Ok(())
+}
+
 fn replay_swing(
     entry: &StrokeEntry,
     spec: &SwingSpec,
@@ -715,7 +772,7 @@ fn replay_swing(
                 timing_fault: fields.real("timing_fault")?,
                 strike_m: read_vec2(&entry.swing, "strike_m"),
             }
-        } else {
+        } else if mode == "skill" {
             let values = entry
                 .swing
                 .get("profile")
@@ -732,6 +789,8 @@ fn replay_swing(
                 sigma_s_mm: fields.real("sigma_s_mm")?,
                 tau_ms: fields.real("tau_ms")?,
             })
+        } else {
+            return Err(invalid("swing.mode", "expected a meter swing"));
         };
         validate_swing(swing, spec)?;
         swing.execute(spec, start, seed)

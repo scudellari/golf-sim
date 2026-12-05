@@ -331,7 +331,7 @@ impl StrokeRepro {
         let mut input = self.setup.input(&world, probe);
         input.gust_time_s = self.gust_time_s;
         input.flagstick_in = self.flagstick_in;
-        let result = stroke::play(&input, self.execution, &world, probe);
+        let result = stroke::play(&input, &self.execution.into(), &world, probe);
         let actual = result_variant(&result);
         if self.expected != variant::encode(&actual)? {
             let expected = variant::decode(&self.expected)

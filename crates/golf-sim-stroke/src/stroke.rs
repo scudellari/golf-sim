@@ -21,7 +21,9 @@ use golf_sim_swing::{
 
 use crate::{
     address::{Address, Assists, Forgiveness, Intent, Setting},
+    channels,
     delivery::{self, DeliveryInput},
+    played::Played,
     results::{Aloft, DropResult, Preview, StrokeOutcome, StrokeResult},
     tuning as t,
     wrappers::{self, FlightAir},
@@ -211,24 +213,20 @@ pub fn place(spot: Vec3, world: &World<'_>, seed: Seed, probe: &mut impl Probe) 
 
 pub fn play(
     input: &StrokeInput,
-    execution: Execution,
+    swing: &Played,
     world: &World<'_>,
     probe: &mut impl Probe,
 ) -> StrokeResult {
-    play_with_simulation(
-        input,
-        execution,
-        world,
-        probe,
-        |request, air, ground, probe| Some(sim::simulate_shot(request, air, ground, true, probe)),
-    )
+    play_with_simulation(input, swing, world, probe, |request, air, ground, probe| {
+        Some(sim::simulate_shot(request, air, ground, true, probe))
+    })
     .expect("playing a shot always returns a result")
 }
 
 /// Interpret a simulation in the context of the prepared stroke.
 pub fn play_with_simulation<P: Probe>(
     input: &StrokeInput,
-    execution: Execution,
+    swing: &Played,
     world: &World<'_>,
     probe: &mut P,
     simulate: impl FnOnce(
@@ -238,7 +236,7 @@ pub fn play_with_simulation<P: Probe>(
         &mut P,
     ) -> Option<ShotResult>,
 ) -> Option<StrokeResult> {
-    let (mut request, fault) = request(input, execution, true, probe);
+    let (mut request, fault) = played_request(input, swing, probe);
     request.time_s = world.clock_s() + input.gust_time_s;
     request.cup = world.cup(input.flagstick_in);
     let air = world.air_at_impact(input.gust_time_s);
@@ -251,7 +249,7 @@ pub fn play_with_simulation<P: Probe>(
     let fat = wrappers::fat(&request, launch, air, ground);
     Some(StrokeResult {
         outcome: StrokeOutcome::from_shot(&playback, &request),
-        quality: wrappers::quality(input.delivery.club, execution, launch, fat),
+        quality: wrappers::quality(input.delivery.club, swing, launch, fat),
         playback,
         fault,
         fat,
@@ -260,11 +258,11 @@ pub fn play_with_simulation<P: Probe>(
 
 pub fn launch(
     input: &StrokeInput,
-    execution: Execution,
+    swing: &Played,
     world: &World<'_>,
     probe: &mut impl Probe,
 ) -> Launch {
-    let (mut request, _) = request(input, execution, true, probe);
+    let (mut request, _) = played_request(input, swing, probe);
     request.time_s = world.clock_s() + input.gust_time_s;
     sim::strike(
         &request,
@@ -438,13 +436,40 @@ fn nominal_request(input: &StrokeInput, world: &World<'_>) -> ShotRequest {
     request
 }
 
+/// A played swing's request: a meter swing draws its hidden noise, and a scheme swing plays its
+/// channels with none.
+fn played_request(
+    input: &StrokeInput,
+    swing: &Played,
+    probe: &mut impl Probe,
+) -> (ShotRequest, Real) {
+    match swing {
+        Played::Meter(execution) => request(input, *execution, true, probe),
+        Played::Scheme(scheme) => {
+            let built = channels::build(
+                &input.delivery,
+                &scheme.channels,
+                &scheme.checkpoints,
+                probe,
+            );
+            shot_request(input, built)
+        }
+    }
+}
+
 fn request(
     input: &StrokeInput,
     execution: Execution,
     with_noise: bool,
     probe: &mut impl Probe,
 ) -> (ShotRequest, Real) {
-    let built = delivery::build(&input.delivery, execution, with_noise, probe);
+    shot_request(
+        input,
+        delivery::build(&input.delivery, execution, with_noise, probe),
+    )
+}
+
+fn shot_request(input: &StrokeInput, built: delivery::BuiltDelivery) -> (ShotRequest, Real) {
     let mut request = ShotRequest::new(built.club, sim::standard_ball(), built.delivery, built.lie);
     request.position = input.ball_position();
     request.aim = input.aim;

@@ -4,8 +4,7 @@ use golf_sim_base::{
     Real, corpus,
     variant::{Dict, Variant},
 };
-use golf_sim_stroke::{channels, delivery::fault_curve};
-use golf_sim_swing::scheme::checkpoint::Checkpoint;
+use golf_sim_stroke::{channels, delivery::fault_curve, played::KeptCheckpoint};
 use golf_sim_testkit::corpus::FixtureRun;
 
 fn fixture() -> PathBuf {
@@ -60,12 +59,13 @@ fn the_reference_data_holds_shanks_and_every_channel_alone() {
     }
 }
 
-fn checkpoint(position: Real, pure_position: Real, derived: bool) -> Checkpoint {
-    Checkpoint {
+fn checkpoint(position: Real, pure_position: Real, derived: bool) -> KeptCheckpoint {
+    KeptCheckpoint {
+        id: String::new(),
         position,
+        side: String::new(),
         pure_position,
-        derived_from: if derived { vec!["a"] } else { Vec::new() },
-        ..Checkpoint::default()
+        direct: !derived,
     }
 }
 

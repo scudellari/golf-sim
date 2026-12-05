@@ -11,6 +11,7 @@ use golf_sim_course::course::Course;
 use golf_sim_stroke::{
     address::{Address, Setting},
     delivery::DeliveryInput,
+    played::Played,
     stroke,
 };
 use golf_sim_swing::{hands::Profile, session::SwingSession};
@@ -117,7 +118,7 @@ fn replay_names_the_first_changed_result() {
     assert_eq!(stroke.address_usec, Some(250_000));
     assert_eq!(
         stroke.facts.gust_time_s.to_bits(),
-        (stroke.facts.execution.impact_usec as Real / 1_000_000.0).to_bits()
+        (stroke.facts.played.impact_usec() as Real / 1_000_000.0).to_bits()
     );
     stroke.facts.lie.ball_height_m += 0.001;
     let assert_diverges = |bytes: &[u8], field| {
@@ -131,7 +132,10 @@ fn replay_names_the_first_changed_result() {
     let Entry::Stroke(stroke) = &mut record.entries[0] else {
         panic!("expected stroke")
     };
-    stroke.facts.execution.timing_fault = -0.0;
+    let Played::Meter(execution) = &mut stroke.facts.played else {
+        panic!("expected a meter stroke")
+    };
+    execution.timing_fault = -0.0;
     assert_diverges(&record.to_bytes().unwrap(), "execution.timing_fault");
     hole.act(Action::Relief {
         option: ReliefOption::StrokeAndDistance,
@@ -229,7 +233,7 @@ fn replay_judges_stamped_presses_again() {
         panic!("expected stroke")
     };
     stroke.address_usec = Some(address_usec);
-    stroke.facts.execution = execution;
+    stroke.facts.played = Played::Meter(execution);
     stroke.swing = StrokeEntry::pressed_swing([start, power, impact].map(SwingPress::Press));
     let bytes = record.to_bytes().unwrap();
     let replay = Hole::resume(course, &bytes).unwrap();
