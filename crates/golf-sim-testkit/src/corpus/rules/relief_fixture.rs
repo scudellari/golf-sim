@@ -1,7 +1,7 @@
 use golf_sim_base::{
     Real, Vec2,
     digest::object,
-    variant::{Dict, Variant},
+    variant::{Dict, Variant, single, single_distance},
 };
 use golf_sim_rules::relief::{self, AbnormalCondition};
 
@@ -159,6 +159,15 @@ pub(in crate::corpus) fn project(
             } else {
                 output.clone()
             };
+            if call(case) == "complete_relief.extent_limit"
+                && !drift
+                && actual != expected
+                && let Variant::Float(recorded) = &expected
+                && recorded.value() == extent_at_reference_precision(input)?
+            {
+                // The reference's single precision, proved by replaying it (ADR 0025).
+                actual = expected.clone();
+            }
             if !drift && !super::integers_match(&expected, &actual) {
                 return Err(format!("{}: integer output differs", id(case)).into());
             }
@@ -228,4 +237,20 @@ pub(in crate::corpus) fn uses_generated_stroke(case: &Dict) -> bool {
             .and_then(|world| world.get("kind"))
             .and_then(Variant::as_str)
             == Some("generated")
+}
+
+/// `complete_relief.extent_limit` as the reference computes it, on single-precision engine
+/// vectors: each outline point moved by the offset, then its distance to the origin. Far from a
+/// course's origin, the move alone rounds by up to half a single-precision step there.
+fn extent_at_reference_precision(input: &Dict) -> Read<Real> {
+    let outline = read::at(input, "outline", read::outline)?;
+    let origin = read::vec2_at(input, "origin")?;
+    let offset = read::vec2_at(input, "offset")?;
+    Ok(outline
+        .iter()
+        .map(|point| {
+            let moved = Vec2::new(single(point.x - offset.x), single(point.y - offset.y));
+            single_distance(moved, origin)
+        })
+        .fold(0.0, Real::max))
 }

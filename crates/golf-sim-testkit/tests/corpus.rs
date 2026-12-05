@@ -669,6 +669,65 @@ fn golf_relief_refuses_a_modified_revision_and_checks_the_next_case() {
 }
 
 #[test]
+fn a_relief_extent_far_from_the_origin_is_proved_at_the_reference_s_precision() {
+    let work = TempDir::new();
+    let single = |values: [f64; 2]| {
+        Variant::Vector2(Components {
+            values,
+            width: FloatWidth::Single,
+        })
+    };
+    // About 900 m from the course's origin a single-precision step is 6e-5 m, so the reference's
+    // extent lies 120 steps from the core's double-precision one.
+    let case = |id: &str, output: f64| {
+        object([
+            ("id", id.into()),
+            ("call", "complete_relief.extent_limit".into()),
+            (
+                "input",
+                object([
+                    (
+                        "outline",
+                        Variant::PackedVector2Array(Components {
+                            values: vec![
+                                [901.5, 601.25],
+                                [899.25, 601.75],
+                                [899.5, 599.25],
+                                [902.0, 599.5],
+                            ],
+                            width: FloatWidth::Single,
+                        }),
+                    ),
+                    ("origin", single([900.5, 600.25])),
+                    ("offset", single([0.6393920183181763, -0.0675969123840332])),
+                ]),
+            ),
+            ("output", output.into()),
+        ])
+    };
+    let reference = 2.455056667327881;
+    let path = work.0.join("relief.bin");
+    write_fixture(
+        &path,
+        &fixture(
+            "rules/relief",
+            vec![
+                case("single", reference),
+                case("off", reference + 20.0 * STEP),
+            ],
+        ),
+    );
+    let error = golf_sim_testkit::corpus::FixtureRun::read(&path, None, &[])
+        .unwrap()
+        .check()
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("failed 1 cases"), "{error}");
+    assert!(error.contains("case \"off\""), "{error}");
+    assert!(!error.contains("case \"single\""), "{error}");
+}
+
+#[test]
 fn golf_relief_fails_a_malformed_course_identity_and_checks_the_next_case() {
     let work = TempDir::new();
     let courses = workspace().join("testdata/courses");
