@@ -126,6 +126,8 @@ fn output(built: &BuiltDelivery) -> Variant {
         delivery,
         lie,
         fault,
+        // The meter's recorded deliveries leave the would-be shank out.
+        would_shank: _,
     } = built;
     record! {
         club: record! {

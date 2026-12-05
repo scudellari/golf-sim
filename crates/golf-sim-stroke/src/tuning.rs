@@ -422,6 +422,7 @@ pub(crate) const PUTT_EARLY: FaultPattern = FaultPattern {
     ..PUTT_LATE
 };
 
+#[derive(Default)]
 pub(crate) struct Spread {
     pub face_deg: Real,
     pub path_deg: Real,
@@ -446,6 +447,7 @@ pub(crate) const PUTT_SPREAD: Spread = Spread {
     lp_m: 0.0,
 };
 
+#[derive(Default)]
 pub(crate) struct Hidden {
     pub face_deg: Real,
     pub path_deg: Real,

@@ -29,6 +29,59 @@ pub struct BuiltDelivery {
     pub delivery: Delivery,
     pub lie: Lie,
     pub fault: Real,
+    /// The swing asked for a strike past the heel. The physics cannot play a shank, so the strike
+    /// is held at the heel and the swing reports what it would have been.
+    pub would_shank: bool,
+}
+
+/// What a swing adds to its setup's delivery, before any scatter. The default is the setup's own
+/// swing at power 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Terms {
+    pub power: Real,
+    /// Club speed is the expected speed of `power` times (1 + speed_add + scatter) times
+    /// speed_scale.
+    pub speed_add: Real,
+    pub speed_scale: Real,
+    pub face_deg: Real,
+    pub path_deg: Real,
+    pub loft_deg: Real,
+    /// True when moving the low point also adds the loft the arc gives it.
+    pub loft_follows_arc: bool,
+    pub low_point_m: Real,
+    /// Positive is deeper into the ground.
+    pub depth_m: Real,
+    /// The strike across the face, metres toward the toe, before scatter and the hold to the face.
+    pub toe_m: Real,
+    /// The strike up the face on a peg, metres.
+    pub up_m: Real,
+    pub fault: Real,
+}
+
+impl Default for Terms {
+    fn default() -> Self {
+        Self {
+            power: 0.0,
+            speed_add: 0.0,
+            speed_scale: 1.0,
+            face_deg: 0.0,
+            path_deg: 0.0,
+            loft_deg: 0.0,
+            loft_follows_arc: false,
+            low_point_m: 0.0,
+            depth_m: 0.0,
+            toe_m: 0.0,
+            up_m: 0.0,
+            fault: 0.0,
+        }
+    }
+}
+
+/// The meter's drawn noise: its hidden noise and spread, and whether the toe takes them.
+struct Scatter {
+    hidden: t::Hidden,
+    spread: t::Spread,
+    on_toe: bool,
 }
 
 impl DeliveryInput {
@@ -106,18 +159,15 @@ pub fn fault_curve(timing_fault: Real) -> Real {
     (0.5 * magnitude.min(1.0) + 0.5 * fm::asinh((magnitude - 1.0).max(0.0))).copysign(timing_fault)
 }
 
-/// Previews disable hidden noise and spread. A timeout still resolves as a seeded mishit.
+/// A meter swing's delivery. Previews disable hidden noise and spread. A timeout still resolves as
+/// a seeded mishit.
 pub fn build<P: Probe>(
     input: &DeliveryInput,
     execution: Execution,
     with_noise: bool,
     probe: &mut P,
 ) -> BuiltDelivery {
-    let club = standard_club(input.club);
-    let row = t::club(input.club);
     let address = &input.address;
-    let stock = Address::stock(input.club);
-    let lie = input.lie.sim_lie(address.tee_height_m);
     let putter = input.club == ClubId::Putter;
 
     if P::ENABLED {
@@ -176,8 +226,65 @@ pub fn build<P: Probe>(
         (false, false) => t::EARLY,
     };
     let size = fault.abs();
-    let speed = input.expected_speed_mps(power)
-        * (1.0 + pattern.speed * size + hidden.speed + spread.speed);
+    let strike = if execution.timed_out {
+        None
+    } else {
+        execution.strike_m
+    };
+    let toe_bias = input.expected_toe_m();
+    let toe_m = if execution.timed_out {
+        toe_bias + timeout_toe
+    } else {
+        strike.map_or(toe_bias + pattern.toe_m * size, |strike| strike.x)
+    };
+    let terms = Terms {
+        power,
+        speed_add: pattern.speed * size,
+        face_deg: pattern.face_deg * size,
+        path_deg: pattern.path_deg * size,
+        loft_deg: pattern.loft_deg * size,
+        low_point_m: pattern.lp_m * size,
+        depth_m: -(pattern.depth_m * size),
+        toe_m,
+        up_m: strike.map_or(0.0, |strike| strike.y),
+        fault,
+        ..Terms::default()
+    };
+    let scatter = Scatter {
+        hidden,
+        spread,
+        on_toe: !execution.timed_out,
+    };
+    deliver(input, &terms, Some(&scatter), probe)
+}
+
+/// The one arithmetic from a swing's terms to its delivery. The meter's bits depend on the order of
+/// every sum here, as the reference's do.
+fn deliver<P: Probe>(
+    input: &DeliveryInput,
+    terms: &Terms,
+    scatter: Option<&Scatter>,
+    probe: &mut P,
+) -> BuiltDelivery {
+    let club = standard_club(input.club);
+    let row = t::club(input.club);
+    let address = &input.address;
+    let stock = Address::stock(input.club);
+    let lie = input.lie.sim_lie(address.tee_height_m);
+    let none = Scatter {
+        hidden: t::Hidden::default(),
+        spread: t::Spread::default(),
+        on_toe: false,
+    };
+    let Scatter {
+        hidden,
+        spread,
+        on_toe,
+    } = scatter.unwrap_or(&none);
+
+    let speed = input.expected_speed_mps(terms.power)
+        * (1.0 + terms.speed_add + hidden.speed + spread.speed)
+        * terms.speed_scale;
 
     let arc = club.arc_radius_m;
     let reach = t::LOW_POINT_LIMIT * arc;
@@ -195,20 +302,16 @@ pub fn build<P: Probe>(
         -reach,
         reach,
     );
-    let loft_setup = loft0 + t::LOFT_PER_ARC * (-fm::asin(low_point_setup / arc) - attack0) - hands
+    let attack_setup = -fm::asin(low_point_setup / arc);
+    let loft_setup = loft0 + t::LOFT_PER_ARC * (attack_setup - attack0) - hands
         + t::FACE_OPEN_LOFT * address.face_open_rad;
     let low_point = clampf(
-        low_point_setup + pattern.lp_m * size + hidden.lp_m + spread.lp_m,
+        low_point_setup + terms.low_point_m + hidden.lp_m + spread.lp_m,
         -reach,
         reach,
     );
     let attack = -fm::asin(low_point / arc);
 
-    let strike = if execution.timed_out {
-        None
-    } else {
-        execution.strike_m
-    };
     let nominal = Delivery {
         club_speed_mps: speed,
         attack_rad: attack0,
@@ -239,46 +342,49 @@ pub fn build<P: Probe>(
         );
         let peg_sole0 = sole_for(&arc_lie, strike_up0);
         sole0 = lerpf(sole0, peg_sole0, peg);
-        let strike_up = strike.map_or(0.0, |strike| strike.y) + hidden.up_m;
+        let strike_up = terms.up_m + hidden.up_m;
         peg_strike = peg * (sole_for(&arc_lie, strike_up0 + strike_up) - peg_sole0);
     }
-    let sole = sole0 - expected_rise
-        + pattern.depth_m * size
+    let sole = sole0 - expected_rise - terms.depth_m
         + hidden.depth_m
         + arc_rise(arc, low_point)
         + peg_strike;
 
-    let toe_bias = input.expected_toe_m();
-    let toe = if execution.timed_out {
-        toe_bias + timeout_toe
+    let toe = if *on_toe {
+        terms.toe_m + (hidden.toe_m + spread.toe_m)
     } else {
-        strike.map_or(toe_bias + pattern.toe_m * size, |strike| strike.x)
-            + (hidden.toe_m + spread.toe_m)
+        terms.toe_m
     };
     let plane = deg_to_rad(row.plane_deg);
     let swing_direction = -Delivery::path_on_plane(0.0, plane, attack0) - address.stance_open_rad
-        + deg_to_rad(pattern.path_deg * size + hidden.path_deg + spread.path_deg);
+        + deg_to_rad(terms.path_deg + hidden.path_deg + spread.path_deg);
+    let mut loft = loft_setup + deg_to_rad(terms.loft_deg + hidden.loft_deg);
+    if terms.loft_follows_arc {
+        loft += t::LOFT_PER_ARC * (attack - attack_setup);
+    }
     // The club swings through the ground at the ball, so the arc and the loft tilt with the
     // slope there, whatever the feet stand on.
     let tilt = input.lie.ball_slope_along_rad;
     let delivery = Delivery {
         club_speed_mps: speed.max(0.0),
         attack_rad: attack + tilt,
-        dynamic_loft_rad: loft_setup + deg_to_rad(pattern.loft_deg * size + hidden.loft_deg) + tilt,
+        dynamic_loft_rad: loft + tilt,
         path_rad: Delivery::path_on_plane(swing_direction, plane, attack),
         face_rad: address.face_open_rad
-            + deg_to_rad(pattern.face_deg * size + hidden.face_deg + spread.face_deg),
+            + deg_to_rad(terms.face_deg + hidden.face_deg + spread.face_deg),
         dynamic_lie_rad: t::SLOPE_LIE_FRACTION * input.stance_across_rad(),
         sole_height_m: sole,
         strike_toe_m: clampf(toe, -club.face_half_width_m, club.face_half_width_m),
     };
 
-    trace_setup(probe, input.club, row, fault, low_point);
+    trace_setup(probe, input.club, row, terms.fault, low_point);
+    let would_shank = toe < -club.face_half_width_m;
     BuiltDelivery {
         club,
         delivery,
         lie,
-        fault,
+        fault: terms.fault,
+        would_shank,
     }
 }
 
