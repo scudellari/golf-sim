@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-05)
+
+A hole plays a swing a scheme style judged, keeps it in its record, and takes it from a game through the binding.
 
 - **Scheme strokes in a hole.** A hole plays a swing a scheme style judged: `StrokeChoice::with_scheme` takes it to `Hole::act`, and the stroke plays its channels through `stroke::channels` with no meter noise. A putt plays the meter in every style. The tape's start is the step-in, and the address starts 0.25 s before it, so the gust is timed from there; a tape that starts sooner, or whose impact comes before its start, is refused. A scheme stroke's record entry keeps the channels, the checkpoints and the tape in its `swing` and holds no `execution`, as the reference writes it. A resumed hole plays the stored channels without judging the tape, and refuses a scheme stroke that names another mapper version.
 - **A scheme stroke on the binding.** `Console::stroke_scheme`, `RoundConsole::stroke_scheme` and `GolfSession.stroke_scheme` play a club from the address with the swing a recorded tape judges to. The stroke is recorded and replays.
