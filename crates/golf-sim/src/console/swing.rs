@@ -1,7 +1,7 @@
 //! The meter swing in hand: the stamped presses and steers a person makes, judged as they come.
 
 use golf_sim_base::{Seed, Vec2};
-use golf_sim_stroke::delivery::DeliveryInput;
+use golf_sim_stroke::{address::Forgiveness, delivery::DeliveryInput};
 use golf_sim_swing::{
     execution::Execution,
     session::{SwingSession, SwingView},
@@ -18,6 +18,8 @@ pub struct LiveSwing {
     session: SwingSession,
     delivery: DeliveryInput,
     presses: Vec<SwingPress>,
+    /// The forgiveness it is judged at, when it differs from the level's: the entry keeps it.
+    forgiveness: Option<Forgiveness>,
 }
 
 impl LiveSwing {
@@ -26,12 +28,19 @@ impl LiveSwing {
         delivery: DeliveryInput,
         start_usec: i64,
         reticle_seed: Seed,
+        forgiveness: Option<Forgiveness>,
     ) -> Self {
         Self {
             session: SwingSession::new(spec, start_usec, reticle_seed),
             delivery,
             presses: vec![SwingPress::Press(start_usec)],
+            forgiveness,
         }
+    }
+
+    /// The forgiveness the swing is judged at, when it differs from the level's.
+    pub fn forgiveness(&self) -> Option<Forgiveness> {
+        self.forgiveness
     }
 
     /// The swing press and the steering of the reticle. Every other command leaves it alone.

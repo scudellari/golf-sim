@@ -321,15 +321,18 @@ fn driver_and_swing_extensions_keep_their_order_and_values() {
         timing_fault: -0.125,
         strike_m: Some(strike),
     }));
-    second.swing = extensions(&StrokeEntry::pressed_swing([
-        SwingPress::Press(1_001),
-        SwingPress::Steer {
-            usec: 1_502,
-            delta_m: strike,
-        },
-        SwingPress::Press(2_002),
-        SwingPress::Press(3_003),
-    ]));
+    second.swing = extensions(&StrokeEntry::pressed_swing(
+        [
+            SwingPress::Press(1_001),
+            SwingPress::Steer {
+                usec: 1_502,
+                delta_m: strike,
+            },
+            SwingPress::Press(2_002),
+            SwingPress::Press(3_003),
+        ],
+        None,
+    ));
     third.swing = extensions(&StrokeEntry::swing_dict(Swing::Skill(Hands::HCP15)));
     let bytes = record.to_bytes().unwrap();
     let reread = HoleRecord::from_bytes(&bytes).unwrap();

@@ -8,12 +8,12 @@ use golf_sim_base::{ClubId, Real, Surface, Vec3, trace::NoProbe};
 use golf_sim_conditions::world::World;
 use golf_sim_stroke::played::{Played as PlayedSwing, SchemeSwing};
 use golf_sim_stroke::{
-    address::{Address, Preset},
+    address::{Address, Forgiveness, Preset},
     bag,
     results::{Preview, StrokeResult},
     stroke::{self, StrokeInput},
 };
-use golf_sim_swing::{scheme::tape::Tape, session::SwingView, spec::SwingSpec};
+use golf_sim_swing::{scheme::tape::Tape, session::SwingView};
 
 use super::{
     Event, EventKind, NOT_STARTED,
@@ -41,8 +41,9 @@ pub(crate) trait AddressWorld {
     /// The stroke input of the address's setup, with the lie at address sampled again.
     fn input(&self, address: &AddressState) -> StrokeInput;
 
-    /// The meter a swing of `input` is judged on, for a player whose settings are `settings`.
-    fn meter(&self, input: &StrokeInput, settings: PlaySettings) -> SwingSpec;
+    /// The settings a meter swing is judged by, for a player whose settings are `settings`: its
+    /// strike mode, and its forgiveness when the session has no swing setup.
+    fn meter_settings(&self, settings: PlaySettings) -> PlaySettings;
 
     /// Whether the mode coaches, and so tells everything at every level, as the range does.
     fn coaches(&self) -> bool;
@@ -464,9 +465,21 @@ impl StrokeLoop {
                 self.practising = self.practising && self.start_scheme(now, world, true);
                 if !self.practising && !self.start_scheme(now, world, false) {
                     let input = world.input(&self.address);
-                    let spec = world.meter(&input, self.profile.settings);
+                    let settings = world.meter_settings(self.profile.settings);
+                    // The meter is judged at the swing setup's forgiveness, or with none at the
+                    // player's level now, as the reference's is. The entry keeps it when it
+                    // differs from the level the record judges by.
+                    let forgiveness = self
+                        .profile
+                        .swing
+                        .as_ref()
+                        .map_or(self.profile.settings.forgiveness(), |setup| {
+                            Forgiveness::from(setup.forgiveness)
+                        });
+                    let spec = stroke::meter_spec(&input, forgiveness, settings.strike_mode());
                     let seed = stroke::reticle_seed(input.delivery.attempt_seed);
-                    let live = LiveSwing::start(spec, input.delivery, now, seed);
+                    let kept = (forgiveness != settings.forgiveness()).then_some(forgiveness);
+                    let live = LiveSwing::start(spec, input.delivery, now, seed, kept);
                     self.stage = Stage::Swing(Live::Meter(Box::new(live)));
                 }
                 events.push(Event::phase(Phase::Swing, now));
@@ -768,7 +781,7 @@ impl StrokeLoop {
                 self.last_tape = None;
                 (
                     PlayedSwing::Meter(execution),
-                    StrokeEntry::pressed_swing(live.presses().iter().copied()),
+                    StrokeEntry::pressed_swing(live.presses().iter().copied(), live.forgiveness()),
                 )
             }
             Stage::Swing(Live::Scheme(live)) if live.done() => {

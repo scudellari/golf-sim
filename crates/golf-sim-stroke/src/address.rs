@@ -354,6 +354,21 @@ pub enum Forgiveness {
 }
 
 impl Forgiveness {
+    pub const ALL: [Self; 3] = [Self::Casual, Self::Club, Self::Championship];
+
+    /// The level's name, as the reference's Forgiveness.NAMES gives it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Casual => "Casual",
+            Self::Club => "Club",
+            Self::Championship => "Championship",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.name() == name)
+    }
+
     /// The full-swing meter's ring half-width.
     pub fn meter_window_s(self) -> Real {
         t::METER_WINDOW_S[self as usize]
@@ -362,6 +377,13 @@ impl Forgiveness {
     /// The putter's ring half-width on a level green.
     pub fn putt_window_s(self) -> Real {
         t::PUTT_WINDOW_S[self as usize]
+    }
+}
+
+/// The meter's forgiveness for a swing setup's level, which names the same three.
+impl From<golf_sim_swing::scheme::forgiveness::Level> for Forgiveness {
+    fn from(level: golf_sim_swing::scheme::forgiveness::Level) -> Self {
+        Self::ALL[level.index()]
     }
 }
 

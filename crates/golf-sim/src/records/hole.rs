@@ -21,7 +21,7 @@ use golf_sim_base::{
 use golf_sim_conditions::lies::{BallLie, DivotLie, Sit};
 use golf_sim_course::course::Course;
 use golf_sim_stroke::{
-    address::{Address, Setting},
+    address::{Address, Forgiveness, Setting},
     played::Played,
 };
 use golf_sim_swing::{
@@ -307,7 +307,12 @@ pub enum SwingPress {
 }
 
 impl StrokeEntry {
-    pub fn pressed_swing(presses: impl IntoIterator<Item = SwingPress>) -> Dict {
+    /// A pressed meter swing's entry: its presses, and its forgiveness when it differs from the
+    /// level's (ADR 0026).
+    pub fn pressed_swing(
+        presses: impl IntoIterator<Item = SwingPress>,
+        forgiveness: Option<Forgiveness>,
+    ) -> Dict {
         let presses = presses.into_iter().map(|input| match input {
             SwingPress::Press(usec) => usec.into(),
             SwingPress::Steer { usec, delta_m } => Variant::Dict(dictionary([
@@ -315,10 +320,14 @@ impl StrokeEntry {
                 ("delta_m", vector2(delta_m)),
             ])),
         });
-        dictionary([
+        let mut fields = vec![
             ("mode", "pressed".into()),
             ("presses", Variant::Array(Array::new(presses.collect()))),
-        ])
+        ];
+        if let Some(forgiveness) = forgiveness {
+            fields.push(("forgiveness", forgiveness.name().into()));
+        }
+        dictionary(fields)
     }
 
     pub fn swing_dict(swing: Swing) -> Dict {
@@ -411,6 +420,14 @@ fn check_address_time(time: Option<i64>, agent: bool, path: &str) -> Result<(), 
 fn check_swing(swing: &Fields<'_>) -> Result<(), Error> {
     match swing.string("mode")? {
         "pressed" => {
+            if swing.dict.get("forgiveness").is_some()
+                && Forgiveness::from_name(swing.string("forgiveness")?).is_none()
+            {
+                return Err(malformed(
+                    &swing.key("forgiveness"),
+                    "expected a forgiveness level",
+                ));
+            }
             for (index, value) in swing.array("presses")?.iter().enumerate() {
                 if matches!(value, Variant::Int(_)) {
                     continue;

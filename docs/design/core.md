@@ -135,7 +135,7 @@ A swing style judges stamped input instead of a meter. The `swing::scheme` modul
 
 ### The person's console
 
-A person drives a game with key presses, not decisions. The `Console` turns stamped input into actions. It owns, partly through its stroke loop, the state that belongs to a screen: the address being built, the swing meter in progress, the relief option under the cursor, the drop spot being picked, the club the caddie handed over, the briefing, and the end of a flight's playback. It schedules the caddie's preview 150 ms after a change settles. Its `view(now)` builds the values a screen draws and changes nothing. A pressed stroke's entry keeps its stamped presses, so a replay can judge the meter again.
+A person drives a game with key presses, not decisions. The `Console` turns stamped input into actions. It owns, partly through its stroke loop, the state that belongs to a screen: the address being built, the swing meter in progress, the relief option under the cursor, the drop spot being picked, the club the caddie handed over, the briefing, and the end of a flight's playback. It schedules the caddie's preview 150 ms after a change settles. Its `view(now)` builds the values a screen draws and changes nothing. A pressed stroke's entry keeps its stamped presses, so a replay can judge the meter again. The meter is judged at the swing setup's forgiveness, and an entry judged at another than the level's names it (ADR 0026).
 
 The console holds no rule. It only produces actions, so a person and a test reach the same `apply`.
 
@@ -376,7 +376,7 @@ A hole record is the magic `LLHOLE01`, a u32 length, and a Variant dictionary: `
 
 - `versions` names the golf-sim release, the commit (from `GOLF_SIM_COMMIT` at build time, `dev` when unset) and every model version.
 - `driver` says what played the record: `{kind: "console"}`, or `{kind: "agent", tool: "golf sweep"}`.
-- Each stroke entry's `swing` says how its execution was made: `{mode: "pressed", presses: [...]}`, `{mode: "exact", power, timing_fault, strike_m}`, or `{mode: "skill", profile: {name, values}}`. An agent's entry also stores `address_usec`, the time from the address to the swing.
+- Each stroke entry's `swing` says how its execution was made: `{mode: "pressed", presses: [...]}` (with `forgiveness`, the level's name, when the meter was judged at another than the level's), `{mode: "exact", power, timing_fault, strike_m}`, or `{mode: "skill", profile: {name, values}}`. An agent's entry also stores `address_usec`, the time from the address to the swing.
 - With the seed in `setup`, the conditions `request` and the course revision, a record names everything that reproduces it.
 
 A reader keeps keys it does not know in `driver` and `swing`, so a later field, such as who played, needs no new format. The testkit alone decodes the earlier implementation's hole formats 4 and 5 and its round format 2, for the comparisons. Its hole format 5 adds the player's swing setup as text, which the testkit does not read, and keeps format 4's replay inputs and results.

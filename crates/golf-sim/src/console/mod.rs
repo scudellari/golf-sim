@@ -25,7 +25,6 @@ use golf_sim_conditions::{
 use golf_sim_stroke::{
     bag, caddie, played::SchemeSwing, results::StrokeResult, stroke::StrokeInput,
 };
-use golf_sim_swing::spec::SwingSpec;
 
 pub use self::stroke_loop::StrokeJob;
 use self::{
@@ -146,8 +145,8 @@ impl AddressWorld for Hole {
 
     /// The hole judges every swing by the settings its record began with, as a resumed record
     /// replays it.
-    fn meter(&self, input: &StrokeInput, _: PlaySettings) -> SwingSpec {
-        self.record().setup.settings.meter_spec(input)
+    fn meter_settings(&self, _: PlaySettings) -> PlaySettings {
+        self.record().setup.settings
     }
 
     fn coaches(&self) -> bool {

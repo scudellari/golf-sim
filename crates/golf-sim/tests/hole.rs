@@ -234,7 +234,7 @@ fn replay_judges_stamped_presses_again() {
     };
     stroke.address_usec = Some(address_usec);
     stroke.facts.played = Played::Meter(execution);
-    stroke.swing = StrokeEntry::pressed_swing([start, power, impact].map(SwingPress::Press));
+    stroke.swing = StrokeEntry::pressed_swing([start, power, impact].map(SwingPress::Press), None);
     let bytes = record.to_bytes().unwrap();
     let replay = Hole::resume(course, &bytes).unwrap();
     assert_eq!(replay.record().to_bytes().unwrap(), bytes);

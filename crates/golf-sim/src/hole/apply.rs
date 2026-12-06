@@ -18,7 +18,7 @@ use golf_sim_rules::{
     transitions,
 };
 use golf_sim_stroke::{
-    address::{Address, Setting},
+    address::{Address, Forgiveness, Setting},
     channels,
     delivery::DeliveryInput,
     played::{Played, SchemeSwing},
@@ -282,7 +282,16 @@ impl Hole {
         if replay {
             let gust = match &entry.facts.played {
                 Played::Meter(recorded) => {
-                    let spec = self.record.setup.settings.meter_spec(&input);
+                    // A pressed stroke judged at another forgiveness than the level's names it
+                    // (ADR 0026).
+                    let settings = self.record.setup.settings;
+                    let pressed = entry.swing.get("mode") == Some(&Variant::from("pressed"));
+                    let forgiveness = match entry.swing.get("forgiveness").filter(|_| pressed) {
+                        Some(Variant::String(name)) => Forgiveness::from_name(name)
+                            .ok_or_else(|| invalid("swing.forgiveness", "unknown forgiveness"))?,
+                        _ => settings.forgiveness(),
+                    };
+                    let spec = stroke::meter_spec(&input, forgiveness, settings.strike_mode());
                     let (execution, gust) =
                         replay_swing(entry, &spec, input.delivery.attempt_seed)?;
                     self.compare(

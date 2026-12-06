@@ -18,7 +18,6 @@ use golf_sim_stroke::{
     results::StrokeResult,
     stroke::{self, StrokeInput},
 };
-use golf_sim_swing::spec::SwingSpec;
 
 use self::{
     practice::{LIE_PATCH_M, PAD_BLEND_RADIUS_M, PAD_CELLS, Practice},
@@ -141,8 +140,8 @@ impl AddressWorld for Station<'_> {
         )
     }
 
-    fn meter(&self, input: &StrokeInput, settings: PlaySettings) -> SwingSpec {
-        settings.meter_spec(input)
+    fn meter_settings(&self, settings: PlaySettings) -> PlaySettings {
+        settings
     }
 
     /// The range coaches, so it tells everything at every level.

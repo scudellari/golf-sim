@@ -31,6 +31,7 @@ An ADR records one decision that shapes the core. It says what was decided, why,
 | [0023](0023-every-green-keeps-a-wedge-s-backspin.md) | Every green keeps a wedge's backspin, at any firmness | Accepted | 2026-12-05 |
 | [0024](0024-a-clicked-hinge-is-an-option-of-weighted-club.md) | A clicked hinge is an option of Weighted Club | Accepted | 2026-12-05 |
 | [0025](0025-a-relief-extent-is-proved-at-the-reference-s-precision.md) | A relief extent is proved at the reference's precision | Accepted | 2026-12-05 |
+| [0026](0026-a-pressed-meter-stroke-keeps-its-forgiveness.md) | A pressed meter stroke keeps its forgiveness | Accepted | 2026-12-06 |
 
 ## When to write one
 
