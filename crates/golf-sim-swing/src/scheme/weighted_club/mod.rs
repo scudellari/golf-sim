@@ -38,11 +38,11 @@ use super::{
     forgiveness::{Forgiveness, Level, soft},
     maxf, minf,
     stamp::{Input, Stamp},
-    tape::{Calibration, Tape, option},
+    tape::{Calibration, SchemeSpec, Tape, option},
 };
 
 pub const ID: &str = "weighted_club";
-pub const JUDGE_VERSION: &str = "weighted_club/4";
+pub const JUDGE_VERSION: &str = "weighted_club/5";
 pub const HOLD_LANE: i64 = 0;
 /// The mouse button the reference reads itself, beside the hold lane.
 pub const LEFT_BUTTON: i64 = 1;
@@ -79,6 +79,7 @@ const DERIVED: [(&str, Channel); 5] = [
     ("wc.face", Channel::Face),
 ];
 
+/// The reach's half width before tolerance, by level, in reach units (`WeightedClub::reach_unit`).
 const REACH_BAND: [Real; 3] = [0.13, 0.234, 0.34];
 const OVERSWING_FACE_DEG: Real = 20.0;
 /// The cost inside every window against the forgiveness's own, by club.
@@ -191,6 +192,16 @@ fn price(id: Priced) -> Real {
 enum Priced {
     Direct(&'static str),
     Derived(Channel),
+}
+
+/// The reach's unit for `spec`, in shares of a full turn: a full turn, but a putt's own stroke
+/// (`WeightedClub::reach_unit`).
+fn reach_unit(spec: &SchemeSpec) -> Real {
+    if spec.club_id == "putter" {
+        spec.swing_length
+    } else {
+        1.0
+    }
 }
 
 /// The inside gain of the club `club_id`. A spec with no club takes the 7-iron's.
@@ -451,7 +462,7 @@ impl WeightedClub {
         let f = &self.forgiveness;
         let l = f.level.index();
         [
-            self.pointer_band(REACH_BAND[l]),
+            self.pointer_band(REACH_BAND[l] * self.reach_unit()),
             RELEASE_MS_BAND[l][0] * f.tempo,
             self.pointer_band(PATH_BAND[l]),
             RUSH_BAND[l] * f.tempo,
@@ -471,9 +482,27 @@ impl WeightedClub {
             value,
             width,
             k,
-            price(id),
+            self.price(id),
             inside_gain(&self.tape.spec.club_id),
         )
+    }
+
+    /// The width that prices the cost inside the window of `id`, in its unit: the reach's in reach
+    /// units.
+    fn price(&self, id: Priced) -> Real {
+        let unit = if id == Priced::Direct(REACH) {
+            self.reach_unit()
+        } else {
+            1.0
+        };
+        price(id) * unit
+    }
+
+    /// The reach's window and price are in this unit, in shares of a full turn: a full turn, but a
+    /// putt's own stroke. A putter's distance error grows with its stroke, so a putt past its
+    /// window is long or short by a share of its mark, as a full swing is.
+    fn reach_unit(&self) -> Real {
+        reach_unit(&self.tape.spec)
     }
 
     /// Each derived channel's half widths before tolerance, below and above its centre: the let-go
@@ -736,7 +765,7 @@ impl WeightedClub {
                 "OVERSWING",
                 format!(
                     "you turned back {}% past your swing length: the club came down late and open",
-                    roundi(dev[reach_k] * 100.0)
+                    roundi(dev[reach_k] / self.reach_unit() * 100.0)
                 ),
                 "long",
                 "Stop the turn at the mark on the pendulum.",
@@ -749,7 +778,7 @@ impl WeightedClub {
                 "SHORT_SWING",
                 format!(
                     "you turned back {}% short of your swing length",
-                    roundi(-dev[reach_k] * 100.0)
+                    roundi(-dev[reach_k] / self.reach_unit() * 100.0)
                 ),
                 "short",
                 "Turn back to the mark on the pendulum.",

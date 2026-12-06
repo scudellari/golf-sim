@@ -229,3 +229,89 @@ fn stamps_after_the_impact_change_no_verdict() {
         }
     }
 }
+
+/// The putter's address mark for a flat 1 m, 3 m and 20 m putt at stimp 10.
+const MARK_1M: Real = 0.1616;
+const MARK_3M: Real = 0.2801;
+const MARK_20M: Real = 0.7718;
+
+/// A putter head of `length` on `level`, past practice.
+fn putter_head(length: Real, level: Level) -> Tape {
+    let putter = table::BODIES
+        .iter()
+        .find(|entry| entry.club == "putter")
+        .unwrap();
+    let spec = scheme::tape::SchemeSpec {
+        swing_length: length,
+        club_id: "putter".into(),
+        body: body_of(putter),
+        ..Default::default()
+    };
+    let calibration = Calibration {
+        swings: weighted_club::PRACTICE,
+        ..Calibration::default()
+    };
+    let style = scheme::find(weighted_club::ID).unwrap();
+    style.head(spec, level, calibration, 0)
+}
+
+fn power(tape: &Tape) -> Real {
+    scheme::replay(tape)
+        .unwrap()
+        .result(&[])
+        .unwrap()
+        .channels
+        .power
+}
+
+/// A putt judges its reach in shares of its own stroke: the reach miss demos, one price past the
+/// window, change the putt's power by a like share of its mark on a short putt as on a long one,
+/// and the catalogue's overswing, 1.28 of the stroke, by less than a quarter.
+#[test]
+fn a_putts_reach_misses_are_a_share_of_its_stroke() {
+    for length in [MARK_1M, MARK_20M] {
+        for level in Level::ALL {
+            let head = putter_head(length, level);
+            let mut misses = 0;
+            for tape in tapes::demos(&head) {
+                if tape.checkpoint_id != weighted_club::REACH {
+                    continue;
+                }
+                misses += 1;
+                let power = power(&tape);
+                let share = (power / length - 1.0) * if tape.side == "long" { 1.0 } else { -1.0 };
+                assert!(
+                    share > 0.02 && share < 0.15,
+                    "{} at {length} on {level:?}: power {power}, {share} of the stroke",
+                    tape.note
+                );
+            }
+            assert!(misses >= 1, "{length} on {level:?}: a reach miss demo");
+            let catalogue = tapes::examples(&head);
+            let overswing = catalogue.iter().find(|t| t.note == "overswing").unwrap();
+            let share = power(overswing) / length - 1.0;
+            assert!(
+                (-1e-9..0.25).contains(&share),
+                "the catalogue's overswing at {length} on {level:?}: {share} of the stroke"
+            );
+        }
+    }
+}
+
+/// A putt's window is a share of its stroke: on a 3 m putt on Club, a backswing half again as long
+/// as the mark names an overswing, where a full turn's window would have held it.
+#[test]
+fn a_putt_half_again_past_its_mark_is_an_overswing() {
+    let head = putter_head(MARK_3M, Level::Club);
+    let script = Script {
+        reach: Some(1.5 * MARK_3M),
+        ..Script::default()
+    };
+    let tape = tapes::script_tape(&head, "long", &script);
+    let channels = scheme::replay(&tape).unwrap().result(&[]).unwrap().channels;
+    assert!(
+        channels.faults.iter().any(|f| f.id == "OVERSWING"),
+        "{:?}",
+        channels.faults
+    );
+}

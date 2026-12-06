@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A Weighted Club putt judges its reach by its own stroke.** The reach's window and the price of its cost inside were in shares of a full turn on every club, so on a short putt almost any backswing played the mark's length, and a backswing past the window putted far long: the overswing demo rolled 91 to 198% long at 1 m. On the putter the window and the price are now multiplied by the address swing length, and the pointer floor still holds. The power past the window is unchanged per turn of excess, so a putt past its window misses by a share of its mark. The reach miss demos are solved in the same unit, so a putt has a short backswing demo too, and the solver no longer accepts a demo that names no fault. The catalogue's half swing and overswing are half and 1.28 of a putt's stroke, not of a full turn, so the catalogue's overswing on a 1 m putt rolls up to 36% long instead of 33 times its length. The reach's fault words count in the same unit. Only putter tapes judge differently, and the judge version is `weighted_club/5`. In `swing/weighted_club` the three putter cases move and a putter reach demo is new, in `stroke/channels` the putter cases move, and `records/scheme_holes` and `swing/schemes` change only in their headers.
+
 ## 0.10.0 (2026-12-05)
 
 The console plays the swing styles, putts can play them as an option, and Weighted Club judges a replayed tape as live play did.

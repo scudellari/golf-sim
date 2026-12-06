@@ -18,7 +18,7 @@ use super::{
     TURN_LIMIT, WeightedClub,
     club_mapping::{self as m, LetGo, Turn},
     pendulum::{Body, Vector2},
-    price,
+    price, reach_unit,
     reference::Reference,
     release_edges_usec,
 };
@@ -43,7 +43,8 @@ struct Miss {
     fault: &'static str,
     checkpoint: &'static str,
     side: &'static str,
-    /// The option, its two first guesses, and its bounds.
+    /// The option, its two first guesses, and its bounds. A reach's guesses are offsets from the
+    /// address swing length in reach units.
     moves: Option<(Option_, Real, Real, Real, Real)>,
 }
 
@@ -325,7 +326,7 @@ fn miss_options(
     } else {
         1.0
     };
-    let target = MISS_PRICES * price(Priced::Direct(miss.checkpoint)) * f.tolerance
+    let target = MISS_PRICES * on_head.price(Priced::Direct(miss.checkpoint)) * f.tolerance
         / on_head.half(miss.checkpoint, sign);
     let base = if option == Option_::Reach {
         head.spec.swing_length
@@ -349,11 +350,16 @@ fn miss_options(
             .unwrap_or(0.0)
     };
     let (mut lo, mut hi) = (lo, hi);
+    let unit = if option == Option_::Reach {
+        on_head.reach_unit()
+    } else {
+        1.0
+    };
     if option == Option_::Reach {
-        lo = maxf(lo, 0.3 - base);
+        lo = maxf(lo, 0.3 * unit - base);
         hi = minf(hi, TURN_LIMIT - base);
     }
-    let value = solve(&mut size_at, a, b, target, lo, hi);
+    let value = solve(&mut size_at, a * unit, b * unit, target, lo, hi);
     if value.is_nan() {
         return None;
     }
@@ -387,7 +393,7 @@ fn solve(
     let mut fb = size_at(b) - target;
     let mut reach = b - a;
     for _ in 0..MISS_STEPS {
-        if fb.abs() < MISS_CLOSE {
+        if reached(fb, target) {
             return b;
         }
         let c = if fa == fb {
@@ -404,7 +410,13 @@ fn solve(
         b = c;
         fb = size_at(b) - target;
     }
-    if fb.abs() < MISS_CLOSE { b } else { Real::NAN }
+    if reached(fb, target) { b } else { Real::NAN }
+}
+
+/// True when a guess `off` from the target size, a size that names the fault, is close enough. A
+/// guess inside the window names none, however small the target.
+fn reached(off: Real, target: Real) -> bool {
+    off.abs() < MISS_CLOSE && off + target > 0.0
 }
 
 /// The reference swing on `head`, then each miss that its forgiveness lets show, each naming its
@@ -430,8 +442,9 @@ pub fn demos(head: &Tape) -> Vec<Tape> {
 /// The swing lab's fault catalogue on `head`, each a scripted swing whose note names what it shows.
 pub fn examples(head: &Tape) -> Vec<Tape> {
     let ideal = ideal_options(head, &mut Vec::new());
+    let unit = reach_unit(&head.spec);
     let mut half = head.head();
-    half.spec.swing_length = 0.5;
+    half.spec.swing_length = 0.5 * unit;
     let with = |change: fn(&mut Script)| {
         let mut o = ideal;
         change(&mut o);
@@ -453,6 +466,13 @@ pub fn examples(head: &Tape) -> Vec<Tape> {
         script_tape(head, "hips toward the ball", &with(|o| o.hip = 0.6)),
         script_tape(head, "hips away", &with(|o| o.hip = -0.6)),
         script_tape(&half, "half swing", &ideal),
-        script_tape(head, "overswing", &with(|o| o.reach = Some(1.28))),
+        script_tape(
+            head,
+            "overswing",
+            &Script {
+                reach: Some(1.28 * unit),
+                ..ideal
+            },
+        ),
     ]
 }
