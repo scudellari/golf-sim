@@ -402,3 +402,24 @@ fn a_putt_steps_into_the_style_only_when_the_setup_plays_putts_in_it() {
         );
     }
 }
+
+#[test]
+fn the_setup_text_reads_style_putts_only_as_a_bool() {
+    use golf_sim::console::swing_styles::SwingSetup;
+    let off = setup_text("rolled_chord", 0);
+    assert!(
+        !SwingSetup::from_text(&off).unwrap().style_putts,
+        "absent is off"
+    );
+    let on = off.replacen('{', r#"{"style_putts":true,"#, 1);
+    assert!(
+        SwingSetup::from_text(&on).unwrap().style_putts,
+        "true is on"
+    );
+    let number = off.replacen('{', r#"{"style_putts":1,"#, 1);
+    assert_eq!(
+        SwingSetup::from_text(&number),
+        None,
+        "a value that is not a bool is refused"
+    );
+}

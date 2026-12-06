@@ -16,6 +16,7 @@ use golf_sim_base::{
 };
 use golf_sim_course::course::Course;
 use golf_sim_stroke::played::{KeptCheckpoint, Played, SchemeSwing};
+use golf_sim_swing::scheme::tape::Tape;
 use golf_sim_testkit::reference_records::{ReferenceEntry, ReferenceHoleRecord, decode_hole};
 
 /// A stroke played from its recorded rest comes to the reference's rest within this, as the
@@ -335,23 +336,76 @@ fn a_console_plays_a_scheme_stroke_as_the_hole_plays_it_and_replays() {
     assert_eq!(resumed.record().to_bytes().unwrap(), bytes);
 }
 
+/// Each style's recorded putter tape, the first demo of its putt head.
+fn putter_tapes() -> Vec<Tape> {
+    ["swing/schemes", "swing/weighted_club"]
+        .into_iter()
+        .flat_map(|key| {
+            let fixture = corpus::read(&testdata().join(key).join("fixture.bin")).unwrap();
+            let Some(Variant::Array(cases)) = fixture.as_dict().unwrap().get("cases").cloned()
+            else {
+                panic!("{key}: expected cases");
+            };
+            cases.items
+        })
+        .filter_map(|case| {
+            let case = case.as_dict()?;
+            let id = case.get("id")?.as_str()?;
+            let parts: Vec<&str> = id.split('/').collect();
+            (parts.get(1) == Some(&"putter") && id.ends_with("/demo/0"))
+                .then(|| Tape::from_variant(case.get("input")?.as_dict()?.get("tape")?))
+                .flatten()
+        })
+        .collect()
+}
+
 #[test]
-fn a_hole_plays_a_scheme_putt_and_its_record_replays() {
-    let (_, aim, swing) = first_stroke();
-    let course = course();
-    let setup = HoleSetup::standard(&course, 1, Seed(1));
-    let mut hole = Hole::start(course.clone(), setup).unwrap();
-    let putt = StrokeChoice::stock(ClubId::Putter, Vec3::ZERO)
-        .with_aim_direction(aim)
-        .with_scheme(swing);
-    let step = hole.act(Action::Stroke(putt)).unwrap();
-    assert!(
-        step.stroke.is_some(),
-        "the putt plays from the scheme's channels"
+fn a_hole_plays_a_putt_in_each_style_from_its_tape_and_its_record_replays() {
+    let tapes = putter_tapes();
+    let styles: Vec<&str> = tapes.iter().map(|tape| tape.scheme.as_str()).collect();
+    assert_eq!(
+        styles,
+        ["rolled_chord", "rolled_chord_two_key", "weighted_club"],
+        "one putt in each style"
     );
-    let bytes = hole.record().to_bytes().unwrap();
-    let resumed = Hole::resume(course, &bytes).unwrap();
-    assert_eq!(resumed.record().to_bytes().unwrap(), bytes);
+    let course = course();
+    for mut tape in tapes {
+        assert_eq!(tape.spec.club_id, "putter", "{}", tape.scheme);
+        // The hole takes a step-in after its settle, so the recorded tape moves to start at 1 s.
+        let shift = 1_000_000 - tape.start_usec;
+        tape.start_usec += shift;
+        for stamp in &mut tape.stamps {
+            stamp.usec += shift;
+        }
+        let swing = SchemeSwing::from_tape(&tape, None).unwrap();
+        let setup = HoleSetup::standard(&course, 1, Seed(1));
+        let mut hole = Hole::start(course.clone(), setup).unwrap();
+        let mut putt = StrokeChoice::stock(ClubId::Putter, Vec3::ZERO).with_scheme(swing);
+        putt.address.swing_length = tape.spec.swing_length;
+        let step = hole.act(Action::Stroke(putt)).unwrap();
+        assert!(
+            step.stroke.is_some(),
+            "{}: the putt plays from its channels",
+            tape.scheme
+        );
+        let Entry::Stroke(entry) = &hole.record().entries[0] else {
+            panic!("{}: expected a stroke", tape.scheme);
+        };
+        assert!(
+            matches!(&entry.facts.played, Played::Scheme(kept)
+                if kept.tape.scheme == tape.scheme && kept.tape.stamps == tape.stamps && kept.tape.spec.club_id == "putter"),
+            "{}: the record keeps the scheme swing with its tape",
+            tape.scheme
+        );
+        let bytes = hole.record().to_bytes().unwrap();
+        let resumed = Hole::resume(course.clone(), &bytes).unwrap();
+        assert_eq!(
+            resumed.record().to_bytes().unwrap(),
+            bytes,
+            "{}",
+            tape.scheme
+        );
+    }
 }
 
 #[test]

@@ -480,7 +480,8 @@ impl StrokeLoop {
     }
 
     /// Steps into the setup's scheme at address, as a practice swing when `practice`. False for
-    /// the meter, which takes no practice swing, and for a putt.
+    /// the meter, which takes no practice swing, and for a putt unless the setup plays putts in the
+    /// style.
     fn start_scheme(&mut self, now: i64, world: &impl AddressWorld, practice: bool) -> bool {
         let input = world.input(&self.address);
         let Some(mut live) = self
