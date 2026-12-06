@@ -18,6 +18,11 @@ pub struct PlaybackView {
     /// Seconds since the shot played out. Zero until then.
     pub rest_s: Real,
     pub holed: bool,
+    /// How far the bottom of the ball sits above the ground in the lie it comes to rest in. The
+    /// samples keep a ball on the ground one radius above it, so a game that draws them eases the
+    /// ball to this height once it stops. Negative for a ball that sits down in sand. None unless
+    /// the stroke ends at rest on a hole: on the range, and for a ball holed, in water or timed out.
+    pub rest_sits_m: Option<Real>,
 }
 
 /// A stroke's playback. After the apex the flight plays `pace` times faster, which changes the
@@ -69,6 +74,7 @@ impl Watch {
             at_rest,
             rest_s: (self.wall_s(now_usec) - self.rest_wall_s()).max(0.0),
             holed: at_rest && self.result.outcome.end == End::Holed,
+            rest_sits_m: None,
         }
     }
 

@@ -72,6 +72,9 @@ pub struct Hole {
     /// True for a hole begun here, false for one rebuilt from a record, whose swing setup is the
     /// record's own.
     begun_here: bool,
+    /// How high the last stroke's ball sits in the lie it came to rest in. None when it did not
+    /// come to rest on the ground, as when it was holed.
+    played_sits_m: Option<Real>,
     original_lie: Option<BallLie>,
     trace_limit: usize,
     traces: VecDeque<Trace>,
@@ -270,6 +273,7 @@ impl Hole {
             last_lie: ball_lie,
             rest_lie: ball_lie,
             begun_here: true,
+            played_sits_m: None,
             original_lie: None,
             trace_limit: 0,
             traces: VecDeque::new(),
@@ -548,6 +552,12 @@ impl Hole {
         self.rules.ball().map(|_| self.ball_lie)
     }
 
+    /// How high the last stroke's ball sits in the lie it came to rest in, for its playback. None
+    /// before a stroke and when the ball did not come to rest on the ground, as when it was holed.
+    pub fn played_sits_m(&self) -> Option<Real> {
+        self.played_sits_m
+    }
+
     pub fn clock_s(&self) -> Real {
         self.clock_s
     }
@@ -605,6 +615,7 @@ impl Hole {
             last_lie: self.last_lie,
             rest_lie: self.rest_lie,
             begun_here: self.begun_here,
+            played_sits_m: self.played_sits_m,
             original_lie: self.original_lie,
             trace_limit: 0,
             traces: VecDeque::new(),

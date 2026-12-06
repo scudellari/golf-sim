@@ -307,6 +307,24 @@ impl Run<'_> {
             self.finish(EndReason::InvalidRelease);
             return;
         }
+        // A ball that starts on the ground is put on it before the strike's event, so the event,
+        // the first sample and the touchdown or the roll's start share one position.
+        let launched = self.velocity;
+        let normal_speed = self.velocity.dot(ground.normal);
+        let lands = clearance <= t::CONTACT_SLOP_M && normal_speed < -t::CONTACT_SLOP_M;
+        let leaves = !lands
+            && !self.options.release
+            && clearance <= t::SUPPORT_BLEND_HEIGHT_M
+            && normal_speed >= -t::CONTACT_SLOP_M;
+        let leaving = if leaves {
+            leaving_the_lie(self.velocity, ground, clearance, normal_speed)
+        } else {
+            self.velocity
+        };
+        let rolls = leaves && leaving.dot(ground.normal) <= t::CONTACT_SLOP_M;
+        if lands || rolls {
+            self.position.y = supported_height(ground, self.ball.radius_m);
+        }
         self.emit(if self.options.release {
             EventKind::Release
         } else {
@@ -314,20 +332,13 @@ impl Run<'_> {
         });
         if P::ENABLED {
             probe.begin_phase(TracePhase::Launch);
-            trace_point(probe, self.time, self.position, self.velocity, self.spin);
+            trace_point(probe, self.time, self.position, launched, self.spin);
         }
-        let normal_speed = self.velocity.dot(ground.normal);
-        if clearance <= t::CONTACT_SLOP_M && normal_speed < -t::CONTACT_SLOP_M {
+        self.velocity = leaving;
+        if lands {
             self.touch_down(probe);
-        } else if !self.options.release
-            && clearance <= t::SUPPORT_BLEND_HEIGHT_M
-            && normal_speed >= -t::CONTACT_SLOP_M
-        {
-            self.velocity = leaving_the_lie(self.velocity, ground, clearance, normal_speed);
-            if self.velocity.dot(ground.normal) <= t::CONTACT_SLOP_M {
-                self.position.y = supported_height(ground, self.ball.radius_m);
-                self.start_ground();
-            }
+        } else if rolls {
+            self.start_ground();
         }
     }
 

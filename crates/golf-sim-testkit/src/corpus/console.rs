@@ -555,7 +555,7 @@ fn job_name(job: PreviewJob) -> &'static str {
     }
 }
 
-const ADDRESS_REALS: [&str; 10] = [
+const ADDRESS_REALS: [&str; 11] = [
     "aim_offset_rad",
     "stance_open_rad",
     "ball_forward_m",
@@ -566,6 +566,7 @@ const ADDRESS_REALS: [&str; 10] = [
     "tee_height_m",
     "slope_along_rad",
     "slope_across_rad",
+    "ball_sits_m",
 ];
 
 const METER_REALS: [&str; 14] = [
@@ -673,7 +674,7 @@ pub(super) fn address_value(view: &LoopView, planning: bool) -> Vec<(&'static st
     let address = &view.address;
     let setup = &address.address;
     let footprint = &view.footprint;
-    let values: [(&str, Real); 10] = [
+    let values: [(&str, Real); 11] = [
         ("aim_offset_rad", address.aim_offset_rad),
         ("stance_open_rad", setup.stance_open_rad),
         ("ball_forward_m", setup.ball_forward_m),
@@ -684,6 +685,7 @@ pub(super) fn address_value(view: &LoopView, planning: bool) -> Vec<(&'static st
         ("tee_height_m", setup.tee_height_m),
         ("slope_along_rad", address.slope_along_rad),
         ("slope_across_rad", address.slope_across_rad),
+        ("ball_sits_m", address.ball_sits_m),
     ];
     let mut fields = vec![
         ("aim", vec3(view.aim)),
@@ -1055,6 +1057,16 @@ pub(super) fn reference_playback(view: &Dict, path: &str) -> Result<Variant> {
             for key in PLAYBACK_REALS {
                 fields.push((key, real(playback, key, path)?.into()));
             }
+            // NAN where no lie is rolled at rest, as on the range.
+            let sits = real(playback, "rest_sits_m", path)?;
+            fields.push((
+                "rest_sits_m",
+                if sits.is_nan() {
+                    Variant::Nil
+                } else {
+                    sits.into()
+                },
+            ));
             for key in PLAYBACK_FLAGS {
                 fields.push((key, playback.get(key).cloned().unwrap_or(Variant::Nil)));
             }
@@ -1070,6 +1082,10 @@ pub(super) fn playback_value(playback: Option<PlaybackView>) -> Variant {
             ("ball", vec3(playback.ball)),
             ("time_s", playback.time_s.into()),
             ("rest_s", playback.rest_s.into()),
+            (
+                "rest_sits_m",
+                playback.rest_sits_m.map_or(Variant::Nil, Variant::from),
+            ),
             ("landed", Variant::Bool(playback.landed)),
             ("at_rest", Variant::Bool(playback.at_rest)),
             ("holed", Variant::Bool(playback.holed)),

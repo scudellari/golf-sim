@@ -9,6 +9,9 @@ use golf_sim_physics::{
 };
 
 const POSITION_M: Real = 0.05;
+/// The most a ball's lie lifts it above or sinks it below the ground it is put on: a sit up in
+/// rough, a ball down in sand or a divot, on a slope.
+const LIE_SNAP_M: Real = 0.03;
 const EVENT_TIME_S: Real = 1e-3;
 
 struct PlaybackSamples<'a> {
@@ -210,7 +213,7 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
                             "{path}.time_s: launch event must occur at time zero"
                         ));
                     }
-                    for field in ["position", "velocity", "spin"] {
+                    for field in ["velocity", "spin"] {
                         if row
                             .get(field)
                             .zip(launch.get(field))
@@ -218,6 +221,9 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
                         {
                             return Err(format!("{path}.{field} differs from launch.{field}"));
                         }
+                    }
+                    if !launch_event_position_holds(launch, kind, position) {
+                        return Err(format!("{path}.position differs from launch.position"));
                     }
                 }
                 if kind == EventKind::Landing as i64 || kind == EventKind::Bounce as i64 {
@@ -287,6 +293,20 @@ pub(in crate::corpus) fn validate_recorded_playback(playback: &Dict) -> Result<(
         return Err("embedded: the recorded integrator leaves this field false".into());
     }
     Ok(())
+}
+
+/// The launch event sits at the launch position, except that a ball which starts on the ground
+/// is put on it before its strike: then only its height differs, by no more than a lie lifts or
+/// sinks the ball, and the sample check holds it to the playback. A drop is never put on the
+/// ground.
+fn launch_event_position_holds(launch: &Dict, kind: i64, position: Vec3) -> bool {
+    point(launch, "position").is_some_and(|start| {
+        start == position
+            || (kind == EventKind::Impact as i64
+                && start.x == position.x
+                && start.z == position.z
+                && (start.y - position.y).abs() <= LIE_SNAP_M)
+    })
 }
 
 fn point(fields: &Dict, key: &str) -> Option<Vec3> {

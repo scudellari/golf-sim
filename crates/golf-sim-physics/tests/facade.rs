@@ -57,7 +57,7 @@ fn matches_facade_fixture() {
         })
         .unwrap();
     assert_eq!(golden, 1);
-    assert_eq!(golf_sim_physics::tunables::VERSION, "0.16.0");
+    assert_eq!(golf_sim_physics::tunables::VERSION, "0.16.1");
     assert_eq!(report.checked + report.skipped.len(), case_count);
     assert_eq!(report.skipped.len(), 4);
     // The reference has every physics change golf-sim made, so none departs.

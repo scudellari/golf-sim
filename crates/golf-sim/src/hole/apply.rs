@@ -22,7 +22,7 @@ use golf_sim_stroke::{
     channels,
     delivery::DeliveryInput,
     played::{Played, SchemeSwing},
-    results::{DropResult, StrokeOutcome, StrokeResult},
+    results::{DropResult, End, StrokeOutcome, StrokeResult},
     stroke::{self, StrokeInput},
 };
 use golf_sim_swing::{
@@ -350,6 +350,7 @@ impl Hole {
         self.read_stock(entry.facts.club_id, entry.facts.address.clone());
         self.last_lie = self.ball_lie;
         self.rest_lie = lie;
+        self.played_sits_m = (result.outcome.end == End::AtRest).then_some(lie.ball_height_m);
         self.follow(rules);
         if let Some(trace) = trace {
             if self.traces.len() == self.trace_limit {

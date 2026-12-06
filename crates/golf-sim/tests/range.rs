@@ -272,6 +272,11 @@ fn the_meter_stays_in_view_through_the_watch() {
         .meter
         .expect("the meter shows while the ball flies");
     assert_eq!(meter.since_impact_s, 0.5);
+    assert_eq!(
+        watching.stroke.playback.unwrap().rest_sits_m,
+        None,
+        "the range rolls no lie at rest, so the playback tells no sitting height"
+    );
     let skip = impact + 600_000;
     range.handle(Command::new(skip, Input::Skip));
     let next = range.view(skip);

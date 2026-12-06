@@ -327,6 +327,52 @@ fn swing_on_the_mark(console: &mut Console) -> i64 {
 }
 
 #[test]
+fn the_view_says_how_high_the_ball_sits_at_address_and_at_rest() {
+    let mut console = console(Mode::Tour);
+    let tee = console.view(1_000_000).stroke;
+    let setup = &tee.address;
+    assert!(setup.teed && setup.address.tee_height_m > 0.0);
+    assert_eq!(
+        setup.ball_sits_m, setup.address.tee_height_m,
+        "a teed ball sits at the tee height"
+    );
+    let impact = swing_on_the_mark(&mut console);
+    let watch = console.view(impact + 100_000).stroke.playback.unwrap();
+    let strike = console.last_result().unwrap().playback.events[0].position;
+    let radius = golf_sim_physics::tunables::BALL.radius_m;
+    let centre = tee.ball_position + Vec3::new(0.0, radius + setup.ball_sits_m, 0.0);
+    assert!(
+        (strike - centre).length() < 1e-9,
+        "the strike starts the ball where the view puts it on its tee: {strike:?}, {centre:?}"
+    );
+    console.advance(impact + 60_000_000).unwrap();
+    let next = console.view(impact + 60_000_000).stroke;
+    assert_eq!(next.phase, Phase::Address);
+    assert!(!next.address.teed);
+    assert_eq!(
+        watch.rest_sits_m,
+        Some(next.address.ball_sits_m),
+        "the playback tells the height of the lie the ball rests in, which the next address has"
+    );
+    let t0 = impact + 61_000_000;
+    press(&mut console, t0);
+    let meter = console.view(t0).stroke.meter.unwrap();
+    let top = t0 + (meter.target_power / meter.meter_rate_per_s * 1e6).round() as i64;
+    press(&mut console, top);
+    let ring = console.view(top).stroke.meter.unwrap().ring_s;
+    press(&mut console, top + (ring * 1e6).round() as i64);
+    let second = console.last_result().unwrap();
+    let sitting = next.ball_position + Vec3::new(0.0, radius + next.address.ball_sits_m, 0.0);
+    assert_ne!(next.address.club, golf_sim_base::ClubId::Putter);
+    assert!(
+        (second.playback.events[0].position - sitting).length() < 1e-9,
+        "a lofted stroke from {} mm up strikes the ball where the view sits it: {:?}, {sitting:?}",
+        1000.0 * next.address.ball_sits_m,
+        second.playback.events[0].position
+    );
+}
+
+#[test]
 fn a_level_changed_in_the_watch_plans_the_next_address() {
     let mut console = console(Mode::Tour);
     let impact = swing_on_the_mark(&mut console);

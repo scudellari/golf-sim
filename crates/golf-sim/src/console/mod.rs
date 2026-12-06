@@ -491,6 +491,9 @@ impl Console {
         } {
             stroke.ball_position = position;
         }
+        if let Some(playback) = stroke.playback.as_mut() {
+            playback.rest_sits_m = self.hole.played_sits_m();
+        }
         let mut hole = self.hole_view(phase);
         if phase == Phase::Address {
             hole.landing = self.landing(&stroke.hud, stroke.ball_position);

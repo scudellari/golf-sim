@@ -48,6 +48,10 @@ pub struct AddressView {
     pub flagstick_in: bool,
     pub slope_along_rad: Real,
     pub slope_across_rad: Real,
+    /// How far the bottom of the ball sits above the ground at address: the tee height the
+    /// strike uses on a tee, the lie's sitting height elsewhere, negative in sand or a divot. The
+    /// strike starts the ball's centre this far plus its radius above the ground.
+    pub ball_sits_m: Real,
 }
 
 /// What a screen draws of the stroke loop, the same in both modes.
