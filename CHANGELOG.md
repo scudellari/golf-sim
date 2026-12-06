@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 (2026-12-06)
+
+A swing style shows its panel in the loop view.
+
+- **The swing styles' panels.** A scheme shows its swing as `scheme::panel::Panel`: each lane lit while held, with the window its timed edge should land in, a hint, a note, and Weighted Club's pendulum with its reach mark, trail and let-go angle. `LoopView::swing_panel` carries it: the style's lanes at rest at address, the scheme's through the swing with no targets once the stroke is committed, a practice swing's while the next swing stands stepped in, and on the range the finished swing's timing through the watch, the meter's ring too. A scheme demo shows its own. The binding's view has it under `swing_panel`.
+- **The range trace skips a reference demo job.** The reference hands back a demo's flights as a job with no class name. The console flies a demo when it starts, so the range check skips that hand-back.
+
 ## 0.13.0 (2026-12-06)
 
 A ball on the ground is struck where its roll starts, the views report the ball's sitting height at address and at rest, the range plays the meter's demos, and a hole's record keeps the swing setup it began with.
