@@ -60,7 +60,8 @@ impl StrokeChoice {
 
     /// The stroke played from a scheme swing's channels. The tape's start is the step-in, which
     /// starts the swing, so the address starts the hole's settle of 0.25 s before it, as it does
-    /// before an exact swing, and the gust time runs from there.
+    /// before an exact swing, and the gust time runs from there. The stroke plays the tape's
+    /// planned swing length, whatever the address holds.
     pub fn with_scheme(mut self, swing: SchemeSwing) -> Self {
         self.swing = ChosenSwing::Scheme(Box::new(swing));
         self

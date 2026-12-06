@@ -106,7 +106,13 @@ impl Hole {
         }
 
         let club = choice.club;
-        let address = choice.address.fit(club);
+        let mut address = choice.address;
+        if let ChosenSwing::Scheme(scheme) = &choice.swing {
+            // The scheme judged its tape at its planned swing length, and a power channel it
+            // leaves to the address takes that length.
+            address.swing_length = scheme.tape.spec.swing_length;
+        }
+        let address = address.fit(club);
         let flagstick_in = choice
             .flagstick_in
             .unwrap_or_else(|| self.ball_lie.surface != golf_sim_base::Surface::Green);

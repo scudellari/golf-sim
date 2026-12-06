@@ -514,3 +514,62 @@ fn a_partial_scheme_tape_plays_its_planned_length_at_the_console() {
         at_console.velocity, through_hole.velocity
     );
 }
+
+/// `Hole::act` plays a scheme tape at its planned swing length with a stock address, as the
+/// console does: a Rolled Chord tape planned at 0.75 or 0.5 launches as it does at the console,
+/// and slower than the full tape.
+#[test]
+fn a_partial_scheme_tape_plays_its_planned_length_through_the_hole() {
+    let (club, aim, swing) = first_stroke();
+    let course = course();
+    let setup = HoleSetup::standard(&course, 1, Seed(1));
+    let profile = Profile {
+        settings: setup.settings,
+        ..Profile::default()
+    };
+    let full_speed = {
+        let mut hole = Hole::start(course.clone(), setup.clone()).unwrap();
+        let choice = StrokeChoice::stock(club, Vec3::ZERO)
+            .with_aim_direction(aim)
+            .with_scheme(swing.clone());
+        let step = hole.act(Action::Stroke(choice)).unwrap();
+        step.stroke
+            .unwrap()
+            .playback
+            .launch
+            .unwrap()
+            .velocity
+            .length()
+    };
+    for length in [0.75, 0.5] {
+        let mut tape = swing.tape.clone();
+        tape.spec.swing_length = length;
+        let partial = SchemeSwing::from_tape(&tape, None).unwrap();
+        let mut console = Console::new(
+            Hole::start(course.clone(), setup.clone()).unwrap(),
+            profile.clone(),
+        );
+        let mut hole = console.hole().clone();
+        let now = partial.tape.start_usec;
+        console.advance(now).unwrap();
+        console
+            .stroke_scheme(now, club, aim, partial.clone())
+            .unwrap();
+        let at_console = console.last_result().unwrap().playback.launch.unwrap();
+        let choice = StrokeChoice::stock(club, Vec3::ZERO)
+            .with_aim_direction(aim)
+            .with_scheme(partial);
+        let step = hole.act(Action::Stroke(choice)).unwrap();
+        let through_hole = step.stroke.unwrap().playback.launch.unwrap();
+        assert_eq!(
+            at_console, through_hole,
+            "{length}: the hole plays the tape at its planned length: {:?} against {:?}",
+            at_console.velocity, through_hole.velocity
+        );
+        assert!(
+            through_hole.velocity.length() < full_speed,
+            "{length}: {} m/s against the full tape's {full_speed}",
+            through_hole.velocity.length()
+        );
+    }
+}

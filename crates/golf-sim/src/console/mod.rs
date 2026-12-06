@@ -365,11 +365,6 @@ impl Console {
         self.strokes
             .address_exact(club, aim_direction, time_usec, &self.hole);
         let mut choice = StrokeChoice::stock(club, Vec3::ZERO).with_aim_direction(aim_direction);
-        if let ChosenSwing::Scheme(scheme) = &swing {
-            // The scheme judged its tape at its planned swing length, and a power channel it
-            // leaves to the address takes that length.
-            choice.address.swing_length = scheme.tape.spec.swing_length;
-        }
         choice.swing = swing;
         let shown = self.hole.rules().clone();
         let step = self.hole.act(Action::Stroke(choice))?;
