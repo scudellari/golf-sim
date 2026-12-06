@@ -12,8 +12,11 @@ use golf_sim_stroke::{
 };
 use golf_sim_swing::session::SwingView;
 
-use super::stroke_loop::{AddressWorld, StrokeLoop};
 pub use super::watch::PlaybackView;
+use super::{
+    demo::LiveDemo,
+    stroke_loop::{AddressWorld, StrokeLoop},
+};
 use crate::{
     observe::{CardStroke, ShotReport},
     setup::Mode,
@@ -62,6 +65,10 @@ pub struct LoopView {
     pub meter: Option<SwingView>,
     /// On the range, true while every swing is a practice swing.
     pub practising: bool,
+    /// While the range's demo player plays at address, which demo and at what speed: "Demo 2 of
+    /// 7: late release, real speed". Empty at any other time. The playback and the report are
+    /// then the demo's.
+    pub demo_line: String,
     pub hud: HudView,
     /// The shot being played back, and at the hole a holed ball's last frame once the hole is
     /// done.
@@ -224,7 +231,11 @@ impl StrokeLoop {
     pub(crate) fn view(&self, now_usec: i64, held: bool, world: &impl AddressWorld) -> LoopView {
         let address = &self.address;
         let setup = &address.setup;
-        let playback = self.playback(now_usec, held);
+        let demo = self.demo();
+        let playback = match demo {
+            Some(demo) => demo.playback_at(now_usec),
+            None => self.playback(now_usec, held),
+        };
         LoopView {
             phase: self.phase(),
             address: self.address_view(world),
@@ -235,8 +246,12 @@ impl StrokeLoop {
             footprint: setup.address.footprint(setup.club),
             meter: self.meter(now_usec),
             practising: self.practising(),
+            demo_line: demo.map(LiveDemo::line).unwrap_or_default(),
             hud: self.hud(now_usec, world),
-            report: self.report().cloned(),
+            report: demo
+                .and_then(|demo| demo.report_at(now_usec))
+                .or(self.report())
+                .cloned(),
             report_landed: playback.as_ref().is_none_or(|playback| playback.landed),
             report_final: playback.as_ref().is_none_or(|playback| playback.at_rest),
             playback,

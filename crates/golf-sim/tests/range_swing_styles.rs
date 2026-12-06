@@ -165,3 +165,127 @@ fn the_ranges_practice_key_stands_until_it_is_pressed_again() {
         "the swing key plays a ball"
     );
 }
+
+fn demo_key(range: &mut Range, time_usec: i64, key: i64) -> Vec<EventKind> {
+    range
+        .handle(Command::new(time_usec, Input::SwingDemo(key)))
+        .into_iter()
+        .map(|event| event.kind)
+        .collect()
+}
+
+const IDEAL: i64 = 0;
+const NEXT: i64 = 1;
+const SLOW: i64 = 2;
+const STOP: i64 = 3;
+const ONCE: i64 = 4;
+
+/// The range's demo player plays the style's demos at address on a clock of its own: the ideal
+/// first, its ball in flight and then its card, again and again, and never a ball of the
+/// player's. The next key steps through the named misses, the slow key slows the swing up to the
+/// ball, and the stop key ends it.
+#[test]
+fn the_demo_player_plays_the_styles_demos_at_address() {
+    let mut range = range_in("weighted_club");
+    assert!(demo_key(&mut range, 500_000, IDEAL).is_empty());
+    let line = range.view(500_000).stroke.demo_line;
+    assert!(
+        line.starts_with("Demo 1 of ") && line.ends_with(": ideal swing, real speed"),
+        "{line}"
+    );
+    let mut flew = None;
+    let mut carded = None;
+    for n in 1..80 {
+        let t = 500_000 + n * 50_000;
+        range.advance(t);
+        let view = range.view(t);
+        assert_eq!(view.stroke.phase, Phase::Address);
+        if flew.is_none() && view.stroke.playback.is_some() {
+            flew = Some(t);
+        }
+        if carded.is_none() && view.stroke.report.is_some() {
+            carded = Some(t);
+        }
+    }
+    let (flew, carded) = (
+        flew.expect("the ball flies"),
+        carded.expect("the card shows"),
+    );
+    assert!(
+        carded - flew >= 450_000,
+        "the card shows after the ball: {flew} {carded}"
+    );
+    let view = range.view(4_500_000);
+    assert!(
+        view.range.history.is_empty(),
+        "a demo plays no ball of the player's"
+    );
+    // It plays again 3 s after its ball, and its ball flies again.
+    range.advance(flew + 3_100_000);
+    assert!(range.view(flew + 3_100_000).stroke.playback.is_none());
+    range.advance(flew + 3_000_000 + (flew - 500_000) + 100_000);
+    assert!(
+        range
+            .view(flew + 3_000_000 + (flew - 500_000) + 100_000)
+            .stroke
+            .playback
+            .is_some()
+    );
+
+    let t = 10_000_000;
+    demo_key(&mut range, t, NEXT);
+    let line = range.view(t).stroke.demo_line;
+    assert!(
+        line.starts_with("Demo 2 of ") && !line.contains("ideal"),
+        "{line}"
+    );
+    demo_key(&mut range, t, SLOW);
+    assert!(
+        range
+            .view(t)
+            .stroke
+            .demo_line
+            .ends_with("4x slower up to the ball")
+    );
+    demo_key(&mut range, t, STOP);
+    assert!(range.view(t).stroke.demo_line.is_empty());
+}
+
+/// The ideal key stops the ideal while it plays. The once key plays the ideal once, and the swing
+/// key ends a demo.
+#[test]
+fn the_ideal_key_stops_the_ideal_and_the_once_key_plays_it_once() {
+    let mut range = range_in("rolled_chord");
+    demo_key(&mut range, 500_000, IDEAL);
+    assert!(!range.view(500_000).stroke.demo_line.is_empty());
+    demo_key(&mut range, 600_000, IDEAL);
+    assert!(range.view(600_000).stroke.demo_line.is_empty(), "stopped");
+
+    demo_key(&mut range, 700_000, ONCE);
+    assert!(!range.view(700_000).stroke.demo_line.is_empty());
+    range.advance(20_000_000);
+    assert!(
+        range.view(20_000_000).stroke.demo_line.is_empty(),
+        "over once played"
+    );
+
+    demo_key(&mut range, 21_000_000, IDEAL);
+    range.handle(Command::new(21_100_000, Input::SwingPress));
+    let view = range.view(21_100_000);
+    assert_eq!(view.stroke.phase, Phase::Swing);
+    assert!(
+        view.stroke.demo_line.is_empty(),
+        "the swing key ends the demo"
+    );
+}
+
+/// The meter's demos are not ported, so its demo key is refused, as on a hole.
+#[test]
+fn the_meters_demo_key_is_refused() {
+    let mut range = Range::new(RangeSetup::new(Seed(1)), Profile::default());
+    assert_eq!(
+        demo_key(&mut range, 500_000, IDEAL),
+        vec![EventKind::Refused]
+    );
+    assert!(range.view(500_000).stroke.demo_line.is_empty());
+}

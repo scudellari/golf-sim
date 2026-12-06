@@ -12,7 +12,7 @@ use golf_sim_swing::scheme::{
     self, Scheme, SchemeResult, Style,
     forgiveness::Level,
     stamp::Stamp,
-    tape::{Calibration, Pointer, SchemeSpec},
+    tape::{Calibration, Pointer, SchemeSpec, Tape},
 };
 use serde_json::Value;
 
@@ -289,6 +289,37 @@ impl LiveScheme {
     pub fn again(&self, now_usec: i64) -> Self {
         Self::on(&self.setup(), self.spec.clone(), now_usec)
             .expect("a scheme's style plays its next swing")
+    }
+
+    /// The style's demos on this swing's head, the ideal first, at the pace of `last`, the last
+    /// swing of this style that played, when there is one.
+    pub fn demos(&self, last: Option<&Tape>) -> Vec<Tape> {
+        self.scheme
+            .demos(last.filter(|tape| tape.scheme == self.setup.style_id))
+    }
+
+    /// A fresh judge of `tape`, a demo of this swing's style: it plays a shot, as no practice
+    /// swing does.
+    pub fn demo(&self, tape: &Tape) -> Self {
+        let style = self
+            .setup
+            .style()
+            .expect("a scheme's style judges its demos");
+        Self {
+            setup: self.setup.clone(),
+            spec: self.spec.clone(),
+            practice_swings: self.practice_swings,
+            scheme: style.make(&tape.head()),
+            state: State::SteppedIn,
+            practice: false,
+            calibration_at_start: tape.calibration.clone(),
+            judged: None,
+        }
+    }
+
+    /// The tape the swing was judged from, once done.
+    pub fn tape(&self) -> &Tape {
+        self.scheme.tape()
     }
 
     /// The setup the session keeps after this swing: a practice swing's new calibration in it.

@@ -6,6 +6,7 @@
 
 pub mod address;
 pub mod command;
+pub mod demo;
 pub mod hole;
 pub mod round;
 pub(crate) mod stroke_loop;

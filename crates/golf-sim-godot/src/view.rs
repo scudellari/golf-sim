@@ -157,6 +157,8 @@ fn stroke(view: &LoopView) -> VarDictionary {
         "report" => view.report.as_ref().map(serialized),
         "report_landed" => view.report_landed,
         "report_final" => view.report_final,
+        "practising" => view.practising,
+        "demo_line" => view.demo_line.as_str(),
     }
 }
 

@@ -4,21 +4,22 @@
 //! plays it and starts the watch. When the watch ends, the mode says what follows: another
 //! address, or a phase of its own, while the loop idles.
 
-use golf_sim_base::{ClubId, Real, Surface, Vec3};
+use golf_sim_base::{ClubId, Real, Surface, Vec3, trace::NoProbe};
 use golf_sim_conditions::world::World;
-use golf_sim_stroke::played::Played as PlayedSwing;
+use golf_sim_stroke::played::{Played as PlayedSwing, SchemeSwing};
 use golf_sim_stroke::{
     address::{Address, Preset},
     bag,
     results::{Preview, StrokeResult},
     stroke::{self, StrokeInput},
 };
-use golf_sim_swing::{session::SwingView, spec::SwingSpec};
+use golf_sim_swing::{scheme::tape::Tape, session::SwingView, spec::SwingSpec};
 
 use super::{
     Event, EventKind, NOT_STARTED,
     address::{AddressState, Change, Setup, Situation},
     command::{Command, Input},
+    demo::{DemoKey, Flight, LiveDemo},
     same_point,
     swing::LiveSwing,
     swing_styles::{LiveScheme, SwingSetup},
@@ -28,7 +29,10 @@ use super::{
 use crate::{
     hole::PressedStroke,
     observe::{self, ShotReport},
-    records::{hole::StrokeEntry, swing_entry},
+    records::{
+        hole::{StrokeEntry, StrokeFacts},
+        swing_entry,
+    },
     setup::{Mode, PlaySettings, Profile, SLOTS_PER_GROUP, Slot},
 };
 
@@ -205,6 +209,10 @@ pub(crate) struct StrokeLoop {
     coaches: bool,
     /// True while every swing is a practice swing, on the range only.
     practising: bool,
+    /// The demo player at address, on the range only, while it plays.
+    demo: Option<LiveDemo>,
+    /// The tape of the last scheme swing that played, for a demo's ideal at its pace.
+    last_tape: Option<Tape>,
 }
 
 impl StrokeLoop {
@@ -229,6 +237,8 @@ impl StrokeLoop {
             profile,
             coaches: false,
             practising: false,
+            demo: None,
+            last_tape: None,
         }
     }
 
@@ -414,6 +424,7 @@ impl StrokeLoop {
             }
             Input::Practice => {
                 if self.start_scheme(now, world, true) {
+                    self.demo = None;
                     self.practising = self.coaches;
                     events.push(Event::phase(Phase::Swing, now));
                 } else {
@@ -421,8 +432,12 @@ impl StrokeLoop {
                 }
                 Change::None
             }
-            // The range's demo player is not ported: the demo key plays nothing there.
-            Input::SwingDemo(_) => Change::None,
+            Input::SwingDemo(index) => {
+                if !self.ask_demo(*index, now, world) {
+                    events.push(Event::new(EventKind::Refused, now));
+                }
+                Change::None
+            }
             Input::PresetSave(_)
             | Input::PresetUpdate
             | Input::PresetDelete(_)
@@ -441,8 +456,12 @@ impl StrokeLoop {
         match change {
             Change::None => {}
             Change::Range => self.clear_range(),
-            Change::Setup | Change::AimedAt(_) => self.refresh(now, world),
+            Change::Setup | Change::AimedAt(_) => {
+                self.refresh(now, world);
+                self.renew_demo(now, world);
+            }
             Change::Swing => {
+                self.demo = None;
                 // While the practice key stands, the swing key steps into a practice swing too.
                 // The meter takes none, and ends it.
                 self.practising = self.practising && self.start_scheme(now, world, true);
@@ -530,6 +549,78 @@ impl StrokeLoop {
         }
         self.stage = Stage::Swing(Live::Scheme(Box::new(live)));
         true
+    }
+
+    /// The demo keys at address, on the range only: the ideal plays or stops, the next named miss,
+    /// slow motion or real speed, the ideal once, or the demo stops. False where no demo plays:
+    /// on a hole, and for the meter, whose demos are not ported.
+    fn ask_demo(&mut self, index: i64, now: i64, world: &impl AddressWorld) -> bool {
+        let Some(key) = DemoKey::from_index(index).filter(|_| self.coaches) else {
+            return false;
+        };
+        let mut fly = flier(&self.address, world);
+        let started = match (key, self.demo.take()) {
+            (DemoKey::Stop, _) => Ok(None),
+            (DemoKey::Once, _) => self
+                .new_demo(now, world, 0, false, true, &mut fly)
+                .map(Some)
+                .ok_or(()),
+            (_, None) => self
+                .new_demo(
+                    now,
+                    world,
+                    usize::from(key == DemoKey::Next),
+                    key == DemoKey::Slow,
+                    false,
+                    &mut fly,
+                )
+                .map(Some)
+                .ok_or(()),
+            (_, Some(mut demo)) => Ok(demo.ask(key, now, &mut fly).then_some(demo)),
+        };
+        // A demo that cannot start, as the meter's, is refused; one the keys stop is not.
+        let refused = started.is_err();
+        self.demo = started.ok().flatten();
+        !refused
+    }
+
+    /// A demo of the swing the address would start, on tape `k`, from `now`. None for the meter
+    /// and for a putt the style does not play.
+    fn new_demo(
+        &self,
+        now: i64,
+        world: &impl AddressWorld,
+        k: usize,
+        slow: bool,
+        once: bool,
+        fly: &mut impl FnMut(&SchemeSwing) -> Flight,
+    ) -> Option<LiveDemo> {
+        let input = world.input(&self.address);
+        let source = LiveScheme::start(self.profile.swing.as_ref()?, &input.delivery, now)?;
+        Some(LiveDemo::new(
+            source,
+            self.last_tape.as_ref(),
+            now,
+            k,
+            slow,
+            once,
+            fly,
+        ))
+    }
+
+    /// The demo again on the address as it now stands, at the same tape and speed.
+    fn renew_demo(&mut self, now: i64, world: &impl AddressWorld) {
+        if let Some(demo) = self.demo.take() {
+            let mut fly = flier(&self.address, world);
+            self.demo = self.new_demo(now, world, demo.index(), demo.slow(), demo.once(), &mut fly);
+        }
+    }
+
+    /// The demo player, while it plays at address.
+    pub(super) fn demo(&self) -> Option<&LiveDemo> {
+        self.demo
+            .as_ref()
+            .filter(|_| matches!(self.stage, Stage::Address))
     }
 
     /// Changes one play setting of the profile, and says so when it changed.
@@ -646,6 +737,10 @@ impl StrokeLoop {
                     self.preview_ready = true;
                     self.preview_due = self.preview_to(self.preview_target(), world);
                 }
+                if let Some(mut demo) = self.demo.take() {
+                    demo.advance(now_usec, &mut flier(&self.address, world));
+                    self.demo = (!demo.over(now_usec)).then_some(demo);
+                }
                 Step::Still
             }
             Stage::Swing(Live::Meter(live)) => {
@@ -691,6 +786,7 @@ impl StrokeLoop {
                     return self.practise();
                 };
                 let swing = swing_entry::to_dict(&scheme);
+                self.last_tape = Some(scheme.tape.clone());
                 (PlayedSwing::Scheme(Box::new(scheme)), swing)
             }
             _ => return Step::Still,
@@ -884,5 +980,38 @@ impl StrokeLoop {
             slope_along_rad: lie.slope_along_rad,
             slope_across_rad: lie.slope_across_rad,
         }
+    }
+}
+
+/// Flies a demo's swing from the address on its world, and makes its card. Nothing of the
+/// loop changes: a demo is never a stroke.
+fn flier<'a>(
+    address: &'a AddressState,
+    world: &'a impl AddressWorld,
+) -> impl FnMut(&SchemeSwing) -> Flight + 'a {
+    move |swing: &SchemeSwing| {
+        let input = world.input(address);
+        let played = PlayedSwing::Scheme(Box::new(swing.clone()));
+        let result = world.read(address.situation.clock_s, |at_clock| {
+            stroke::play(&input, &played, at_clock, &mut NoProbe)
+        });
+        let setup = &address.setup;
+        let facts = StrokeFacts {
+            attempt: 0,
+            club_id: setup.club,
+            address: setup.address.clone(),
+            slot: setup.slot,
+            shape: i64::from(setup.shape),
+            height: i64::from(setup.height),
+            aim: address.aim(),
+            flagstick_in: address.flagstick_in,
+            played,
+            gust_time_s: 0.0,
+            clock_s: address.situation.clock_s,
+            rest: input.delivery.lie.ball.spot,
+            lie: input.delivery.lie.ball,
+        };
+        let report = observe::shot_report(&facts, &result, address.situation.target);
+        Flight { result, report }
     }
 }
