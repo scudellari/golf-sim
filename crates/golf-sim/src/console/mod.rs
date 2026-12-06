@@ -336,8 +336,8 @@ impl Console {
 
     /// Plays `club` as [`Console::stroke_exact`] does, with a swing a scheme style judged: the
     /// stroke plays its channels with no meter noise, and the record keeps the swing whole, with
-    /// its tape, so the stroke replays. Its gust is timed as `Hole::act` times it: from 0.25 s
-    /// before the tape's start, the step-in.
+    /// its tape, so the stroke replays. The address takes the tape's planned swing length. Its
+    /// gust is timed as `Hole::act` times it: from 0.25 s before the tape's start, the step-in.
     pub fn stroke_scheme(
         &mut self,
         time_usec: i64,

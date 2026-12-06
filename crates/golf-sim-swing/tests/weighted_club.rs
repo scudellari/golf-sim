@@ -189,8 +189,17 @@ fn stamps_after_the_impact_change_no_verdict() {
             swings: weighted_club::PRACTICE,
             ..Calibration::default()
         };
-        let head = style.head(Default::default(), level, calibration, 0);
-        for tape in tapes::demos(&head) {
+        let mut head = style.head(Default::default(), level, calibration, 0);
+        let mut clicked_head = head.clone();
+        clicked_head.options = Dict::new(vec![(
+            weighted_club::CLICK_HINGE.into(),
+            Variant::Bool(true),
+        )]);
+        head.options = Dict::new(vec![]);
+        let demos = tapes::demos(&head);
+        // The clicked hinge, golf-sim's own option, hears a late click as no let-go too.
+        let clicked_demos: Vec<Tape> = tapes::demos(&clicked_head).iter().map(clicked).collect();
+        for tape in demos.into_iter().chain(clicked_demos) {
             let impact = scheme::replay(&tape)
                 .unwrap()
                 .result(&[])

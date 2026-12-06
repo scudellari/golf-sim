@@ -212,13 +212,13 @@ impl GolfSession {
     }
 
     /// Plays `club` from the address at `time_usec` with the scheme swing `tape` judges to, along
-    /// `aim` with the club's stock address, as the core's `Hole::act` plays that choice, and
-    /// starts its playback. `tape` is a swing tape in its record form, `SwingTape.to_dict()`,
+    /// `aim` with the club's stock address at the tape's planned swing length, as the core's
+    /// `Hole::act` plays that choice, and starts its playback. `tape` is a swing tape in its record form, `SwingTape.to_dict()`,
     /// stamped in the session's clock. The core judges the tape, and the stroke plays its
     /// channels with no meter noise. `guide` is null, or whether the guide was drawn. The record
-    /// keeps the swing and its tape, so it replays. A tape that does not judge to a shot, a putt,
-    /// a club the core does not know, or a call away from an address or on the range gives one
-    /// `Refused` event that says why.
+    /// keeps the swing and its tape, so it replays. A tape that does not judge to a shot, a club
+    /// the core does not know, or a call away from an address or on the range gives one `Refused`
+    /// event that says why.
     #[func]
     fn stroke_scheme(
         &mut self,
