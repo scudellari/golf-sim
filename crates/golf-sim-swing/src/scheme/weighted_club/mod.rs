@@ -42,7 +42,7 @@ use super::{
 };
 
 pub const ID: &str = "weighted_club";
-pub const JUDGE_VERSION: &str = "weighted_club/3";
+pub const JUDGE_VERSION: &str = "weighted_club/4";
 pub const HOLD_LANE: i64 = 0;
 /// The mouse button the reference reads itself, beside the hold lane.
 pub const LEFT_BUTTON: i64 = 1;
@@ -1256,9 +1256,15 @@ impl Scheme for WeightedClub {
         &mut self.tape
     }
 
+    /// A stamp after the impact moves only the clock: the swing is judged on what came before the
+    /// ball, however late the host feeds the rest.
     fn on_stamp(&mut self, stamp: Stamp) {
         let t = stamp.usec - self.start;
         self.p.step_to(t);
+        if self.p.impact.is_some_and(|impact| t > impact.usec) {
+            self.advance(stamp.usec);
+            return;
+        }
         match stamp.input {
             Input::Motion(raw) => {
                 let raw = Vector2::new(raw.x, raw.y);

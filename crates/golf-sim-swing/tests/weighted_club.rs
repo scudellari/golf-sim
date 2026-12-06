@@ -177,3 +177,46 @@ fn the_hold_lane_plays_as_the_left_button() {
     assert_ne!(lane.stamps, held.stamps);
     assert_eq!(bits(&lane), bits(&held));
 }
+
+/// A host that feeds stamps from after the impact changes nothing the judge says: each demo tape on
+/// every level judges to the same channels and checkpoints with pointer motion and button edges
+/// added after its impact.
+#[test]
+fn stamps_after_the_impact_change_no_verdict() {
+    for level in Level::ALL {
+        let style = scheme::find(weighted_club::ID).unwrap();
+        let calibration = Calibration {
+            swings: weighted_club::PRACTICE,
+            ..Calibration::default()
+        };
+        let head = style.head(Default::default(), level, calibration, 0);
+        for tape in tapes::demos(&head) {
+            let impact = scheme::replay(&tape)
+                .unwrap()
+                .result(&[])
+                .unwrap()
+                .impact_usec;
+            let mut fed = tape.clone();
+            for k in 0..60_i64 {
+                let at = impact + 1 + k * 7_000;
+                let raw = golf_sim_base::Vec2::new(
+                    if k % 2 == 0 { 300.0 } else { -250.0 },
+                    if k % 3 == 0 { -180.0 } else { 120.0 },
+                );
+                fed.stamps.push(Stamp::new(at, Input::Motion(raw)));
+                if k % 10 == 5 {
+                    fed.stamps.push(Stamp::new(
+                        at,
+                        if k % 20 == 5 {
+                            Input::ButtonDown(weighted_club::LEFT_BUTTON)
+                        } else {
+                            Input::ButtonUp(weighted_club::LEFT_BUTTON)
+                        },
+                    ));
+                }
+            }
+            fed.stamps.sort_by_key(|stamp| stamp.usec);
+            assert_eq!(bits(&fed), bits(&tape), "{} on {level:?}", tape.note);
+        }
+    }
+}
