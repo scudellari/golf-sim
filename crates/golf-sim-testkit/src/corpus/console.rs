@@ -6,6 +6,8 @@
 //! hole's numbers and card, the playback, the last stroke's report, and at a ruling the cursor,
 //! the relief menu and the drop being placed. At address and in the
 //! swing it is also the setup, the aim, the stance, the caddie's plan on its way and the meter.
+//! Every view also gives the swing style's panel, the range's timing cue and what the router
+//! sends, and a timed swing's event its gaps.
 //! Each stroke and each drop continues from the rest the reference's next address shows (ADR
 //! 0009), so a stroke's or a drop's small drift does not move the next address.
 
@@ -16,7 +18,7 @@ use golf_sim::{
         Console, Event, EventKind, PreviewJob, StrokeJob,
         command::Command,
         round::RoundConsole,
-        view::{ConsoleView, HudView, LoopView, Phase, ReliefView, RoundView},
+        view::{ConsoleView, HudView, LoopView, Phase, ReliefView, RoundView, SwingListen},
         watch::PlaybackView,
     },
     hole::{Hole, prompt::ActionRefusal},
@@ -28,7 +30,13 @@ use golf_sim_base::{
     Real, Vec3,
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
-use golf_sim_swing::{scheme::panel::Panel, session::SwingView};
+use golf_sim_swing::{
+    scheme::{
+        cue::{Cue, Step as CueStep, TimingReading},
+        panel::Panel,
+    },
+    session::SwingView,
+};
 
 use super::{
     FixtureRun, Result,
@@ -316,8 +324,8 @@ pub(super) fn play(console: &mut impl Played, input: &Dict, output: &Dict) -> Re
                     };
                 reference.push(("meter", reference_meter(result, &path)?));
                 ours.push(("meter", meter_value(view.stroke.meter.as_ref())));
-                reference.push(("swing_panel", reference_panel(result, &path)?));
-                ours.push(("swing_panel", panel_value(view.stroke.swing_panel.as_ref())));
+                reference.extend(reference_swing(result, &path)?);
+                ours.extend(swing_value(&view.stroke));
                 (
                     Variant::Dict(object_dict(reference)),
                     Variant::Dict(object_dict(ours)),
@@ -525,6 +533,7 @@ pub(super) fn reference_events(result: &Variant, path: &str) -> Result<Variant> 
                 ),
                 ("phase", Variant::Int(integer(event, "phase")?.into())),
                 ("report", report),
+                ("timing", reference_timing(event, path)?),
             ]))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -544,6 +553,7 @@ pub(super) fn events_value(events: &[Event]) -> Variant {
                         "report",
                         event.report.as_ref().map_or(Variant::Nil, report_value),
                     ),
+                    ("timing", timing_value(event.timing.as_ref())),
                 ])
             })
             .collect(),
@@ -718,6 +728,199 @@ pub(super) fn address_value(view: &LoopView, planning: bool) -> Vec<(&'static st
     fields.push(("height", i64::from(address.height).into()));
     fields.push(("slot", address.slot.into()));
     fields
+}
+
+/// What a view shows of the swing in hand beyond the meter: the style's panel, the range's
+/// timing cue and what the router sends.
+pub(super) fn reference_swing(view: &Dict, path: &str) -> Result<[(&'static str, Variant); 3]> {
+    Ok([
+        ("swing_panel", reference_panel(view, path)?),
+        ("swing_cue", reference_cue(view, path)?),
+        ("swing_listen", reference_listen(view, path)?),
+    ])
+}
+
+/// The fields of `reference_swing`, in its order.
+pub(super) fn swing_value(view: &LoopView) -> [(&'static str, Variant); 3] {
+    [
+        ("swing_panel", panel_value(view.swing_panel.as_ref())),
+        ("swing_cue", cue_value(view.swing_cue.as_ref())),
+        ("swing_listen", listen_value(&view.swing_listen)),
+    ]
+}
+
+/// The timing cue as a trace records it: the reference drops each step's name.
+fn reference_cue(view: &Dict, path: &str) -> Result<Variant> {
+    let Some(Variant::Dict(cue)) = view.get("swing_cue") else {
+        return Ok(Variant::Nil);
+    };
+    let path = format!("{path}.swing_cue");
+    let steps = |key: &str| -> Result<Variant> {
+        let Some(Variant::Array(steps)) = cue.get(key) else {
+            return Err(format!("{path}.{key}: expected array").into());
+        };
+        let steps = steps
+            .items
+            .iter()
+            .map(|step| {
+                let step = step
+                    .as_dict()
+                    .ok_or_else(|| format!("{path}.{key}: expected dictionaries"))?;
+                Ok(object([
+                    ("lane", integer(step, "lane")?.into()),
+                    (
+                        "edge_up",
+                        step.get("edge_up").cloned().unwrap_or(Variant::Nil),
+                    ),
+                    (
+                        "checkpoint_id",
+                        step.get("checkpoint_id").cloned().unwrap_or(Variant::Nil),
+                    ),
+                    ("after_usec", integer(step, "after_usec")?.into()),
+                    ("heard_usec", integer(step, "heard_usec")?.into()),
+                ]))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Variant::Array(Array::new(steps)))
+    };
+    Ok(object([
+        ("known_usec", integer(cue, "known_usec")?.into()),
+        ("beat_usec", integer(cue, "beat_usec")?.into()),
+        ("wind", steps("wind")?),
+        ("steps", steps("steps")?),
+        ("rhythm", cue.get("rhythm").cloned().unwrap_or(Variant::Nil)),
+    ]))
+}
+
+/// The fields of `reference_cue`, in its order.
+fn cue_value(cue: Option<&Cue>) -> Variant {
+    let Some(cue) = cue else {
+        return Variant::Nil;
+    };
+    let steps = |steps: &[CueStep]| {
+        Variant::Array(Array::new(
+            steps
+                .iter()
+                .map(|step| {
+                    object([
+                        ("lane", step.lane.into()),
+                        ("edge_up", Variant::Bool(step.edge_up)),
+                        ("checkpoint_id", step.checkpoint_id.into()),
+                        ("after_usec", step.after_usec.into()),
+                        ("heard_usec", step.heard_usec.into()),
+                    ])
+                })
+                .collect(),
+        ))
+    };
+    object([
+        ("known_usec", cue.known_usec.into()),
+        ("beat_usec", cue.beat_usec.into()),
+        ("wind", steps(&cue.wind)),
+        ("steps", steps(&cue.steps)),
+        ("rhythm", Variant::Bool(cue.rhythm)),
+    ])
+}
+
+/// What the router sends while the swing is in hand, as a trace records it, its lanes and buttons
+/// as plain lists.
+fn reference_listen(view: &Dict, path: &str) -> Result<Variant> {
+    let Some(Variant::Dict(listen)) = view.get("swing_listen") else {
+        return Err(format!("{path}.swing_listen: expected dictionary").into());
+    };
+    let path = format!("{path}.swing_listen");
+    let lanes: Vec<Variant> = match listen.get("lanes") {
+        Some(Variant::PackedStringArray(lanes)) => {
+            lanes.iter().map(|lane| lane.as_str().into()).collect()
+        }
+        Some(Variant::Array(lanes)) => lanes.items.clone(),
+        _ => return Err(format!("{path}.lanes: expected strings").into()),
+    };
+    let buttons: Vec<Variant> = match listen.get("buttons") {
+        Some(Variant::PackedInt32Array(buttons)) => {
+            buttons.iter().map(|&b| i64::from(b).into()).collect()
+        }
+        Some(Variant::PackedInt64Array(buttons)) => buttons.iter().map(|&b| b.into()).collect(),
+        Some(Variant::Array(buttons)) => buttons.items.clone(),
+        _ => return Err(format!("{path}.buttons: expected integers").into()),
+    };
+    let flag = |key: &str| listen.get(key).cloned().unwrap_or(Variant::Nil);
+    Ok(object([
+        ("stamps", flag("stamps")),
+        ("lanes", Variant::Array(Array::new(lanes))),
+        ("buttons", Variant::Array(Array::new(buttons))),
+        ("pointer", flag("pointer")),
+        ("capture", flag("capture")),
+    ]))
+}
+
+/// The fields of `reference_listen`, in its order.
+fn listen_value(listen: &SwingListen) -> Variant {
+    object([
+        ("stamps", Variant::Bool(listen.stamps)),
+        (
+            "lanes",
+            Variant::Array(Array::new(
+                listen.lanes.iter().map(|&lane| lane.into()).collect(),
+            )),
+        ),
+        (
+            "buttons",
+            Variant::Array(Array::new(
+                listen.buttons.iter().map(|&b| b.into()).collect(),
+            )),
+        ),
+        ("pointer", Variant::Bool(listen.pointer)),
+        ("capture", Variant::Bool(listen.capture)),
+    ])
+}
+
+/// A TIMED event's reading, as a trace records it: the reference drops each gap's name.
+fn reference_timing(event: &Dict, path: &str) -> Result<Variant> {
+    let Some(Variant::Dict(timing)) = event.get("timing") else {
+        return Ok(Variant::Nil);
+    };
+    let path = format!("{path}.timing");
+    let Some(Variant::Array(gaps)) = timing.get("gaps") else {
+        return Err(format!("{path}.gaps: expected array").into());
+    };
+    let gaps = gaps
+        .items
+        .iter()
+        .map(|gap| {
+            let gap = gap
+                .as_dict()
+                .ok_or_else(|| format!("{path}.gaps: expected dictionaries"))?;
+            Ok(object([
+                ("measured_ms", real(gap, "measured_ms", &path)?.into()),
+                ("target_ms", real(gap, "target_ms", &path)?.into()),
+            ]))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(object([
+        ("swing_usec", integer(timing, "swing_usec")?.into()),
+        ("gaps", Variant::Array(Array::new(gaps))),
+    ]))
+}
+
+fn timing_value(timing: Option<&TimingReading>) -> Variant {
+    let Some(timing) = timing else {
+        return Variant::Nil;
+    };
+    let gaps = timing
+        .gaps
+        .iter()
+        .map(|gap| {
+            object([
+                ("measured_ms", gap.measured_ms.into()),
+                ("target_ms", gap.target_ms.into()),
+            ])
+        })
+        .collect();
+    object([
+        ("swing_usec", timing.swing_usec.into()),
+        ("gaps", Variant::Array(Array::new(gaps))),
+    ])
 }
 
 /// A swing style's panel as a trace records it: the reference drops its text, the hint, the note

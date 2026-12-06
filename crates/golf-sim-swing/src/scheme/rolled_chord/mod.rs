@@ -27,6 +27,7 @@ use super::{
     Judged, PartialFrom, Placement, Scheme, Style,
     channels::Channels,
     checkpoint::Window,
+    cue::{Cue, Step},
     forgiveness::{Forgiveness, Level},
     maxf,
     panel::{Lane, Panel, Target},
@@ -502,6 +503,66 @@ impl Scheme for RolledChord {
             });
         }
         panel
+    }
+
+    fn cues(&self) -> bool {
+        true
+    }
+
+    /// Once the wind is in, its presses as they came, then each lift in roll order, due its gap
+    /// target after the lift before it. The count-in beats at the whole roll's target. The last
+    /// press of the wind fixes the targets.
+    fn cue_at(&self, usec: i64) -> Option<Cue> {
+        let slots = self.slots();
+        let mut last_press = -1;
+        for &k in slots {
+            if self.press[k] < 0 || self.press[k] > usec {
+                return None;
+            }
+            last_press = last_press.max(self.press[k]);
+        }
+        let gap = self.target_gap(self.wind_ms_so_far());
+        let ids = judge::gap_ids(self.two_key);
+        let mut pressed: Vec<usize> = (0..slots.len()).collect();
+        // The reference sorts these few presses with an insertion sort, which keeps ties in order.
+        pressed.sort_by_key(|&n| self.press[slots[n]]);
+        let wind = pressed
+            .into_iter()
+            .map(|n| Step {
+                lane: n as i64,
+                name: r::NAMES[slots[n]],
+                edge_up: false,
+                heard_usec: self.press[slots[n]],
+                ..Step::default()
+            })
+            .collect();
+        let steps = slots
+            .iter()
+            .enumerate()
+            .map(|(n, &k)| Step {
+                lane: n as i64,
+                name: r::NAMES[k],
+                checkpoint_id: if n > 0 { ids[n - 1] } else { "" },
+                after_usec: if n > 0 {
+                    usec_of(if self.two_key { 3.0 } else { 1.0 } * gap)
+                } else {
+                    0
+                },
+                heard_usec: if self.lift[k] >= 0 && self.lift[k] <= usec {
+                    self.lift[k]
+                } else {
+                    -1
+                },
+                ..Step::default()
+            })
+            .collect();
+        Some(Cue {
+            known_usec: last_press,
+            beat_usec: usec_of(3.0 * gap),
+            wind,
+            steps,
+            rhythm: false,
+        })
     }
 
     /// Each lift's window: its target after the lift before it, the band either side. The roll's

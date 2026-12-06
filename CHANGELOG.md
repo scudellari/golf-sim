@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The range's timing cue.** A scheme says when its timed inputs are due as a `scheme::cue::Cue`: the wind's presses as they came, the count-in's beat, and each timed input with its target gap after the one before it and when it was heard. Rolled Chord has one, and Weighted Club none. On the range `LoopView::swing_cue` carries the swing's cue from the swing key through the watch, a practice swing's while the next swing stands stepped in until its wind is in, and at address the rhythm of the listen key (`Input::SwingListen`): the style's ideal at the pace of the last swing, from 0.4 s after the key, gone 0.8 s after its last input. A judged swing or practice swing gives a `Timed` event, before its impact, whose `timing` holds each timed gap against its target, and the card's `ShotReport::timing_text` reads them. A hole has none of it. `LoopView::swing_listen` says what the host's router sends while a swing is in hand: a scheme's lanes, buttons and pointer, or the meter's reticle. The binding carries the cue, the listen and the event's reading, and the trace checks compare them without their text. The play protocol is 5. Its transcripts change only in the protocol field and the empty `timing_text` of each report.
+
 ## 0.15.0 (2026-12-06)
 
 A ball on the green sits on the ground in the views, and the rolling-stop proof replays the reference's own roll.

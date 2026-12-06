@@ -548,6 +548,12 @@ impl LoopMode for Range {
             Step::Still => Vec::new(),
             Step::Calibrated(time_usec) => vec![Event::new(EventKind::Calibrated, time_usec)],
             Step::Play(job) => self.finish_stroke(*job),
+            Step::Timed(reading, step) => {
+                let mut events = vec![Event::timed(*reading)];
+                let Ok(more) = self.after(*step);
+                events.extend(more);
+                events
+            }
             Step::Watched(time_usec) => {
                 self.attempt += 1;
                 self.begin(time_usec, false)

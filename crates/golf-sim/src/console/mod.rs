@@ -25,6 +25,7 @@ use golf_sim_conditions::{
 use golf_sim_stroke::{
     bag, caddie, played::SchemeSwing, results::StrokeResult, stroke::StrokeInput,
 };
+use golf_sim_swing::scheme::cue::TimingReading;
 
 pub use self::stroke_loop::StrokeJob;
 use self::{
@@ -59,6 +60,9 @@ pub enum EventKind {
     Left,
     Calibrated,
     Refused,
+    /// On the range, a swing or a practice swing of a style with a timing cue was judged. `timing`
+    /// holds its timed gaps against their targets.
+    Timed,
 }
 
 /// Something that happened at a stamp. A phase change names the new phase; every other event
@@ -69,6 +73,8 @@ pub struct Event {
     pub time_usec: i64,
     pub phase: Phase,
     pub report: Option<observe::ShotReport>,
+    /// On `Timed`, the swing's timed gaps.
+    pub timing: Option<TimingReading>,
 }
 
 impl Event {
@@ -78,7 +84,14 @@ impl Event {
             time_usec,
             phase: Phase::Address,
             report: None,
+            timing: None,
         }
+    }
+
+    pub(crate) fn timed(reading: TimingReading) -> Self {
+        let mut event = Self::new(EventKind::Timed, reading.swing_usec);
+        event.timing = Some(reading);
+        event
     }
 
     pub(crate) fn phase(phase: Phase, time_usec: i64) -> Self {
@@ -724,6 +737,11 @@ impl LoopMode for Console {
             Step::Still => Ok(Vec::new()),
             Step::Calibrated(time_usec) => Ok(vec![Event::new(EventKind::Calibrated, time_usec)]),
             Step::Play(job) => self.finish_stroke(*job),
+            Step::Timed(reading, step) => {
+                let mut events = vec![Event::timed(*reading)];
+                events.extend(self.after(*step)?);
+                Ok(events)
+            }
             Step::Watched(time_usec) => {
                 self.shown = None;
                 Ok(self.begin(time_usec, false))

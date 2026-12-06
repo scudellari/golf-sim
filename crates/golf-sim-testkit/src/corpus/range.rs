@@ -28,9 +28,9 @@ use super::{
     Result,
     console::{
         address_value, dict, events_value, hud_value, integer, meter_value, object, object_dict,
-        panel_value, phase_of, playback_value, reference_address, reference_events, reference_hud,
-        reference_meter, reference_panel, reference_playback, reference_report, report_value, step,
-        vec2, vec3, wide,
+        phase_of, playback_value, reference_address, reference_events, reference_hud,
+        reference_meter, reference_playback, reference_report, reference_swing, report_value, step,
+        swing_value, vec2, vec3, wide,
     },
     projection::{Pair, Projected, compared, rows},
 };
@@ -173,8 +173,8 @@ fn run_case(case: &Dict) -> Result<Pair> {
                 }
                 reference.push(("meter", reference_meter(result, &path)?));
                 ours.push(("meter", meter_value(stroke.meter.as_ref())));
-                reference.push(("swing_panel", reference_panel(result, &path)?));
-                ours.push(("swing_panel", panel_value(stroke.swing_panel.as_ref())));
+                reference.extend(reference_swing(result, &path)?);
+                ours.extend(swing_value(stroke));
                 reference.push(("range", reference_range(dict(result, "range_view")?)?));
                 ours.push(("range", range_value(&view.range)));
                 (

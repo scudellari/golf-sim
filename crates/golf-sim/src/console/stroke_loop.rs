@@ -14,7 +14,11 @@ use golf_sim_stroke::{
     stroke::{self, StrokeInput},
 };
 use golf_sim_swing::{
-    scheme::{panel::Panel, tape::Tape},
+    scheme::{
+        cue::{Cue, TimingReading},
+        panel::Panel,
+        tape::Tape,
+    },
     session::SwingView,
 };
 
@@ -26,7 +30,7 @@ use super::{
     same_point,
     swing::LiveSwing,
     swing_styles::{LiveScheme, SwingSetup},
-    view::{AddressView, Phase},
+    view::{AddressView, Phase, SwingListen},
     watch::{PlaybackView, REST_HOLD_S, Watch},
 };
 use crate::{
@@ -127,6 +131,11 @@ impl StrokeJob {
     }
 }
 
+/// The listen key's rhythm starts this long after the key, and stays this long after its last
+/// input.
+const LISTEN_LEAD_USEC: i64 = 400_000;
+const RHYTHM_TAIL_USEC: i64 = 800_000;
+
 /// A phase a mode shows over the idle loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pause {
@@ -165,6 +174,19 @@ pub(crate) enum Step {
     /// A practice swing changed its style's calibration at this stamp: the profile's swing setup
     /// holds it.
     Calibrated(i64),
+    /// On the range, a swing of a style with a timing cue was judged, with this reading, and then
+    /// the step it took.
+    Timed(Box<TimingReading>, Box<Step>),
+}
+
+impl Step {
+    /// `step`, after a swing judged with `reading`.
+    fn timed(reading: Option<TimingReading>, step: Self) -> Self {
+        match reading {
+            Some(reading) => Self::Timed(Box::new(reading), Box::new(step)),
+            None => step,
+        }
+    }
 }
 
 /// The stock carry of a club and setup. It reads nothing of the world, so it changes only with
@@ -217,6 +239,11 @@ pub(crate) struct StrokeLoop {
     demo: Option<LiveDemo>,
     /// The tape of the last scheme swing that played, for a demo's ideal at its pace.
     last_tape: Option<Tape>,
+    /// The tape of the last scheme swing that finished, practice or not, for the listen key's
+    /// rhythm at the player's pace. None after a meter swing.
+    last_done: Option<Tape>,
+    /// On the range, the rhythm the listen key plays at address, until it has played.
+    rhythm: Option<Cue>,
 }
 
 impl StrokeLoop {
@@ -243,6 +270,8 @@ impl StrokeLoop {
             practising: false,
             demo: None,
             last_tape: None,
+            last_done: None,
+            rhythm: None,
         }
     }
 
@@ -431,6 +460,7 @@ impl StrokeLoop {
             Input::Practice => {
                 if self.start_scheme(now, world, true) {
                     self.demo = None;
+                    self.rhythm = None;
                     self.practising = self.coaches;
                     events.push(Event::phase(Phase::Swing, now));
                 } else {
@@ -440,6 +470,22 @@ impl StrokeLoop {
             }
             Input::SwingDemo(index) => {
                 self.ask_demo(*index, now, world);
+                Change::None
+            }
+            // A style with no cue plays none. The reference's HUD says so, and the console has no
+            // HUD line for it.
+            Input::SwingListen => {
+                if self.coaches {
+                    let input = world.input(&self.address);
+                    self.rhythm = self
+                        .profile
+                        .swing
+                        .as_ref()
+                        .and_then(|setup| LiveScheme::start(setup, &input.delivery, now))
+                        .and_then(|live| {
+                            live.rhythm(now + LISTEN_LEAD_USEC, self.last_done.as_ref())
+                        });
+                }
                 Change::None
             }
             Input::PresetSave(_)
@@ -463,6 +509,7 @@ impl StrokeLoop {
             Change::Setup | Change::AimedAt(_) => self.refresh(now, world),
             Change::Swing => {
                 self.demo = None;
+                self.rhythm = None;
                 // While the practice key stands, the swing key steps into a practice swing too.
                 // The meter takes none, and ends it.
                 self.practising = self.practising && self.start_scheme(now, world, true);
@@ -748,6 +795,13 @@ impl StrokeLoop {
                     demo.advance(now_usec, &mut flier(&self.address, world));
                     self.demo = (!demo.over(now_usec)).then_some(demo);
                 }
+                if self
+                    .rhythm
+                    .as_ref()
+                    .is_some_and(|rhythm| now_usec > rhythm.end_usec() + RHYTHM_TAIL_USEC)
+                {
+                    self.rhythm = None;
+                }
                 Step::Still
             }
             Stage::Swing(Live::Meter(live)) => {
@@ -778,22 +832,26 @@ impl StrokeLoop {
     /// Commits the swing in hand once the meter has judged it. Its stroke waits for
     /// `take_stroke` when strokes are deferred, and is handed out to play now otherwise.
     fn finish_swing(&mut self) -> Step {
+        let mut timed = None;
         let (played, swing) = match &self.stage {
             Stage::Swing(Live::Meter(live)) => {
                 let Some(execution) = live.played() else {
                     return Step::Still;
                 };
-                // The next demo's ideal follows the last swing that played, and a meter swing
-                // has no pace a scheme reads.
+                // The next demo's ideal and the listen key's rhythm follow the last swing, and a
+                // meter swing has no pace a scheme reads.
                 self.last_tape = None;
+                self.last_done = None;
                 (
                     PlayedSwing::Meter(execution),
                     StrokeEntry::pressed_swing(live.presses().iter().copied(), live.forgiveness()),
                 )
             }
             Stage::Swing(Live::Scheme(live)) if live.done() => {
+                self.last_done = live.judged_tape().cloned();
+                timed = live.timing().filter(|_| self.coaches);
                 let Some(scheme) = live.played() else {
-                    return self.practise();
+                    return Step::timed(timed, self.practise());
                 };
                 let swing = swing_entry::to_dict(&scheme);
                 self.last_tape = Some(scheme.tape.clone());
@@ -822,9 +880,9 @@ impl StrokeLoop {
         }
         if self.defers_strokes {
             self.stroke = Some(job);
-            return Step::Still;
+            return Step::timed(timed, Step::Still);
         }
-        Step::Play(Box::new(job))
+        Step::timed(timed, Step::Play(Box::new(job)))
     }
 
     /// A practice swing played no shot: the next swing steps in at its impact, with the
@@ -872,10 +930,24 @@ impl StrokeLoop {
     /// Starts the playback of the stroke its mode has just played, with its report. After the
     /// apex the flight plays at the profile's pace as it stands now. The swing must have been
     /// committed.
-    pub fn watch(&mut self, result: StrokeResult, impact: i64, report: ShotReport) -> Vec<Event> {
+    pub fn watch(
+        &mut self,
+        result: StrokeResult,
+        impact: i64,
+        mut report: ShotReport,
+    ) -> Vec<Event> {
         let Stage::Commit(swing) = std::mem::replace(&mut self.stage, Stage::Address) else {
             panic!("a mode watches only a committed stroke");
         };
+        // The range's card reads the swing's timed gaps.
+        if let Live::Scheme(live) = &swing
+            && self.coaches
+        {
+            report.timing_text = live
+                .timing()
+                .map(|timing| timing.line())
+                .unwrap_or_default();
+        }
         self.start_watch(Some(swing), result, impact, report)
     }
 
@@ -970,6 +1042,31 @@ impl StrokeLoop {
             Stage::Watch(Some(Live::Scheme(live))) if self.coaches => Some(live.panel_at(now_usec)),
             Stage::Watch(Some(Live::Meter(live))) if self.coaches => live.shot_panel(),
             _ => None,
+        }
+    }
+
+    /// On the range, when the swing's timed inputs should happen, from the swing key until the
+    /// watch of its stroke ends, and at address the listen key's rhythm. The meter has none.
+    pub(super) fn swing_cue(&self, now_usec: i64) -> Option<Cue> {
+        match &self.stage {
+            Stage::Address => self.rhythm.clone(),
+            Stage::Swing(Live::Scheme(live))
+            | Stage::Commit(Live::Scheme(live))
+            | Stage::Watch(Some(Live::Scheme(live)))
+                if self.coaches =>
+            {
+                live.cue_at(now_usec)
+            }
+            _ => None,
+        }
+    }
+
+    /// What the router sends while the swing is in hand, and nothing else at any other time.
+    pub(super) fn swing_listen(&self) -> SwingListen {
+        match &self.stage {
+            Stage::Swing(Live::Meter(live)) => live.listen(),
+            Stage::Swing(Live::Scheme(live)) => live.listen(),
+            _ => SwingListen::default(),
         }
     }
 

@@ -43,10 +43,11 @@ pub enum Kind {
     Practice,
     SwingDemo,
     SwingReplay,
+    SwingListen,
 }
 
 impl Kind {
-    const ALL: [Self; 34] = [
+    const ALL: [Self; 35] = [
         Self::Club,
         Self::ClubStep,
         Self::IntentStep,
@@ -81,6 +82,7 @@ impl Kind {
         Self::Practice,
         Self::SwingDemo,
         Self::SwingReplay,
+        Self::SwingListen,
     ];
 }
 
@@ -177,6 +179,8 @@ pub enum Input {
     Practice,
     /// The demo key, by the reference's `Command.Demo`.
     SwingDemo(i64),
+    /// The listen key: on the range, the style's rhythm made on every moment, to listen to.
+    SwingListen,
     Other(Kind),
 }
 
@@ -299,6 +303,7 @@ impl Command {
             Kind::StepOut => Input::StepOut,
             Kind::Practice => Input::Practice,
             Kind::SwingDemo => Input::SwingDemo(int("index")?),
+            Kind::SwingListen => Input::SwingListen,
             other => Input::Other(other),
         };
         Ok(Self::new(int("time_usec")?, input))

@@ -13,7 +13,10 @@ use golf_sim_swing::{
     spec::{StrikeMode, SwingSpec},
 };
 
-use super::command::{Command, Input};
+use super::{
+    command::{Command, Input},
+    view::SwingListen,
+};
 use crate::records::hole::SwingPress;
 
 /// The meter's style id, which its demo tapes carry.
@@ -196,6 +199,15 @@ impl LiveSwing {
         let mut view = self.session.view_at(now_usec);
         view.club_speed_mps = self.delivery.expected_speed_mps(view.meter);
         view
+    }
+
+    /// What the router sends while the meter is in hand: the press and the steer, and the mouse
+    /// held for a steered reticle.
+    pub fn listen(&self) -> SwingListen {
+        SwingListen {
+            capture: self.session.view_at(0).has_reticle,
+            ..SwingListen::default()
+        }
     }
 
     /// The finished swing's ring against its window, for the range's timeline: one lane, pressed

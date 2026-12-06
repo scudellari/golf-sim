@@ -10,7 +10,10 @@ use golf_sim_stroke::{
     caddie::{self, CaddieRead, Term},
     results::Preview,
 };
-use golf_sim_swing::{scheme::panel::Panel, session::SwingView};
+use golf_sim_swing::{
+    scheme::{cue::Cue, panel::Panel},
+    session::SwingView,
+};
 
 pub use super::watch::PlaybackView;
 use super::{
@@ -70,6 +73,12 @@ pub struct LoopView {
     /// A swing style's panel, from address through the swing, and on the range the finished
     /// swing's timing through the watch. None for the meter until the range's watch.
     pub swing_panel: Option<Panel>,
+    /// On the range, when the swing's timed inputs should happen, for the timing cue, or at address
+    /// the rhythm the listen key plays. None elsewhere.
+    pub swing_cue: Option<Cue>,
+    /// What the router sends while the swing is in hand. Its `capture` holds the mouse: the
+    /// meter's steered reticle, or a style that reads the pointer.
+    pub swing_listen: SwingListen,
     /// On the range, true while every swing is a practice swing.
     pub practising: bool,
     /// While the range's demo player plays at address, which demo and at what speed: "Demo 2 of
@@ -86,6 +95,22 @@ pub struct LoopView {
     /// all of it at rest.
     pub report_landed: bool,
     pub report_final: bool,
+}
+
+/// What the host's router must send while a swing is in hand. With `stamps` off it sends the
+/// swing press and the steer. With `stamps` on, the swing's own input goes as swing input: the
+/// edges of each key bound to a lane the swing reads, the mouse buttons it reads, and the pointer's
+/// raw motion when it reads the pointer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SwingListen {
+    pub stamps: bool,
+    /// The swing's key lanes by name, in its order: a key edge is sent as its lane's index here.
+    pub lanes: Vec<&'static str>,
+    pub buttons: Vec<i64>,
+    /// True sends the pointer's raw motion.
+    pub pointer: bool,
+    /// True captures the mouse: the meter's steered reticle, or a scheme that reads the pointer.
+    pub capture: bool,
 }
 
 /// The hole's view: the stroke loop's, the caddie's plan on its way, and the hole's numbers. In
@@ -259,6 +284,8 @@ impl StrokeLoop {
                 Some(demo) => demo.panel_at(now_usec),
                 None => self.swing_panel(now_usec, world),
             },
+            swing_cue: self.swing_cue(now_usec),
+            swing_listen: self.swing_listen(),
             practising: self.practising(),
             demo_line: demo.map(LiveDemo::line).unwrap_or_default(),
             hud: self.hud(now_usec, world),

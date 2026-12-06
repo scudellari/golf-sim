@@ -10,6 +10,7 @@ use golf_sim_base::{
 use golf_sim_stroke::{channels, delivery::DeliveryInput, played::SchemeSwing};
 use golf_sim_swing::scheme::{
     self, Scheme, SchemeResult, Style,
+    cue::{Cue, TimingReading},
     forgiveness::Level,
     panel::Panel,
     stamp::Stamp,
@@ -17,7 +18,10 @@ use golf_sim_swing::scheme::{
 };
 use serde_json::Value;
 
-use super::command::{Command, Input};
+use super::{
+    command::{Command, Input},
+    view::SwingListen,
+};
 use crate::setup::Mode;
 
 const FORMAT: &str = "swing-setup/1";
@@ -390,6 +394,69 @@ impl LiveScheme {
         };
         next.before = self.practice.then_some(self.scheme);
         next
+    }
+
+    /// The moments the swing's timed inputs should happen, for the range's timing cue. A demo is
+    /// no swing of the player's, so it has none. Stepped in after a practice swing, the cue is that
+    /// swing's until this one's wind is in, so a target due after the practice swing ended still
+    /// sounds.
+    pub fn cue_at(&self, now_usec: i64) -> Option<Cue> {
+        if self.demo {
+            return None;
+        }
+        self.scheme
+            .cue_at(now_usec)
+            .or_else(|| self.before.as_ref()?.cue_at(now_usec))
+    }
+
+    /// Each timed gap of the finished swing, practice or not, against its target. None before it
+    /// is done, for a demo, and for a style with no cue.
+    pub fn timing(&self) -> Option<TimingReading> {
+        if self.demo {
+            return None;
+        }
+        let judged = self.judged.as_ref()?;
+        TimingReading::of(
+            self.scheme.cue_at(judged.impact_usec).as_ref(),
+            &judged.checkpoints,
+            judged.impact_usec,
+        )
+    }
+
+    /// The tape of the finished swing, practice or not, for the listen key's rhythm at its pace.
+    pub fn judged_tape(&self) -> Option<&Tape> {
+        self.judged.as_ref().map(|judged| &judged.tape)
+    }
+
+    /// The rhythm of this swing's style made on every moment, from `at_usec`: the ideal's wind at
+    /// the pace of `after`, the last finished swing, practice or not, when it was this style's, the
+    /// count-in, and each timed input on its target. None for a style with no cue.
+    pub fn rhythm(&self, at_usec: i64, after: Option<&Tape>) -> Option<Cue> {
+        if !self.scheme.cues() {
+            return None;
+        }
+        let ideal = self.demos(after).into_iter().next()?;
+        let mut scheme = self.setup.style()?.make(&ideal.head());
+        for &stamp in &ideal.stamps {
+            scheme.feed(stamp);
+            scheme.advance(stamp.usec);
+            if let Some(cue) = scheme.cue_at(stamp.usec) {
+                return Some(cue.as_rhythm(at_usec));
+            }
+        }
+        None
+    }
+
+    /// What the router sends while this swing is in hand: its lanes, its buttons and the pointer.
+    pub fn listen(&self) -> SwingListen {
+        let pointer = self.scheme.wants_pointer();
+        SwingListen {
+            stamps: true,
+            lanes: self.scheme.lanes(),
+            buttons: self.scheme.reads_buttons(),
+            pointer,
+            capture: pointer,
+        }
     }
 
     /// The style's demos on this swing's head, the ideal first, at the pace of `last`, the last

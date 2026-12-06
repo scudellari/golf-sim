@@ -14,6 +14,7 @@ use golf_sim::{
         layout::{Area, RangeLayout, Rect, Station},
         view::{Mark, OptionView, RangeSessionView, RangeView},
     },
+    swing::scheme::cue::Step as CueStep,
 };
 
 use crate::convert::{doubles3, fields, points2, points3, serialized};
@@ -44,7 +45,35 @@ pub(crate) fn event(event: &Event) -> VarDictionary {
         "time_usec" => event.time_usec,
         "phase" => event.phase as i64,
         "report" => event.report.as_ref().map(serialized),
+        "timing" => event.timing.as_ref().map(|timing| fields! {
+            "swing_usec" => timing.swing_usec,
+            "gaps" => timing.gaps.iter().map(|gap| fields! {
+                "name" => gap.name,
+                "measured_ms" => gap.measured_ms,
+                "target_ms" => gap.target_ms,
+            }.to_variant()).collect::<VarArray>().to_variant(),
+        }.to_variant()),
     }
+}
+
+/// A timing cue's inputs, each with its lane, its edge, its checkpoint, its due gap and when it
+/// was heard.
+fn cue_steps(steps: &[CueStep]) -> Variant {
+    steps
+        .iter()
+        .map(|step| {
+            fields! {
+                "lane" => step.lane,
+                "name" => step.name,
+                "edge_up" => step.edge_up,
+                "checkpoint_id" => step.checkpoint_id,
+                "after_usec" => step.after_usec,
+                "heard_usec" => step.heard_usec,
+            }
+            .to_variant()
+        })
+        .collect::<VarArray>()
+        .to_variant()
 }
 
 /// A stroke's flight and roll. A view finds the ball at a time by interpolating `positions`
@@ -189,6 +218,20 @@ fn stroke(view: &LoopView) -> VarDictionary {
             "guide" => panel.guide,
             "at_usec" => panel.at_usec,
         }.to_variant()),
+        "swing_cue" => view.swing_cue.as_ref().map(|cue| fields! {
+            "known_usec" => cue.known_usec,
+            "beat_usec" => cue.beat_usec,
+            "wind" => cue_steps(&cue.wind),
+            "steps" => cue_steps(&cue.steps),
+            "rhythm" => cue.rhythm,
+        }.to_variant()),
+        "swing_listen" => fields! {
+            "stamps" => view.swing_listen.stamps,
+            "lanes" => view.swing_listen.lanes.iter().map(|&lane| GString::from(lane)).collect::<PackedStringArray>().to_variant(),
+            "buttons" => view.swing_listen.buttons.iter().map(|&button| button as i32).collect::<PackedInt32Array>().to_variant(),
+            "pointer" => view.swing_listen.pointer,
+            "capture" => view.swing_listen.capture,
+        }.to_variant(),
     }
 }
 

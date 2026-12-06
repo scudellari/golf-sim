@@ -9,7 +9,7 @@
       "$ref": "#/$defs/Reply"
     }
   ],
-  "protocol": 4,
+  "protocol": 5,
   "$defs": {
     "Acted": {
       "type": "object",
@@ -1691,6 +1691,10 @@
           "type": "number",
           "format": "double"
         },
+        "timing_text": {
+          "description": "On the range, a swing style's timed gaps against their targets, each as `TimingReading`\nwrites it. Empty for the meter, for a style with no timing cue, and on a hole.",
+          "type": "string"
+        },
         "total": {
           "$ref": "#/$defs/Distance"
         },
@@ -1740,7 +1744,8 @@
         "on_time",
         "miss_name",
         "miss_text",
-        "miss_fix"
+        "miss_fix",
+        "timing_text"
       ]
     },
     "Stance": {

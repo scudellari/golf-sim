@@ -394,6 +394,9 @@ pub struct ShotReport {
     /// The miss in the input's words, and its fix: on the range only.
     pub miss_text: String,
     pub miss_fix: String,
+    /// On the range, a swing style's timed gaps against their targets, each as `TimingReading`
+    /// writes it. Empty for the meter, for a style with no timing cue, and on a hole.
+    pub timing_text: String,
 }
 
 /// Observe a hole without changing its prompt, records, or simulation state.
@@ -892,6 +895,7 @@ pub(crate) fn shot_report(facts: &StrokeFacts, result: &StrokeResult, cup: Vec3)
         miss_name: String::new(),
         miss_text: String::new(),
         miss_fix: String::new(),
+        timing_text: String::new(),
     }
 }
 

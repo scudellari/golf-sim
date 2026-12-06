@@ -389,6 +389,7 @@ impl GolfSession {
             time_usec,
             phase,
             report: None,
+            timing: None,
         });
         event.set(&"text".to_variant(), &text.to_variant());
         VarArray::from(&[event.to_variant()])

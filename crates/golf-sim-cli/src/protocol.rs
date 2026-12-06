@@ -23,7 +23,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 type Point = [Real; 3];
 
