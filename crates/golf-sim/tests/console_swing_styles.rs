@@ -371,3 +371,34 @@ fn a_setup_heard_as_a_practice_swing_ends_keeps_its_calibration() {
     let setup = console.profile().swing.as_ref().unwrap();
     assert_eq!(setup.calibration().swings, 1);
 }
+
+/// A putt plays the meter unless the setup plays putts in the style, and then the swing key steps
+/// into the style.
+#[test]
+fn a_putt_steps_into_the_style_only_when_the_setup_plays_putts_in_it() {
+    let putter = golf_sim_stroke::bag::ids()
+        .iter()
+        .position(|&id| id == golf_sim_base::ClubId::Putter)
+        .unwrap() as i64;
+    for style_putts in [false, true] {
+        let mut console = playing("rolled_chord", 0);
+        if style_putts {
+            let text = setup_text("rolled_chord", 0).replacen('{', r#"{"style_putts":true,"#, 1);
+            console
+                .handle(Command::new(260_000, Input::SwingSetup(text)))
+                .unwrap();
+        }
+        console
+            .handle(Command::new(300_000, Input::Club(putter)))
+            .unwrap();
+        console
+            .handle(Command::new(400_000, Input::SwingPress))
+            .unwrap();
+        assert_eq!(console.phase(), Phase::Swing);
+        assert_eq!(
+            console.view(400_000).stroke.meter.is_none(),
+            style_putts,
+            "style_putts {style_putts}: the putt plays the meter only when off"
+        );
+    }
+}

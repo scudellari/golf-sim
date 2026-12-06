@@ -336,17 +336,22 @@ fn a_console_plays_a_scheme_stroke_as_the_hole_plays_it_and_replays() {
 }
 
 #[test]
-fn a_putt_plays_the_meter_in_every_style() {
+fn a_hole_plays_a_scheme_putt_and_its_record_replays() {
     let (_, aim, swing) = first_stroke();
     let course = course();
     let setup = HoleSetup::standard(&course, 1, Seed(1));
-    let mut hole = Hole::start(course, setup).unwrap();
+    let mut hole = Hole::start(course.clone(), setup).unwrap();
     let putt = StrokeChoice::stock(ClubId::Putter, Vec3::ZERO)
         .with_aim_direction(aim)
         .with_scheme(swing);
-    let error = hole.act(Action::Stroke(putt)).unwrap_err();
-    assert!(error.to_string().contains("plays the meter"), "{error}");
-    assert!(hole.record().entries.is_empty());
+    let step = hole.act(Action::Stroke(putt)).unwrap();
+    assert!(
+        step.stroke.is_some(),
+        "the putt plays from the scheme's channels"
+    );
+    let bytes = hole.record().to_bytes().unwrap();
+    let resumed = Hole::resume(course, &bytes).unwrap();
+    assert_eq!(resumed.record().to_bytes().unwrap(), bytes);
 }
 
 #[test]

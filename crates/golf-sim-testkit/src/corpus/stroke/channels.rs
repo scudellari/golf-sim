@@ -116,12 +116,12 @@ mod tests {
                 super::super::delivery::delivery_input(read::dict(input)?)
             })
             .unwrap();
-            let spec = channels::spec(&input).unwrap();
+            let spec = channels::spec(&input);
             assert_eq!(spec, tape.spec, "{id}");
             clubs.insert(tape.spec.club_id.clone());
             styles.insert(tape.scheme.clone());
         }
-        assert_eq!(clubs.len(), 13, "every club but the putter: {clubs:?}");
+        assert_eq!(clubs.len(), 14, "every club, the putter too: {clubs:?}");
         assert_eq!(styles.len(), 3, "every style: {styles:?}");
     }
 }

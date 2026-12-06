@@ -127,7 +127,7 @@ impl Hole {
             // The step-in starts the swing, so the address starts the settle before it, as an exact
             // swing's address does.
             ChosenSwing::Scheme(scheme) => {
-                validate_scheme(&scheme, club)?;
+                validate_scheme(&scheme)?;
                 let address_usec = scheme.tape.start_usec - SETTLE_USEC;
                 (
                     Played::Scheme(scheme.clone()),
@@ -276,7 +276,7 @@ impl Hole {
                 }
                 // A scheme stroke plays its stored channels: its tape is never judged again.
                 Played::Scheme(scheme) => {
-                    validate_scheme(scheme, entry.facts.club_id)?;
+                    validate_scheme(scheme)?;
                     let origin = entry
                         .address_usec
                         .ok_or_else(|| invalid("address_usec", "missing swing start"))?;
@@ -726,9 +726,9 @@ fn validate_swing(swing: Swing, spec: &SwingSpec) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A scheme swing this build can play: its mapper's, on a club its style swings. A putt plays the
-/// meter in every style.
-fn validate_scheme(scheme: &SchemeSwing, club: ClubId) -> Result<(), Refusal> {
+/// A scheme swing this build can play: its mapper's, from a step-in after the settle, with finite
+/// channels. Every club swings a scheme, the putter too.
+fn validate_scheme(scheme: &SchemeSwing) -> Result<(), Refusal> {
     if let Some(why) = scheme.refusal() {
         return Err(invalid("swing.mapper", why));
     }
@@ -737,9 +737,6 @@ fn validate_scheme(scheme: &SchemeSwing, club: ClubId) -> Result<(), Refusal> {
             "swing.tape.start_usec",
             "expected a step-in after the address's settle and before the impact",
         ));
-    }
-    if club == ClubId::Putter {
-        return Err(invalid("swing", "a putt plays the meter in every style"));
     }
     if scheme.channels.numbers().iter().any(|n| n.is_infinite()) {
         return Err(invalid("swing.channels", "expected finite channels"));

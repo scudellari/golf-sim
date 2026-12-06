@@ -4,7 +4,7 @@
 //! practice swing is judged, plays no shot, and hands back the style's new calibration.
 
 use golf_sim_base::{
-    Real, Vec2,
+    ClubId, Real, Vec2,
     variant::{Array, Dict, Variant},
 };
 use golf_sim_stroke::{channels, delivery::DeliveryInput, played::SchemeSwing};
@@ -33,6 +33,9 @@ pub struct SwingSetup {
     pub pointer: Pointer,
     /// `<style>/<mouse or trackpad>` to that calibration.
     pub calibrations: Vec<(String, Calibration)>,
+    /// True plays putts in a scheme style from its input, as every other club. False, the default,
+    /// putts on the meter in every style. The text holds it only when true.
+    pub style_putts: bool,
 }
 
 impl SwingSetup {
@@ -47,6 +50,10 @@ impl SwingSetup {
             "Mouse" => Pointer::Mouse,
             "Trackpad" => Pointer::Trackpad,
             _ => return None,
+        };
+        let style_putts = match data.get("style_putts") {
+            None => false,
+            Some(value) => value.as_bool()?,
         };
         let calibrations = data
             .get("calibrations")?
@@ -65,6 +72,7 @@ impl SwingSetup {
             guide: data.get("guide")?.as_bool()?,
             pointer,
             calibrations,
+            style_putts,
         })
     }
 
@@ -160,9 +168,12 @@ impl std::fmt::Debug for LiveScheme {
 
 impl LiveScheme {
     /// The setup's style stepped in at `now_usec` for the stroke `delivery` would play. None for
-    /// the meter, and for a putt, which plays the meter in every style.
+    /// the meter, and for a putt unless the setup plays putts in the style.
     pub fn start(setup: &SwingSetup, delivery: &DeliveryInput, now_usec: i64) -> Option<Self> {
-        Self::on(setup, channels::spec(delivery)?, now_usec)
+        if delivery.club == ClubId::Putter && !setup.style_putts {
+            return None;
+        }
+        Self::on(setup, channels::spec(delivery), now_usec)
     }
 
     fn on(setup: &SwingSetup, spec: SchemeSpec, now_usec: i64) -> Option<Self> {

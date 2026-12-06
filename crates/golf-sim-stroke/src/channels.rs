@@ -28,28 +28,28 @@ pub const MAPPER_VERSION: &str = "0.1.0";
 
 /// Each club's pace for its swing, a 7-iron 1.0: Rolled Chord's gaps scale by it. The long clubs
 /// follow club length in a straight line from the 7-iron to the swing lab's driver, rounded to
-/// 0.01. A full wedge swing keeps the 7-iron's timing. The putter has none: a putt plays the meter
-/// in every style.
-pub fn pace_scale(club: ClubId) -> Option<Real> {
+/// 0.01. A full wedge swing keeps the 7-iron's timing, and so does the putter: a putting stroke
+/// takes about as long as a full swing.
+pub fn pace_scale(club: ClubId) -> Real {
     match club {
-        ClubId::Driver => Some(1.15),
-        ClubId::Wood3 => Some(1.11),
-        ClubId::Hybrid => Some(1.06),
-        ClubId::Iron4 => Some(1.03),
-        ClubId::Iron5 => Some(1.02),
-        ClubId::Iron6 => Some(1.01),
-        ClubId::Putter => None,
-        _ => Some(1.0),
+        ClubId::Driver => 1.15,
+        ClubId::Wood3 => 1.11,
+        ClubId::Hybrid => 1.06,
+        ClubId::Iron4 => 1.03,
+        ClubId::Iron5 => 1.02,
+        ClubId::Iron6 => 1.01,
+        _ => 1.0,
     }
 }
 
 /// What a scheme may know of a stroke: the swing length, the club's pace and body, the slope across
-/// the stance and the club speed the golfer is drawn at. None for a putt.
-pub fn spec(input: &DeliveryInput) -> Option<SchemeSpec> {
+/// the stance and the club speed the golfer is drawn at. A putt has one too: the swing setup
+/// chooses whether a putt plays its style or the meter (`SwingSetup::style_putts`).
+pub fn spec(input: &DeliveryInput) -> SchemeSpec {
     let club = standard_club(input.club);
-    Some(SchemeSpec {
+    SchemeSpec {
         swing_length: input.address.swing_length,
-        pace_scale: pace_scale(input.club)?,
+        pace_scale: pace_scale(input.club),
         club_id: input.club.name().to_owned(),
         tilt_rad: input.stance_across_rad(),
         pose_speed_mps: input.expected_speed_mps(input.address.swing_length),
@@ -60,7 +60,7 @@ pub fn spec(input: &DeliveryInput) -> Option<SchemeSpec> {
             plane_rad: deg_to_rad(t::club(input.club).plane_deg),
             nominal_mps: t::club_speed_mps(input.club),
         },
-    })
+    }
 }
 
 /// The delivery of a scheme swing that judged `channels` on `checkpoints`. NaN power is the

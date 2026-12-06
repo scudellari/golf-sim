@@ -100,6 +100,9 @@ impl Reference {
 /// The swing lab's tuned reference tempos, seconds, for its three clubs, kept so the game judges
 /// those clubs as the lab tuned them. Every other club's tempo comes from the bisection.
 const LAB_TEMPO_S: [(&str, Real); 3] = [("driver", 0.6052), ("7iron", 0.6993), ("sw", 0.8354)];
+/// The putter's stroke keeps the 7-iron's tempo. No pace gives its nominal speed at a full turn: at
+/// the bisection's slowest the pendulum is still faster.
+const PUTTER_TEMPO_OF: &str = "7iron";
 /// The search for the reference's let-go starts where the arm is back down to this share of its
 /// turn, and looks this far either side of it in steps, then refines.
 const RELEASE_AT: Real = 0.75;
@@ -128,9 +131,14 @@ pub struct Searched {
 /// The table's entry for the club `club` of body `body`, by the reference's own search.
 pub fn search(club: &str, body: &ClubBody) -> Searched {
     let free = Body::of(body, 1.0);
+    let tempo_of = if club == "putter" {
+        PUTTER_TEMPO_OF
+    } else {
+        club
+    };
     let tempo = LAB_TEMPO_S
         .iter()
-        .find(|(id, _)| *id == club)
+        .find(|(id, _)| *id == tempo_of)
         .map_or_else(|| find_tempo(body), |&(_, tempo)| tempo);
     let steps: Vec<i64> = (FIRST_STEP..=table::LAST_STEP).collect();
     // The top of a turn that never lets go does not depend on the let-go's fade.
