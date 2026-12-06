@@ -200,6 +200,11 @@ pub(crate) struct StrokeLoop {
     /// and changes play settings. Its settings pace the playback and set the level the HUD tells
     /// at, and the range judges its swings by them.
     pub profile: Profile,
+    /// Whether the mode coaches, as the range does: there the practice key stands, and every
+    /// swing is a practice swing until it is pressed again. Read from the mode at each address.
+    coaches: bool,
+    /// True while every swing is a practice swing, on the range only.
+    practising: bool,
 }
 
 impl StrokeLoop {
@@ -222,7 +227,15 @@ impl StrokeLoop {
             stock: None,
             hold_s: REST_HOLD_S,
             profile,
+            coaches: false,
+            practising: false,
         }
+    }
+
+    /// True while every swing is a practice swing: on the range, from the practice key until it
+    /// is pressed again or the swing steps out.
+    pub fn practising(&self) -> bool {
+        self.practising
     }
 
     /// The level the HUD tells at: Easy in a mode that coaches, and the player's otherwise.
@@ -393,6 +406,7 @@ impl StrokeLoop {
     ) -> (Change, Vec<Event>) {
         let now = command.time_usec;
         let mut events = Vec::new();
+        self.coaches = world.coaches();
         let change = match &command.input {
             Input::PlaySetting { key, value } => {
                 events.extend(self.change_setting(*key, *value, now));
@@ -400,6 +414,7 @@ impl StrokeLoop {
             }
             Input::Practice => {
                 if self.start_scheme(now, world, true) {
+                    self.practising = self.coaches;
                     events.push(Event::phase(Phase::Swing, now));
                 } else {
                     events.push(Event::new(EventKind::Message, now));
@@ -428,7 +443,10 @@ impl StrokeLoop {
             Change::Range => self.clear_range(),
             Change::Setup | Change::AimedAt(_) => self.refresh(now, world),
             Change::Swing => {
-                if !self.start_scheme(now, world, false) {
+                // While the practice key stands, the swing key steps into a practice swing too.
+                // The meter takes none, and ends it.
+                self.practising = self.practising && self.start_scheme(now, world, true);
+                if !self.practising && !self.start_scheme(now, world, false) {
                     let input = world.input(&self.address);
                     let spec = world.meter(&input, self.profile.settings);
                     let seed = stroke::reticle_seed(input.delivery.attempt_seed);
@@ -447,6 +465,20 @@ impl StrokeLoop {
         match (&mut self.stage, &command.input) {
             (Stage::Swing(Live::Scheme(live)), Input::StepOut) if live.stepped_in() => {
                 self.stage = Stage::Address;
+                self.practising = false;
+                (
+                    Step::Still,
+                    vec![Event::phase(Phase::Address, command.time_usec)],
+                )
+            }
+            // The practice key again ends the standing practice, and steps out of a swing that
+            // has not begun.
+            (Stage::Swing(Live::Scheme(live)), Input::Practice) if self.practising => {
+                self.practising = false;
+                if !live.stepped_in() {
+                    return (Step::Still, Vec::new());
+                }
+                self.stage = Stage::Address;
                 (
                     Step::Still,
                     vec![Event::phase(Phase::Address, command.time_usec)],
@@ -457,6 +489,7 @@ impl StrokeLoop {
                 (self.finish_swing(), Vec::new())
             }
             (Stage::Swing(Live::Scheme(live)), _) => {
+                self.practising |= self.coaches && command.input == Input::Practice;
                 live.hear(command);
                 (self.finish_swing(), Vec::new())
             }
@@ -695,7 +728,10 @@ impl StrokeLoop {
             return Step::Still;
         };
         let impact = live.impact_usec();
-        let next = live.again(impact);
+        let mut next = live.again(impact);
+        if self.practising {
+            next.hear(&Command::new(impact, Input::Practice));
+        }
         let calibrated = live.calibrated().map(|calibration| {
             let style = live.style_id().to_owned();
             if let Some(setup) = &mut self.profile.swing {

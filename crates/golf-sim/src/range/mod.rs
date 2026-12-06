@@ -40,8 +40,6 @@ use crate::{
 
 /// The most shots the history keeps.
 const HISTORY_LIMIT: usize = 60;
-/// The swing style of every shot: the console plays the meter only.
-const STYLE_ID: &str = "meter";
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 const FORWARD: Vec3 = Vec3::new(0.0, 0.0, -1.0);
 
@@ -427,7 +425,7 @@ impl Range {
             landing_point: landing,
             rest_point: shot.rest_position,
             club: self.strokes.address.setup.club,
-            style_id: STYLE_ID,
+            style_id: self.style_id(),
             quality: result.quality as i64,
             counted: false,
         };
@@ -436,6 +434,17 @@ impl Range {
         if self.history.len() > HISTORY_LIMIT {
             self.history.pop_front();
         }
+    }
+
+    /// The swing style a mark names: the session's setup's, as the reference names it, so a putt
+    /// that played the meter under a scheme setup names the scheme. The meter with no setup.
+    fn style_id(&self) -> &'static str {
+        self.strokes
+            .profile
+            .swing
+            .as_ref()
+            .and_then(|setup| setup.style())
+            .map_or("meter", |style| style.id)
     }
 
     fn range_view(&self) -> RangeView {

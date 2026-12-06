@@ -60,6 +60,8 @@ pub struct LoopView {
     pub footprint: StanceFootprint,
     /// The meter, at address none, and from the swing key until the watch of its stroke ends.
     pub meter: Option<SwingView>,
+    /// On the range, true while every swing is a practice swing.
+    pub practising: bool,
     pub hud: HudView,
     /// The shot being played back, and at the hole a holed ball's last frame once the hole is
     /// done.
@@ -232,6 +234,7 @@ impl StrokeLoop {
             ball_position: address.situation.ball.spot,
             footprint: setup.address.footprint(setup.club),
             meter: self.meter(now_usec),
+            practising: self.practising(),
             hud: self.hud(now_usec, world),
             report: self.report().cloned(),
             report_landed: playback.as_ref().is_none_or(|playback| playback.landed),
