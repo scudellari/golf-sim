@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-06)
+
+A Weighted Club putt judges its reach by its own stroke, a hole plays a scheme tape at its planned length, and a host can build a scheme spec from the real stance.
 
 - **A Weighted Club putt judges its reach by its own stroke.** The reach's window and the price of its cost inside were in shares of a full turn on every club, so on a short putt almost any backswing played the mark's length, and a backswing past the window putted far long: the overswing demo rolled 91 to 198% long at 1 m. On the putter the window and the price are now multiplied by the address swing length, and the pointer floor still holds. The power past the window is unchanged per turn of excess, so a putt past its window misses by a share of its mark. The reach miss demos are solved in the same unit, so a putt has a short backswing demo too, and the solver no longer accepts a demo that names no fault. The catalogue's half swing and overswing are half and 1.28 of a putt's stroke, not of a full turn, so the catalogue's overswing on a 1 m putt rolls up to 36% long instead of 33 times its length. The reach's fault words count in the same unit. Only putter tapes judge differently, and the judge version is `weighted_club/5`. In `swing/weighted_club` the three putter cases move and a putter reach demo is new, in `stroke/channels` the putter cases move, and `records/scheme_holes` and `swing/schemes` change only in their headers.
 - **A scheme stroke plays its tape's planned swing length through `Hole::act`.** A host that played a `StrokeChoice::with_scheme` with a stock address got the address's length, so a 7-iron tape planned at 0.75 or 0.5 carried as far as a full one. `Hole::act` now takes the length from the tape, as `Console::stroke_scheme` did, and the console no longer sets it itself.
