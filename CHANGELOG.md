@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 (2026-12-06)
+
+The range plays the swing styles with a standing practice key and a demo player, the shot card names a swing style's costliest miss, and the meter takes the swing setup's forgiveness.
 
 - **Swing styles on the range.** A scheme swing already played a ball on the range; its mark now names the session's style, and the meter's with no setup. The practice key stands on the range, as in the reference: every swing is a practice swing that plays no ball until the key is pressed again, which steps out of a swing not yet begun. A step-out ends it too. On a hole the key still plays one practice swing. `LoopView::practising` says when it stands.
 - **The range's demo player.** The demo keys play the style's demo tapes at address, the ideal and each named miss, judged by a fresh judge on a clock of their own: the ball's flight from the impact at real speed, the card half a second after it, and the tape again 3 s after its ball. The keys play or stop the ideal, step through the misses, slow the swing 4 times up to the ball, stop the demo, or play the ideal once. A demo is never a ball: the history, the attempt and the swing in hand never hear of it. `LoopView::demo_line` names the demo, and the view's playback and report are the demo's while it plays. A change of the address plays the demo again on the new ball. A hole still refuses the demo keys, and on the range the meter's demo key plays nothing, as the meter's demos are not ported. The binding carries `demo_line` and `practising`.

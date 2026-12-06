@@ -4,7 +4,7 @@ A deterministic golf simulation in Rust. It covers ball flight, the strike, boun
 
 The same seed plays the same round on every platform. An AI agent can play a full round through the library or the command-line program, and a game engine can call the same core to draw the round and handle input for human players.
 
-The core is being built in phases. Version 0.11.0 plays a stroke, a hole and the range, and a round, on a constant day or a day it generates on any seed. Its console runs them for a person, its command line runs the course and tuning tools, a Godot binding lets a game engine call it, and two swing styles judge a swing from its tape, which a hole plays and records, putts too as an option. [CHANGELOG.md](CHANGELOG.md) says what is in each release.
+The core is being built in phases. Version 0.12.0 plays a stroke, a hole and the range, and a round, on a constant day or a day it generates on any seed. Its console runs them for a person, its command line runs the course and tuning tools, a Godot binding lets a game engine call it, and two swing styles judge a swing from its tape, which a hole plays and records, putts too as an option. [CHANGELOG.md](CHANGELOG.md) says what is in each release.
 
 ## License
 
