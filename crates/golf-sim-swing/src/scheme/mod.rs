@@ -80,8 +80,11 @@ pub trait Scheme {
     fn judged_without(&self, _derived_id: &str) -> Option<Channels> {
         self.judged(&[]).map(|judged| judged.channels)
     }
-    /// What the scheme shows at `usec` on the swing clock: its lanes, hint and pendulum.
-    fn panel_at(&self, usec: i64) -> panel::Panel;
+    /// What the scheme shows at `usec` on the swing clock: its lanes, hint and pendulum. The
+    /// default is an empty panel, so a host's own scheme written before panels shows none.
+    fn panel_at(&self, _usec: i64) -> panel::Panel {
+        panel::Panel::default()
+    }
     /// When the swing's timed inputs should happen, as the scheme knows them at `usec`, for a
     /// timing aid. None while the scheme cannot say, and for a scheme with no cue. It reads the
     /// swing and changes nothing that judges it.
