@@ -381,6 +381,8 @@ impl StrokeLoop {
                 carry_m: observe::stock_carry_reading(input, teed).map(|carry| carry.exact_m),
             });
         }
+        // A demo plays on the address as it now stands, as the reference's refresh renews it.
+        self.renew_demo(now_usec, world);
     }
 
     /// The setup's carry in still standard air on level ground. None for a putt.
@@ -433,9 +435,7 @@ impl StrokeLoop {
                 Change::None
             }
             Input::SwingDemo(index) => {
-                if !self.ask_demo(*index, now, world) {
-                    events.push(Event::new(EventKind::Refused, now));
-                }
+                self.ask_demo(*index, now, world);
                 Change::None
             }
             Input::PresetSave(_)
@@ -456,10 +456,7 @@ impl StrokeLoop {
         match change {
             Change::None => {}
             Change::Range => self.clear_range(),
-            Change::Setup | Change::AimedAt(_) => {
-                self.refresh(now, world);
-                self.renew_demo(now, world);
-            }
+            Change::Setup | Change::AimedAt(_) => self.refresh(now, world),
             Change::Swing => {
                 self.demo = None;
                 // While the practice key stands, the swing key steps into a practice swing too.
@@ -552,36 +549,26 @@ impl StrokeLoop {
     }
 
     /// The demo keys at address, on the range only: the ideal plays or stops, the next named miss,
-    /// slow motion or real speed, the ideal once, or the demo stops. False where no demo plays:
-    /// on a hole, and for the meter, whose demos are not ported.
-    fn ask_demo(&mut self, index: i64, now: i64, world: &impl AddressWorld) -> bool {
+    /// slow motion or real speed, the ideal once, or the demo stops. The meter's demos are not
+    /// ported, so for the meter the keys play nothing, and no event says so, as in the reference.
+    fn ask_demo(&mut self, index: i64, now: i64, world: &impl AddressWorld) {
         let Some(key) = DemoKey::from_index(index).filter(|_| self.coaches) else {
-            return false;
+            return;
         };
         let mut fly = flier(&self.address, world);
-        let started = match (key, self.demo.take()) {
-            (DemoKey::Stop, _) => Ok(None),
-            (DemoKey::Once, _) => self
-                .new_demo(now, world, 0, false, true, &mut fly)
-                .map(Some)
-                .ok_or(()),
-            (_, None) => self
-                .new_demo(
-                    now,
-                    world,
-                    usize::from(key == DemoKey::Next),
-                    key == DemoKey::Slow,
-                    false,
-                    &mut fly,
-                )
-                .map(Some)
-                .ok_or(()),
-            (_, Some(mut demo)) => Ok(demo.ask(key, now, &mut fly).then_some(demo)),
+        self.demo = match (key, self.demo.take()) {
+            (DemoKey::Stop, _) => None,
+            (DemoKey::Once, _) => self.new_demo(now, world, 0, false, true, &mut fly),
+            (_, None) => self.new_demo(
+                now,
+                world,
+                usize::from(key == DemoKey::Next),
+                key == DemoKey::Slow,
+                false,
+                &mut fly,
+            ),
+            (_, Some(mut demo)) => demo.ask(key, now, &mut fly).then_some(demo),
         };
-        // A demo that cannot start, as the meter's, is refused; one the keys stop is not.
-        let refused = started.is_err();
-        self.demo = started.ok().flatten();
-        !refused
     }
 
     /// A demo of the swing the address would start, on tape `k`, from `now`. None for the meter
@@ -776,6 +763,9 @@ impl StrokeLoop {
                 let Some(execution) = live.played() else {
                     return Step::Still;
                 };
+                // The next demo's ideal follows the last swing that played, and a meter swing
+                // has no pace a scheme reads.
+                self.last_tape = None;
                 (
                     PlayedSwing::Meter(execution),
                     StrokeEntry::pressed_swing(live.presses().iter().copied()),

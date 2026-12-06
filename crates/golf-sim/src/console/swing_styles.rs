@@ -317,11 +317,6 @@ impl LiveScheme {
         }
     }
 
-    /// The tape the swing was judged from, once done.
-    pub fn tape(&self) -> &Tape {
-        self.scheme.tape()
-    }
-
     /// The setup the session keeps after this swing: a practice swing's new calibration in it.
     pub fn setup(&self) -> SwingSetup {
         self.calibrated().map_or_else(

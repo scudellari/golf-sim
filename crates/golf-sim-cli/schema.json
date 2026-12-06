@@ -1532,21 +1532,13 @@
       ]
     },
     "ShotCause": {
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "none",
-            "timing",
-            "strike",
-            "power"
-          ]
-        },
-        {
-          "description": "A swing style's costliest miss, which `miss_name` names.",
-          "type": "string",
-          "const": "swing"
-        }
+      "type": "string",
+      "enum": [
+        "none",
+        "timing",
+        "strike",
+        "power",
+        "swing"
       ]
     },
     "ShotReport": {

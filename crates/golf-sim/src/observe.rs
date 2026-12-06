@@ -340,7 +340,6 @@ pub enum ShotCause {
     Timing,
     Strike,
     Power,
-    /// A swing style's costliest miss, which `miss_name` names.
     Swing,
 }
 
@@ -903,12 +902,27 @@ pub(crate) fn name_miss(report: &mut ShotReport, played: &Played, coaching: bool
     let Played::Scheme(scheme) = played else {
         return;
     };
-    let Some(miss) = scheme.channels.biggest_fault() else {
-        return;
-    };
     if !(coaching || easy) {
         return;
     }
+    // A record keeps a scheme swing's channels as numbers, so a stroke read back has no faults:
+    // its tape, judged again, names them as play did.
+    let judged = scheme
+        .channels
+        .faults
+        .is_empty()
+        .then(|| {
+            golf_sim_swing::scheme::replay(&scheme.tape)?
+                .result(&[])
+                .ok()
+        })
+        .flatten();
+    let channels = judged
+        .as_ref()
+        .map_or(&scheme.channels, |result| &result.channels);
+    let Some(miss) = channels.biggest_fault() else {
+        return;
+    };
     report.miss_name = miss.name();
     if coaching {
         report.miss_text = miss.text.clone();

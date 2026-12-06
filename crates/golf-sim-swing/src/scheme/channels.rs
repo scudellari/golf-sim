@@ -79,8 +79,8 @@ pub struct Fault {
 }
 
 impl Fault {
-    /// The fault's name in the table, or its id in words, as the engine capitalizes it:
-    /// SHORT_SWING reads "Short Swing".
+    /// The fault's name in the table, or its id in words: SHORT_SWING reads "Short Swing", as the
+    /// engine capitalizes an id of capitals and underscores, which every scheme's ids are.
     pub fn name(&self) -> String {
         if let Some((_, name, _)) = FAULTS.iter().find(|(id, _, _)| *id == self.id) {
             return (*name).to_owned();

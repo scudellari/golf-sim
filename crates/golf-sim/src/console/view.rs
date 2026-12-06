@@ -252,8 +252,11 @@ impl StrokeLoop {
                 .and_then(|demo| demo.report_at(now_usec))
                 .or(self.report())
                 .cloned(),
-            report_landed: playback.as_ref().is_none_or(|playback| playback.landed),
-            report_final: playback.as_ref().is_none_or(|playback| playback.at_rest),
+            // At address the card is whole, a demo's too, as in the reference.
+            report_landed: demo.is_some()
+                || playback.as_ref().is_none_or(|playback| playback.landed),
+            report_final: demo.is_some()
+                || playback.as_ref().is_none_or(|playback| playback.at_rest),
             playback,
         }
     }

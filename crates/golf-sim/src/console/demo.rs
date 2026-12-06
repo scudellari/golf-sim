@@ -52,6 +52,13 @@ pub(crate) struct Flight {
     pub report: ShotReport,
 }
 
+/// A flight and its playback, timed from its ball at 0.
+#[derive(Debug)]
+struct Flown {
+    watch: Watch,
+    report: ShotReport,
+}
+
 #[derive(Debug)]
 pub(crate) struct LiveDemo {
     /// The swing the address would start, which the tapes were made on.
@@ -68,7 +75,7 @@ pub(crate) struct LiveDemo {
     /// The tape's impact on its own clock, from the tape judged whole.
     impact_usec: i64,
     /// Each tape's shot by its index, once flown.
-    flights: Vec<Option<Flight>>,
+    flights: Vec<Option<Flown>>,
 }
 
 impl LiveDemo {
@@ -87,7 +94,7 @@ impl LiveDemo {
         let tapes = source.demos(last);
         let mut demo = Self {
             source,
-            flights: vec![None; tapes.len()],
+            flights: tapes.iter().map(|_| None).collect(),
             k: k.min(tapes.len().saturating_sub(1)),
             tapes,
             slow,
@@ -177,7 +184,7 @@ impl LiveDemo {
     pub fn playback_at(&self, now_usec: i64) -> Option<PlaybackView> {
         let flight = self.flight()?;
         let ball = self.ball_usec();
-        (now_usec >= ball).then(|| Watch::new(flight.result.clone(), ball, 1.0).view_at(now_usec))
+        (now_usec >= ball).then(|| flight.watch.view_at(now_usec - ball))
     }
 
     /// The demo's card, from `CARD_USEC` after the ball.
@@ -204,7 +211,7 @@ impl LiveDemo {
         )
     }
 
-    fn flight(&self) -> Option<&Flight> {
+    fn flight(&self) -> Option<&Flown> {
         self.flights.get(self.k)?.as_ref()
     }
 
@@ -246,7 +253,11 @@ impl LiveDemo {
         if self.flights[self.k].is_none()
             && let Some(played) = whole.played()
         {
-            self.flights[self.k] = Some(fly(&played));
+            let Flight { result, report } = fly(&played);
+            self.flights[self.k] = Some(Flown {
+                watch: Watch::new(result, 0, 1.0),
+                report,
+            });
         }
         self.judge = Some(self.source.demo(tape));
         self.next = 0;

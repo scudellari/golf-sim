@@ -7,11 +7,13 @@ use golf_sim::{
         view::Phase,
     },
     hole::Hole,
+    observe::ShotCause,
     records::hole::Entry,
     setup::{HoleSetup, Mode, Profile},
 };
 use golf_sim_base::{Real, Seed, corpus, variant::Variant};
 use golf_sim_course::course::Course;
+use golf_sim_physics::values::Contact;
 use golf_sim_stroke::played::{Played, SchemeSwing};
 use golf_sim_testkit::reference_records::{ReferenceEntry, decode_hole};
 
@@ -506,11 +508,30 @@ fn easy_names_the_costliest_miss_and_the_other_levels_none() {
                 match (mode, miss) {
                     (Mode::Easy, Some(miss)) => {
                         assert_eq!(report.miss_name, miss.name(), "{id}");
+                        let struck =
+                            report.fat || !matches!(report.contact, Contact::Face | Contact::Sand);
+                        let cause = if struck {
+                            ShotCause::Strike
+                        } else {
+                            ShotCause::Swing
+                        };
+                        assert_eq!(report.cause, cause, "{id}");
                         named += 1;
                     }
                     _ => assert!(report.miss_name.is_empty(), "{id} at {mode:?}"),
                 }
             }
+            // A resumed hole names its last stroke's miss as the live one did: its record keeps
+            // the tape, which is judged again.
+            let bytes = console.hole().record().to_bytes().unwrap();
+            let course = Course::open(&testdata().join("courses/test-course")).unwrap();
+            let resumed = Hole::resume(course, &bytes).unwrap();
+            let observed = resumed.observe(mode).last_stroke.unwrap();
+            assert_eq!(
+                observed.miss_name,
+                reports.last().unwrap().miss_name,
+                "{id} at {mode:?}: resumed"
+            );
         }
     }
     assert!(named > 0, "a reference stroke has a miss to name");

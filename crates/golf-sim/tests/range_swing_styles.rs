@@ -6,11 +6,13 @@ use golf_sim::{
         command::{Command, Input},
         view::Phase,
     },
+    observe::ShotCause,
     range::{Range, setup::RangeSetup},
     setup::Profile,
 };
 use golf_sim_base::{Seed, corpus, variant::Variant};
 use golf_sim_stroke::played::Played;
+use golf_sim_swing::scheme::channels::Fault;
 use golf_sim_testkit::reference_records::{ReferenceEntry, decode_hole};
 
 /// The first recorded tape of `style` in the reference's scheme holes, its stamps as commands
@@ -286,13 +288,149 @@ fn the_ideal_key_stops_the_ideal_and_the_once_key_plays_it_once() {
     );
 }
 
-/// The meter's demos are not ported, so its demo key is refused, as on a hole.
+/// The meter's demos are not ported, so its demo key plays nothing, and no event says so, as the
+/// reference's range trace expects.
 #[test]
-fn the_meters_demo_key_is_refused() {
+fn the_meters_demo_key_plays_nothing() {
     let mut range = Range::new(RangeSetup::new(Seed(1)), Profile::default());
-    assert_eq!(
-        demo_key(&mut range, 500_000, IDEAL),
-        vec![EventKind::Refused]
-    );
+    assert!(demo_key(&mut range, 500_000, IDEAL).is_empty());
     assert!(range.view(500_000).stroke.demo_line.is_empty());
+}
+
+/// Each reference scheme hole's first tape, played as a ball on the range: the card coaches, so a
+/// named miss comes with its words and its fix, and is the cause unless the strike was.
+#[test]
+fn the_ranges_card_names_a_miss_with_its_words_and_its_fix() {
+    let mut named = 0;
+    for case in [
+        "rolled_chord/1",
+        "rolled_chord/2",
+        "rolled_chord_two_key/1",
+        "rolled_chord_two_key/2",
+        "weighted_club/1",
+        "weighted_club/2",
+    ] {
+        let style = case.split('/').next().unwrap();
+        let mut range = range_in(style);
+        range.handle(Command::new(500_000, Input::SwingPress));
+        let mut last = 0;
+        let mut reports = Vec::new();
+        for command in stamps(case, 600_000) {
+            last = command.time_usec;
+            reports.extend(range.handle(command).into_iter().filter_map(|e| e.report));
+        }
+        reports.extend(
+            range
+                .advance(last + 1_000_000)
+                .into_iter()
+                .filter_map(|e| e.report),
+        );
+        let report = reports.last().unwrap_or_else(|| panic!("{case}: a ball"));
+        if report.miss_name.is_empty() {
+            continue;
+        }
+        named += 1;
+        assert!(
+            !report.miss_text.is_empty() && !report.miss_fix.is_empty(),
+            "{case}: {report:?}"
+        );
+        assert!(
+            matches!(report.cause, ShotCause::Swing | ShotCause::Strike),
+            "{case}: {:?}",
+            report.cause
+        );
+    }
+    assert!(named > 0, "a reference tape misses on the range");
+}
+
+/// A fault the table does not name reads as its id in words.
+#[test]
+fn a_fault_outside_the_table_reads_as_its_id_in_words() {
+    let fault = Fault {
+        id: "SHORT_SWING",
+        checkpoint_id: "wc.reach",
+        size: 1.0,
+        text: String::new(),
+        fix: String::new(),
+    };
+    assert_eq!(fault.name(), "Short Swing");
+}
+
+/// Slow motion runs the demo's swing 4 times slower up to the ball, and a change of the address
+/// plays the demo again on the new ball.
+#[test]
+fn the_slow_demo_reaches_its_ball_four_times_later_and_follows_the_address() {
+    let ball_after = |slow: bool| {
+        let mut range = range_in("rolled_chord");
+        demo_key(&mut range, 500_000, if slow { SLOW } else { IDEAL });
+        (1..1200)
+            .map(|n| 500_000 + n * 10_000)
+            .find(|&t| {
+                range.advance(t);
+                range.view(t).stroke.playback.is_some()
+            })
+            .unwrap()
+            - 500_000
+    };
+    let (real, slow) = (ball_after(false), ball_after(true));
+    assert!(
+        (slow as f64 / real as f64 - 4.0).abs() < 0.05,
+        "the ball after {slow} us slowed, {real} us at real speed"
+    );
+
+    let mut range = range_in("rolled_chord");
+    demo_key(&mut range, 500_000, IDEAL);
+    range.handle(Command::new(600_000, Input::ClubStep(1)));
+    let view = range.view(600_000);
+    assert!(!view.stroke.demo_line.is_empty(), "the demo plays on");
+    let ball = view.stroke.ball_position;
+    let flying = (1..400)
+        .map(|n| 600_000 + n * 10_000)
+        .find_map(|t| {
+            range.advance(t);
+            range.view(t).stroke.playback
+        })
+        .unwrap();
+    assert!(
+        (flying.ball - ball).length() < 0.5,
+        "the demo's ball leaves the new address's ball: {:?} against {ball:?}",
+        flying.ball
+    );
+}
+
+/// The practice key pressed during a swing plays that swing's ball and makes the practice stand,
+/// as the reference does: the swing key at the next address steps into a practice swing. A
+/// step-out ends it.
+#[test]
+fn the_practice_key_during_a_swing_stands_from_the_next_address() {
+    let style = "weighted_club";
+    let mut range = range_in(style);
+    range.handle(Command::new(500_000, Input::SwingPress));
+    let commands = stamps(style, 600_000);
+    let mut last = 0;
+    for (n, command) in commands.into_iter().enumerate() {
+        last = command.time_usec;
+        range.handle(command);
+        if n == 3 {
+            range.handle(Command::new(last, Input::Practice));
+        }
+    }
+    let after = last + 30_000_000;
+    range.advance(after);
+    let view = range.view(after);
+    assert_eq!(view.range.history.len(), 1, "the swing played its ball");
+    assert_eq!(view.stroke.phase, Phase::Address);
+    assert!(view.stroke.practising, "the practice stands");
+    range.handle(Command::new(after + 100_000, Input::SwingPress));
+    assert_eq!(range.view(after + 100_000).stroke.phase, Phase::Swing);
+    let over = swing_tape(&mut range, style, after + 200_000);
+    assert_eq!(
+        range.view(over).range.history.len(),
+        1,
+        "a practice swing plays no ball"
+    );
+    range.handle(Command::new(over, Input::StepOut));
+    let view = range.view(over);
+    assert_eq!(view.stroke.phase, Phase::Address);
+    assert!(!view.stroke.practising, "a step-out ends it");
 }
