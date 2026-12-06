@@ -457,14 +457,14 @@ impl StrokeLoop {
                 events.extend(self.change_setting(*key, *value, now));
                 Change::Setup
             }
+            // The meter plays no practice swing. The reference's HUD says so, and the console has
+            // no HUD line for it, as for the listen key below.
             Input::Practice => {
                 if self.start_scheme(now, world, true) {
                     self.demo = None;
                     self.rhythm = None;
                     self.practising = self.coaches;
                     events.push(Event::phase(Phase::Swing, now));
-                } else {
-                    events.push(Event::new(EventKind::Message, now));
                 }
                 Change::None
             }

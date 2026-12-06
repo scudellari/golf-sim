@@ -347,7 +347,10 @@ fn the_practice_key_steps_into_a_practice_swing_and_the_meter_takes_none() {
     let events = meter
         .handle(Command::new(500_000, Input::Practice))
         .unwrap();
-    assert!(events.iter().any(|e| e.kind == EventKind::Message));
+    assert!(
+        events.is_empty(),
+        "the meter's refusal sends no event, as the reference's"
+    );
     assert_eq!(
         meter.phase(),
         Phase::Address,
