@@ -29,7 +29,10 @@ use golf_sim_swing::{
     hands::Swing,
 };
 
-use crate::setup::{HoleSetup, PlaySettings, dictionary, vector3};
+use crate::{
+    console::swing_styles::SwingSetup,
+    setup::{HoleSetup, PlaySettings, dictionary, vector3},
+};
 
 const MAGIC: &[u8; 8] = b"LLHOLE01";
 const FORMAT: &str = "links-lab-hole-record";
@@ -108,6 +111,9 @@ pub struct HoleRecord {
     pub setup: HoleSetup,
     pub driver: Dict,
     pub entries: Vec<Entry>,
+    /// The player's swing setup when the hole began, as `SwingSetup::record_text` writes it.
+    /// None for a hole a library or agent began, which has no player.
+    pub swing_setup: Option<String>,
 }
 
 impl HoleRecord {
@@ -131,6 +137,7 @@ impl HoleRecord {
             setup,
             driver,
             entries: Vec::new(),
+            swing_setup: None,
         }
     }
 
@@ -179,18 +186,26 @@ impl HoleRecord {
                 Ok(Variant::Dict(dict))
             })
             .collect::<Result<_, Error>>()?;
-        let dict = dictionary([
-            ("format", FORMAT.into()),
-            ("versions", Variant::Dict(self.versions.clone())),
-            (
-                "course_revision",
-                self.setup.course_revision.as_str().into(),
+        let dict = dictionary(
+            [
+                ("format", FORMAT.into()),
+                ("versions", Variant::Dict(self.versions.clone())),
+                (
+                    "course_revision",
+                    self.setup.course_revision.as_str().into(),
+                ),
+                ("setup", Variant::Dict(self.setup.to_dict())),
+                ("settings", Variant::Dict(self.setup.settings.to_dict())),
+                ("driver", Variant::Dict(self.driver.clone())),
+                ("entries", Variant::Array(Array::new(entries))),
+            ]
+            .into_iter()
+            .chain(
+                self.swing_setup
+                    .as_deref()
+                    .map(|text| ("swing_setup", text.into())),
             ),
-            ("setup", Variant::Dict(self.setup.to_dict())),
-            ("settings", Variant::Dict(self.setup.settings.to_dict())),
-            ("driver", Variant::Dict(self.driver.clone())),
-            ("entries", Variant::Array(Array::new(entries))),
-        ]);
+        );
         let body = variant::encode(&Variant::Dict(dict))?;
         let size = u32::try_from(body.len()).map_err(|_| Refusal::LengthMismatch)?;
         let mut bytes = Vec::with_capacity(MAGIC.len() + 4 + body.len());
@@ -251,11 +266,23 @@ impl HoleRecord {
                 }
             })
             .collect::<Result<_, Error>>()?;
+        let swing_setup = match dict.get("swing_setup") {
+            None => None,
+            Some(Variant::String(text)) if SwingSetup::from_text(text).is_some() => {
+                Some(text.clone())
+            }
+            Some(_) => {
+                return Err(
+                    malformed("swing_setup", "the record's swing setup cannot be read").into(),
+                );
+            }
+        };
         Ok(Self {
             versions: versions.dict.clone(),
             setup,
             driver: driver.clone(),
             entries,
+            swing_setup,
         })
     }
 }

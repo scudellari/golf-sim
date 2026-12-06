@@ -13,6 +13,7 @@
 )]
 
 use golf_sim::{
+    console::swing_styles::SwingSetup,
     records::{
         hole::{DecisionEntry, DecisionKind, Refusal, StrokeFacts, decode_envelope},
         round::{Ending, PickUpRule, RoundHole},
@@ -56,7 +57,13 @@ pub fn decode_hole(bytes: &[u8], course_id: &str) -> Result<ReferenceHoleRecord,
         return Err(Refusal::UnsupportedFormat(written.into()));
     }
     if dictionary.get("swing_setup").is_some() {
-        string_field(&dictionary, "swing_setup", "swing_setup")?;
+        let text = string_field(&dictionary, "swing_setup", "swing_setup")?;
+        if SwingSetup::from_text(text).is_none() {
+            return Err(Refusal::Invalid(golf_sim_base::Error::Malformed {
+                path: "swing_setup".into(),
+                message: "the record's swing setup cannot be read".into(),
+            }));
+        }
     }
     for key in ["sim", "stroke", "rules"] {
         string_field(versions, key, &format!("versions.{key}"))?;

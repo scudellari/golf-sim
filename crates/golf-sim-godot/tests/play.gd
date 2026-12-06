@@ -38,6 +38,9 @@ func _init() -> void:
 	var refused := session.handle(command)
 	var round := GolfSession.open_round(course, 1, "middle", {})
 	var range := GolfSession.open_range(1, {})
+	var styled := profile.duplicate()
+	styled["swing_setup"] = '{"calibrations":{"rolled_chord/mouse":"{\\"extra\\":{},\\"pointer\\":0,\\"px_per_unit\\":400.0,\\"swings\\":5}"},"forgiveness":"Club","format":"swing-setup/1","guide":false,"pointer":"Mouse","style":"rolled_chord","style_putts":true}'
+	var styled_hole := GolfSession.open_hole(course, 1, "middle", null, 1, styled, 0)
 	var pin: Vector3 = session.view(0)["hole"]["pin"]
 	var tail := GolfSession.log_tail(20)
 	var last := session.traces(1)
@@ -58,6 +61,7 @@ func _init() -> void:
 		"result_samples": session.last_result()["positions"].size(),
 		"doubles": _doubles(session.last_result()),
 		"exact": _exact(course, profile),
+		"swing_setup": bytes_to_var(styled_hole.record().slice(12)).get("swing_setup", "") if styled_hole != null else "",
 		"scheme": _scheme(course, profile),
 		"observed": session.observe() != null,
 		"commit": GolfSession.versions().get("commit", ""),

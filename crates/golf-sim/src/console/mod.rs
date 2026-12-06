@@ -31,6 +31,7 @@ use self::{
     address::{AddressState, Change, Setup, Situation},
     command::{Command, Input},
     stroke_loop::{AddressWorld, LoopJob, LoopMode, Pause, Step, StrokeLoop},
+    swing_styles::SwingSetup,
     view::{ConsoleView, HudView, Phase},
 };
 use crate::{
@@ -175,7 +176,12 @@ impl Console {
         Self::opening(hole, profile, true)
     }
 
-    fn opening(hole: Hole, profile: Profile, briefing: bool) -> Self {
+    fn opening(mut hole: Hole, profile: Profile, briefing: bool) -> Self {
+        let swing = profile
+            .swing
+            .clone()
+            .unwrap_or_else(|| SwingSetup::for_mode(profile.settings.info_mode));
+        hole.begin_with_swing_setup(swing.record_text());
         let placeholder = Situation {
             ball: BallLie::on(Surface::Tee, Sit::Normal, Vec3::ZERO),
             clock_s: 0.0,

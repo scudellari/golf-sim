@@ -17,6 +17,7 @@ use golf_sim_swing::scheme::{
 use serde_json::Value;
 
 use super::command::{Command, Input};
+use crate::setup::Mode;
 
 const FORMAT: &str = "swing-setup/1";
 /// The reference's `SwingStamp.Kind` of a key or a button going down.
@@ -74,6 +75,40 @@ impl SwingSetup {
             calibrations,
             style_putts,
         })
+    }
+
+    /// The setup a player has before choosing one: the meter, Championship forgiveness at Tour
+    /// and Club at the other levels, and no guide.
+    pub fn for_mode(mode: Mode) -> Self {
+        Self {
+            style_id: "meter".to_owned(),
+            forgiveness: if mode == Mode::Tour {
+                Level::Championship
+            } else {
+                Level::Club
+            },
+            guide: false,
+            pointer: Pointer::Mouse,
+            calibrations: Vec::new(),
+            style_putts: false,
+        }
+    }
+
+    /// The text a hole record keeps of the setup a hole began with, as the reference's
+    /// `HoleRecord.begin` writes it: the style, the forgiveness, the guide and the pointer, with
+    /// no calibrations and no `style_putts`. A style id is a plain identifier, so JSON's escaping
+    /// of it matches Godot's.
+    pub fn record_text(&self) -> String {
+        let pointer = match self.pointer {
+            Pointer::Mouse => "Mouse",
+            Pointer::Trackpad => "Trackpad",
+        };
+        format!(
+            r#"{{"calibrations":{{}},"forgiveness":"{}","format":"{FORMAT}","guide":{},"pointer":"{pointer}","style":{}}}"#,
+            self.forgiveness.name(),
+            self.guide,
+            Value::from(self.style_id.as_str()),
+        )
     }
 
     /// The chosen scheme style, or None for the meter or a style this build does not list, which

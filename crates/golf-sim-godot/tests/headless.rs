@@ -156,6 +156,13 @@ fn a_headless_godot_plays_hole_one_to_the_cup() {
         "an unknown club is refused"
     );
     assert_eq!(exact["replays"], true, "its record replays");
+    assert_eq!(
+        result["swing_setup"].as_str(),
+        Some(
+            r#"{"calibrations":{},"forgiveness":"Club","format":"swing-setup/1","guide":false,"pointer":"Mouse","style":"rolled_chord"}"#
+        ),
+        "a hole opened with the host's swing setup keeps it in its record, with no calibrations"
+    );
     let scheme = &result["scheme"];
     assert_eq!(
         scheme["kinds"],

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The record keeps the swing setup the hole began with.** A hole the console plays writes `swing_setup` in its record, as the reference's record does: the style, the forgiveness, the guide and the pointer of the player's setup when the hole began, with no calibrations, or the meter of the player's level when there is none. A setup chosen later in the hole leaves it. A hole rebuilt from a record keeps the record's own. A record whose `swing_setup` is not a setup's text is refused, by the reader and by the testkit's reference reader. A hole a library or agent begins keeps none, and replay never reads it. The binding's profile dictionary takes the session's setup text under `swing_setup`, so a hole the game opens begins with it.
 - **The meter's demos.** On the range the demo keys play the meter's four demos, as the reference's demo player does: the power pressed on the mark and the ring at its close, the ring two windows early and two late, and the power 0.1 short of the mark, each with its flight and its card. A demo swings with no reticle. The view's meter is the demo's while it swings. A meter swing also hears a key-down of the press lane as a press, as the reference's meter does, so a meter tape plays through it. The demo's flights are still judged in the call that starts or renews it, where the reference runs them as worker jobs.
 
 ## 0.12.0 (2026-12-06)

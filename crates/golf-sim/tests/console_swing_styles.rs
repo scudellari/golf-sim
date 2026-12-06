@@ -129,6 +129,12 @@ fn a_hole_played_in_each_style_from_its_stamps_gives_the_references_entries() {
             panic!("{id}: expected a record");
         };
         let reference = decode_hole(bytes, "test-course").unwrap();
+        let header = golf_sim::records::hole::decode_envelope(bytes).unwrap();
+        assert_eq!(
+            console.hole().record().swing_setup.as_deref(),
+            header.get("swing_setup").and_then(Variant::as_str),
+            "{id}: the record keeps the setup the hole began with, as the reference's"
+        );
         let played: Vec<_> = console
             .hole()
             .record()
@@ -535,4 +541,113 @@ fn easy_names_the_costliest_miss_and_the_other_levels_none() {
         }
     }
     assert!(named > 0, "a reference stroke has a miss to name");
+}
+
+/// The record keeps the swing setup the hole began with, as the reference's does: the style, the
+/// forgiveness, the guide and the pointer, with no calibrations. A setup chosen later in the hole
+/// leaves it, a player with none keeps the meter of their level, and a library hole keeps none.
+#[test]
+fn the_record_keeps_the_swing_setup_the_hole_began_with() {
+    use golf_sim::{console::swing_styles::SwingSetup, records::hole::HoleRecord};
+    let course = Course::open(&testdata().join("courses/test-course")).unwrap();
+    let setup = HoleSetup::standard(&course, 1, Seed(3));
+    let chosen = setup_text("rolled_chord", 5).replacen('{', r#"{"style_putts":true,"#, 1);
+    let profile = Profile {
+        settings: setup.settings,
+        starter_choice_made: true,
+        swing: SwingSetup::from_text(&chosen),
+        ..Profile::default()
+    };
+    let mut console = Console::new(Hole::start(course.clone(), setup.clone()).unwrap(), profile);
+    let kept = r#"{"calibrations":{},"forgiveness":"Club","format":"swing-setup/1","guide":false,"pointer":"Mouse","style":"rolled_chord"}"#;
+    assert_eq!(console.hole().record().swing_setup.as_deref(), Some(kept));
+    console.advance(250_000).unwrap();
+    console
+        .handle(Command::new(
+            250_000,
+            Input::SwingSetup(setup_text("weighted_club", 0)),
+        ))
+        .unwrap();
+    let bytes = console.hole().record().to_bytes().unwrap();
+    let read = HoleRecord::from_bytes(&bytes).unwrap();
+    assert_eq!(
+        read.swing_setup.as_deref(),
+        Some(kept),
+        "a setup chosen later leaves it"
+    );
+
+    let mut tour = setup.clone();
+    tour.settings.info_mode = Mode::Tour;
+    let plain = Profile {
+        settings: tour.settings,
+        starter_choice_made: true,
+        ..Profile::default()
+    };
+    let console = Console::new(Hole::start(course.clone(), tour).unwrap(), plain);
+    assert_eq!(
+        console.hole().record().swing_setup.as_deref(),
+        Some(
+            r#"{"calibrations":{},"forgiveness":"Championship","format":"swing-setup/1","guide":false,"pointer":"Mouse","style":"meter"}"#
+        )
+    );
+
+    let library = Hole::start(course, setup).unwrap();
+    assert_eq!(library.record().swing_setup, None);
+    let bytes = library.record().to_bytes().unwrap();
+    assert_eq!(HoleRecord::from_bytes(&bytes).unwrap().swing_setup, None);
+}
+
+/// A hole rebuilt from its record keeps the record's swing setup, or none, whatever the player's
+/// setup now, as the reference's resume does, even with no entry left.
+#[test]
+fn a_resumed_hole_keeps_its_records_swing_setup() {
+    use golf_sim::{console::swing_styles::SwingSetup, records::hole::HoleRecord};
+    let course = Course::open(&testdata().join("courses/test-course")).unwrap();
+    let setup = HoleSetup::standard(&course, 1, Seed(3));
+    let other = Profile {
+        settings: setup.settings,
+        starter_choice_made: true,
+        swing: SwingSetup::from_text(&setup_text("weighted_club", 0)),
+        ..Profile::default()
+    };
+    let began = Console::new(
+        Hole::start(course.clone(), setup.clone()).unwrap(),
+        Profile {
+            settings: setup.settings,
+            starter_choice_made: true,
+            ..Profile::default()
+        },
+    );
+    let kept = began.hole().record().swing_setup.clone();
+    assert!(
+        kept.as_deref()
+            .is_some_and(|text| text.contains(r#""style":"meter""#))
+    );
+    let bytes = began.hole().record().to_bytes().unwrap();
+    let resumed = Console::new(Hole::resume(course.clone(), &bytes).unwrap(), other.clone());
+    assert_eq!(resumed.hole().record().swing_setup, kept);
+
+    let library = Hole::start(course.clone(), setup).unwrap();
+    let bytes = library.record().to_bytes().unwrap();
+    let resumed = Console::new(Hole::resume(course, &bytes).unwrap(), other);
+    assert_eq!(resumed.hole().record().swing_setup, None);
+    assert_eq!(
+        HoleRecord::from_bytes(&resumed.hole().record().to_bytes().unwrap())
+            .unwrap()
+            .swing_setup,
+        None
+    );
+}
+
+/// A record whose swing setup is not a setup's text cannot be read, as in the reference.
+#[test]
+fn a_record_with_an_unreadable_swing_setup_is_refused() {
+    use golf_sim::records::hole::HoleRecord;
+    let course = Course::open(&testdata().join("courses/test-course")).unwrap();
+    let setup = HoleSetup::standard(&course, 1, Seed(3));
+    let hole = Hole::start(course, setup).unwrap();
+    let mut record = hole.record().clone();
+    record.swing_setup = Some("not a setup".to_owned());
+    let refusal = HoleRecord::from_bytes(&record.to_bytes().unwrap()).unwrap_err();
+    assert!(refusal.to_string().contains("swing setup"), "{refusal}");
 }

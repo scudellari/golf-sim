@@ -69,6 +69,9 @@ pub struct Hole {
     ball_lie: BallLie,
     last_lie: BallLie,
     rest_lie: BallLie,
+    /// True for a hole begun here, false for one rebuilt from a record, whose swing setup is the
+    /// record's own.
+    begun_here: bool,
     original_lie: Option<BallLie>,
     trace_limit: usize,
     traces: VecDeque<Trace>,
@@ -218,6 +221,7 @@ impl Hole {
         let mut record = HoleRecord::from_bytes(bytes)?;
         let entries = std::mem::take(&mut record.entries);
         let mut hole = Self::from_header(course, record, round)?;
+        hole.begun_here = false;
         for entry in entries {
             hole.apply(entry, Commit::Replay)?;
         }
@@ -265,6 +269,7 @@ impl Hole {
             ball_lie,
             last_lie: ball_lie,
             rest_lie: ball_lie,
+            begun_here: true,
             original_lie: None,
             trace_limit: 0,
             traces: VecDeque::new(),
@@ -523,6 +528,14 @@ impl Hole {
         Ok(self.apply(entry, Commit::Seeded { rest })?)
     }
 
+    /// Keeps the player's swing setup as the one the hole began with, on a hole begun here that
+    /// has no entry yet. A hole rebuilt from a record keeps the record's own, or none.
+    pub(crate) fn begin_with_swing_setup(&mut self, text: String) {
+        if self.begun_here && self.record.entries.is_empty() {
+            self.record.swing_setup = Some(text);
+        }
+    }
+
     pub fn record(&self) -> &HoleRecord {
         &self.record
     }
@@ -591,6 +604,7 @@ impl Hole {
             ball_lie: self.ball_lie,
             last_lie: self.last_lie,
             rest_lie: self.rest_lie,
+            begun_here: self.begun_here,
             original_lie: self.original_lie,
             trace_limit: 0,
             traces: VecDeque::new(),

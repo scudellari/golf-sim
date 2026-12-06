@@ -8,7 +8,9 @@ use golf_sim::{
     conditions::{
         analysis::value::CourseAnalysis, generate, plan::RoundPlan, request::RoundRequest,
     },
-    console::{Console, Event, EventKind, command::Command, round::RoundConsole},
+    console::{
+        Console, Event, EventKind, command::Command, round::RoundConsole, swing_styles::SwingSetup,
+    },
     hole::{Hole, InRound, prompt::ActionRefusal},
     range::{Range, setup::RangeSetup},
     records::{
@@ -40,7 +42,8 @@ impl GolfSession {
     /// Hole `hole` of `course` from the `tees` tees. `day` is null for the constant day, a seed
     /// for a random generated day, or a round request's dictionary (seed, year, month, day,
     /// tee_time_s). `seed` seeds the hole's strokes. `profile` is the profile file's dictionary,
-    /// or empty for the default player. The hole keeps the last `traces` strokes' traces. Null
+    /// or empty for the default player, with the session's swing setup text under `swing_setup`
+    /// when the host has one, which the hole's record keeps. The hole keeps the last `traces` strokes' traces. Null
     /// with a warning in the log when the hole or its day does not open.
     #[func]
     fn open_hole(
@@ -433,7 +436,16 @@ fn profile_of(profile: &Variant) -> Result<Profile, String> {
     if dict.entries().is_empty() {
         return Ok(Profile::default());
     }
-    let profile = Profile::from_dict(&dict);
+    let mut profile = Profile::from_dict(&dict);
+    // The profile file does not keep the session's swing setup. A host that has one adds its
+    // text under `swing_setup`, so the hole's record begins with it, as the reference's does.
+    match dict.get("swing_setup") {
+        None => {}
+        Some(text) => match text.as_str().and_then(SwingSetup::from_text) {
+            Some(setup) => profile.swing = Some(setup),
+            None => log::refused("profile: the swing setup cannot be read"),
+        },
+    }
     for problem in &profile.problems {
         log::refused(&format!("profile: {problem}"));
     }
