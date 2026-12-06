@@ -552,8 +552,9 @@ impl Hole {
         self.rules.ball().map(|_| self.ball_lie)
     }
 
-    /// How high the last stroke's ball sits in the lie it came to rest in, for its playback. None
-    /// before a stroke and when the ball did not come to rest on the ground, as when it was holed.
+    /// How high the last stroke's ball sits in the lie it came to rest in, as `BallLie::sits_m`
+    /// gives it, for its playback. None before a stroke and when the ball did not come to rest on
+    /// the ground, as when it was holed.
     pub fn played_sits_m(&self) -> Option<Real> {
         self.played_sits_m
     }

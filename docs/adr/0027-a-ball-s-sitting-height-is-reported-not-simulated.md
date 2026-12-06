@@ -1,6 +1,6 @@
 # 0027. A ball's sitting height is reported, not simulated
 
-- Status: Accepted
+- Status: Accepted, amended below (2026-12-06)
 - Date: 2026-12-06
 
 ## Context
@@ -24,3 +24,10 @@
 
 - Only that event moves, by 2 to 4 mm on a putt. Every layer is recorded again at the reference's 0.13.2, and the bundles that store a played putt are made again.
 - The hole layer's playback check lets a strike's launch event differ from the launch position in height only, by no more than a lie lifts or sinks the ball. A drop's must still equal it.
+
+## Amendment, 2026-12-06: a ball on the green sits on the ground
+
+- **Context.** A putt is struck from the ground, but `AddressView::ball_sits_m` said a ball on the green sat 2 mm up. A host that draws the ball at that height saw it drop 2 mm at a putt's impact.
+- **Decision.** The views sit a ball that is not on a tee and sits at most 4 mm up, the height the lie holds fully (`SUPPORTED_LIE_HEIGHT_M`), on the ground. `BallLie::sits_m` gives the height for both fields. A putt from such a lie starts on the ground: the strike puts a ball there whenever its stroke rolls off the lie. The roll rests it on the ground, so the playback's rest and the next address agree.
+- **What it costs.** Two strokes from such a lie still start at the lie's height. One is a lofted stroke. The other is a stroke that leaves the lie upward faster than the lie absorbs, about 0.24 m/s. A host sees that ball rise 2 to 4 mm at impact, where the stroke is fast. A ball sitting down in sand or a divot keeps its negative height.
+- **Alternatives.** Keeping the 2 mm in the strike is the roll at the lie's height above, which moves thousands of events. Reporting 0 only with the putter in hand would make the ball's height change with the club, and the rest and the next address would disagree on every green.

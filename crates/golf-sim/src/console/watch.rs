@@ -18,9 +18,9 @@ pub struct PlaybackView {
     /// Seconds since the shot played out. Zero until then.
     pub rest_s: Real,
     pub holed: bool,
-    /// How far the bottom of the ball sits above the ground in the lie it comes to rest in. The
-    /// samples keep a ball on the ground one radius above it, so a game that draws them eases the
-    /// ball to this height once it stops. Negative for a ball that sits down in sand. None unless
+    /// How far the bottom of the ball sits above the ground in the lie it comes to rest in, as
+    /// `BallLie::sits_m` gives it. The samples keep a ball on the ground one radius above it, so a
+    /// game that draws them eases the ball to this height once it stops. Negative for a ball that sits down in sand. None unless
     /// the stroke ends at rest on a hole: on the range, and for a ball holed, in water or timed out.
     pub rest_sits_m: Option<Real>,
 }

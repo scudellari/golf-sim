@@ -2,7 +2,7 @@
 
 use golf_sim_base::{Real, Seed, Surface, Vec2, Vec3, fm, seed::SeedStream};
 use golf_sim_course::legal::StanceFootprint;
-use golf_sim_physics::{samplers::GroundSampler, values::Lie};
+use golf_sim_physics::{samplers::GroundSampler, tunables::SUPPORTED_LIE_HEIGHT_M, values::Lie};
 
 const MIN_SPAN_M: Real = 0.05;
 
@@ -110,11 +110,52 @@ impl BallLie {
     pub fn is_teed(&self) -> bool {
         self.surface == Surface::Tee
     }
+
+    /// How far a view sits the bottom of the ball above the ground: `tee_height_m` on a tee, and
+    /// the lie's sitting height elsewhere, except that a ball sitting at most 4 mm up, the height
+    /// its lie holds fully, is on the ground. The strike puts it there for a stroke that rolls off
+    /// the lie, as a putt does, and the roll rests it there. A lofted stroke from such a lie starts
+    /// at the lie's height (ADR 0027).
+    pub fn sits_m(&self, tee_height_m: Real) -> Real {
+        if self.is_teed() {
+            tee_height_m
+        } else if self.ball_height_m > 0.0 && self.ball_height_m <= SUPPORTED_LIE_HEIGHT_M {
+            0.0
+        } else {
+            self.ball_height_m
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_view_sits_a_ball_its_lie_holds_fully_on_the_ground() {
+        let sits = |surface, sit| BallLie::on(surface, sit, Vec3::ZERO).sits_m(0.03);
+        assert_eq!(sits(Surface::Green, Sit::Normal), 0.0, "2 mm on a green");
+        assert_eq!(
+            sits(Surface::Fringe, Sit::Normal),
+            0.0,
+            "4 mm on the fringe"
+        );
+        assert_eq!(
+            sits(Surface::Fairway, Sit::Normal),
+            0.005,
+            "5 mm in the fairway"
+        );
+        assert_eq!(
+            sits(Surface::Bunker, Sit::Down),
+            -0.012,
+            "sitting down in sand"
+        );
+        assert_eq!(
+            sits(Surface::Tee, Sit::Normal),
+            0.03,
+            "the tee height on a tee"
+        );
+    }
 
     #[test]
     fn only_the_leaf_stand_contributes_to_fescue_density() {

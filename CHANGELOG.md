@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A ball on the green sits on the ground in the views.** `AddressView::ball_sits_m` and `PlaybackView::rest_sits_m` give 0 for a ball that is not on a tee and sits at most 4 mm up, as on a green, where a putt is struck from the ground. A host that draws the ball at `ball_sits_m` no longer sees it drop 2 mm at a putt's impact. A lofted stroke from such a lie still starts at the lie's height. `BallLie::sits_m` gives the height (ADR 0027).
+
 ## 0.14.0 (2026-12-06)
 
 A swing style shows its panel in the loop view.

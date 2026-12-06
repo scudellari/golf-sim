@@ -48,9 +48,9 @@ pub struct AddressView {
     pub flagstick_in: bool,
     pub slope_along_rad: Real,
     pub slope_across_rad: Real,
-    /// How far the bottom of the ball sits above the ground at address: the tee height the
-    /// strike uses on a tee, the lie's sitting height elsewhere, negative in sand or a divot. The
-    /// strike starts the ball's centre this far plus its radius above the ground.
+    /// How far the bottom of the ball sits above the ground at address, as `BallLie::sits_m` gives
+    /// it: the tee height the strike uses on a tee, 0 in a lie that holds the ball within 4 mm of
+    /// the ground, the lie's sitting height elsewhere, negative in sand or a divot.
     pub ball_sits_m: Real,
 }
 

@@ -350,7 +350,7 @@ impl Hole {
         self.read_stock(entry.facts.club_id, entry.facts.address.clone());
         self.last_lie = self.ball_lie;
         self.rest_lie = lie;
-        self.played_sits_m = (result.outcome.end == End::AtRest).then_some(lie.ball_height_m);
+        self.played_sits_m = (result.outcome.end == End::AtRest).then_some(lie.sits_m(0.0));
         self.follow(rules);
         if let Some(trace) = trace {
             if self.traces.len() == self.trace_limit {

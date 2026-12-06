@@ -1012,7 +1012,7 @@ impl StrokeLoop {
             flagstick_in: address.flagstick_in,
             slope_along_rad: lie.slope_along_rad,
             slope_across_rad: lie.slope_across_rad,
-            ball_sits_m: lie.sim_lie(setup.address.tee_height_m).ball_height_m,
+            ball_sits_m: lie.ball.sits_m(setup.address.tee_height_m),
         }
     }
 }

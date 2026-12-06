@@ -372,6 +372,59 @@ fn the_view_says_how_high_the_ball_sits_at_address_and_at_rest() {
     );
 }
 
+/// Swings at `t0` to the meter's target power and on its mark. Returns the impact's stamp.
+fn stroke_on_the_mark(console: &mut Console, t0: i64) -> i64 {
+    press(console, t0);
+    let meter = console.view(t0).stroke.meter.unwrap();
+    let top = t0 + (meter.target_power / meter.meter_rate_per_s * 1e6).round() as i64;
+    press(console, top);
+    let impact = top + (console.view(top).stroke.meter.unwrap().ring_s * 1e6).round() as i64;
+    press(console, impact);
+    impact
+}
+
+#[test]
+fn a_putt_strikes_the_ball_where_the_view_sits_it_on_the_green() {
+    let mut console = console(Mode::Caddie);
+    let mut t = 1_000_000;
+    let mut rest_sits_m = None;
+    while console.view(t).stroke.address.club != ClubId::Putter {
+        assert!(
+            t < 400_000_000,
+            "the caddie hands over the putter on the green"
+        );
+        let impact = stroke_on_the_mark(&mut console, t);
+        rest_sits_m = console
+            .view(impact + 100_000)
+            .stroke
+            .playback
+            .unwrap()
+            .rest_sits_m;
+        t = impact + 60_000_000;
+        console.advance(t).unwrap();
+        assert_eq!(console.view(t).stroke.phase, Phase::Address);
+    }
+    let green = console.view(t).stroke;
+    assert_eq!(
+        (rest_sits_m, green.address.ball_sits_m),
+        (Some(0.0), 0.0),
+        "a ball on the green sits on the ground at rest and at address"
+    );
+    stroke_on_the_mark(&mut console, t);
+    let putt = &console.last_result().unwrap().playback;
+    let radius = golf_sim_physics::tunables::BALL.radius_m;
+    let sitting = green.ball_position + Vec3::new(0.0, radius + green.address.ball_sits_m, 0.0);
+    // On a slope the roll holds the centre one radius off the ground along its normal, a micron
+    // higher than one radius straight up.
+    assert!(
+        (putt.events[0].position - sitting).length() < 1e-5
+            && (putt.positions[0] - sitting).length() < 1e-5,
+        "the putt's strike and first sample start where the view sits the ball: {:?}, {:?}, {sitting:?}",
+        putt.events[0].position,
+        putt.positions[0]
+    );
+}
+
 #[test]
 fn a_level_changed_in_the_watch_plans_the_next_address() {
     let mut console = console(Mode::Tour);
