@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A touchdown at a flight step's end is proved.** When a touchdown falls on opposite sides of a flight step's end in the reference and the core, the two shots' playback samples part by one sample interval. The testkit's precision proof replays the flight to that touchdown at both precisions, requires a bounce it starts from to agree in the two shots within single-precision rounding, the reference's replay to give the recorded touchdown and the double replay the core's, and compares the shots without the extra step's sample and the catch-up sample (ADR 0029).
+
 ## 0.16.0 (2026-12-06)
 
 The range gives a swing style's timing cue, the meter's practice refusal sends no event, and a host's own scheme compiles again.

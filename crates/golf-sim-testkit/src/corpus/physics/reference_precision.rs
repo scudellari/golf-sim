@@ -1,10 +1,10 @@
-//! A stroke's flight from launch to its first event, and a pure roll to its rest, replayed with the
-//! core's operations in the reference's precision. The reference keeps vectors in single
-//! precision and scalars in double precision, and rounds each vector operation's result. It keeps the ball's position in double
-//! scalars and rounds it only where a query or an event takes a vector. The replay does the same,
-//! operation for operation, so it reproduces the reference's first event to the bit, and in double
-//! precision it reproduces the core's. The first event is the apex or a trunk contact; any other contact before
-//! the apex is refused.
+//! A stroke's flight from launch to its first event, a flight to its touchdown, and a pure roll to
+//! its rest, replayed with the core's operations in the reference's precision. The reference keeps
+//! vectors in single precision and scalars in double precision, and rounds each vector operation's
+//! result. It keeps the ball's position in double scalars and rounds it only where a query or an
+//! event takes a vector. The replay does the same, operation for operation, so it reproduces the
+//! reference's first event to the bit, and in double precision it reproduces the core's. The first
+//! event is the apex or a trunk contact; any other contact before the apex is refused.
 
 use golf_sim_base::{Real, Surface, Vec2, Vec3, fm, num::smoothstep};
 use golf_sim_course::{
@@ -14,7 +14,7 @@ use golf_sim_course::{
 use golf_sim_physics::{
     air, cup,
     flight::coefficients,
-    samplers::{AirSample, AirSampler, GroundSampler},
+    samplers::{AirSample, AirSampler, GroundSample, GroundSampler},
     tunables as t,
     values::{BallSpec, Cup, EventKind, Launch, ObstacleKind},
 };
@@ -178,58 +178,61 @@ impl LocalAir {
     }
 }
 
-/// Replays the flight to its first event after launch.
-pub(crate) fn first_event(flight: &Flight<'_>, p: Precision) -> Result<FirstEvent, String> {
-    let Flight {
-        launch,
-        ball,
-        ground,
-        ..
-    } = *flight;
-    let dt = t::FLIGHT_DT * flight.step_scale;
-    let position = p.v(launch.position);
-    let (mut x, mut y, mut z) = (position.x, position.y, position.z);
-    let mut velocity = p.v(launch.velocity);
-    let mut spin = p.v(launch.spin);
-    let lie = ground.sample_ground(x, z);
-    let clearance = (position.y - lie.height_m) * lie.normal.y - ball.radius_m;
-    let normal_speed = velocity.dot(lie.normal);
-    if clearance <= t::CONTACT_SLOP_M && normal_speed < -t::CONTACT_SLOP_M {
-        return Err("the launch touches down".into());
+impl Flight<'_> {
+    fn dt(&self) -> Real {
+        t::FLIGHT_DT * self.step_scale
     }
-    if clearance <= t::SUPPORT_BLEND_HEIGHT_M && normal_speed >= -t::CONTACT_SLOP_M {
-        let supported = 1.0
-            - smoothstep(
-                t::SUPPORTED_LIE_HEIGHT_M,
-                t::SUPPORT_BLEND_HEIGHT_M,
-                clearance,
-            );
-        let settle = fm::sqrt(2.0 * t::GRAVITY * lie.normal.y * t::MIN_HOP_HEIGHT_M);
-        let absorbed = normal_speed.min(settle)
-            * supported
-            * (1.0 - smoothstep(settle, 3.0 * settle, normal_speed));
-        if absorbed != 0.0 {
-            return Err("the lie absorbs part of the launch".into());
+
+    /// The launch's lie, refused when the ball starts on the ground or the lie absorbs part of the
+    /// launch.
+    fn lie(&self, p: Precision) -> Result<GroundSample, String> {
+        let position = p.v(self.launch.position);
+        let lie = self.ground.sample_ground(position.x, position.z);
+        let clearance = (position.y - lie.height_m) * lie.normal.y - self.ball.radius_m;
+        let normal_speed = p.v(self.launch.velocity).dot(lie.normal);
+        if clearance <= t::CONTACT_SLOP_M && normal_speed < -t::CONTACT_SLOP_M {
+            return Err("the launch touches down".into());
         }
+        if clearance <= t::SUPPORT_BLEND_HEIGHT_M && normal_speed >= -t::CONTACT_SLOP_M {
+            let supported = 1.0
+                - smoothstep(
+                    t::SUPPORTED_LIE_HEIGHT_M,
+                    t::SUPPORT_BLEND_HEIGHT_M,
+                    clearance,
+                );
+            let settle = fm::sqrt(2.0 * t::GRAVITY * lie.normal.y * t::MIN_HOP_HEIGHT_M);
+            let absorbed = normal_speed.min(settle)
+                * supported
+                * (1.0 - smoothstep(settle, 3.0 * settle, normal_speed));
+            if absorbed != 0.0 {
+                return Err("the lie absorbs part of the launch".into());
+            }
+        }
+        Ok(lie)
     }
-    let mut ground_height = lie.height_m;
-    let mut time = 0.0;
-    loop {
-        if time >= t::MAX_SHOT_TIME_S {
-            return Err("no apex".into());
-        }
-        let from = Vec3::new(x, y, z);
+
+    /// One flight step from `from`, `ground_height` above the ground below it: the velocity at the
+    /// step's end and the travel over it.
+    fn step(
+        &self,
+        p: Precision,
+        time: Real,
+        from: Vec3,
+        ground_height: Real,
+        before: Vec3,
+        spin: Vec3,
+    ) -> Result<(Vec3, Vec3), String> {
+        let dt = self.dt();
         let query = p.v(from);
-        let before = velocity;
-        if ground.canopy_density(query) > 0.0 {
-            return Err("a canopy before the first event".into());
+        if self.ground.canopy_density(query) > 0.0 {
+            return Err("a canopy on the flight".into());
         }
-        let sample = flight.air.sample_air(flight.t0 + time, query);
+        let sample = self.air.sample_air(self.t0 + time, query);
         if !air::valid(&sample) {
             return Err("invalid air".into());
         }
         let local = LocalAir::new(p, &sample, from.y - ground_height);
-        let acceleration = |v| local.acceleration(p, v, spin, ball);
+        let acceleration = |v| local.acceleration(p, v, spin, self.ball);
         let a1 = acceleration(before);
         let v2 = p.add(before, p.scale(a1, dt * 0.5));
         let a2 = acceleration(v2);
@@ -240,7 +243,34 @@ pub(crate) fn first_event(flight: &Flight<'_>, p: Precision) -> Result<FirstEven
         let gained = p.add(p.add(p.add(a1, p.scale(a2, 2.0)), p.scale(a3, 2.0)), a4);
         let after = p.add(before, p.scale(gained, dt / 6.0));
         let swept = p.add(p.add(p.add(before, p.scale(v2, 2.0)), p.scale(v3, 2.0)), v4);
-        let travel = p.scale(swept, dt / 6.0);
+        Ok((after, p.scale(swept, dt / 6.0)))
+    }
+}
+
+/// Replays the flight to its first event after launch.
+pub(crate) fn first_event(flight: &Flight<'_>, p: Precision) -> Result<FirstEvent, String> {
+    let Flight {
+        launch,
+        ball,
+        ground,
+        ..
+    } = *flight;
+    let dt = flight.dt();
+    let lie = flight.lie(p)?;
+    let position = p.v(launch.position);
+    let (mut x, mut y, mut z) = (position.x, position.y, position.z);
+    let mut velocity = p.v(launch.velocity);
+    let mut spin = p.v(launch.spin);
+    let mut ground_height = lie.height_m;
+    let mut time = 0.0;
+    loop {
+        if time >= t::MAX_SHOT_TIME_S {
+            return Err("no apex".into());
+        }
+        let from = Vec3::new(x, y, z);
+        let query = p.v(from);
+        let before = velocity;
+        let (after, travel) = flight.step(p, time, from, ground_height, before, spin)?;
         let to = Vec3::new(x + travel.x, from.y + travel.y, z + travel.z);
         let next = ground.sample_ground(x + travel.x, z + travel.z);
         if (to.y - next.height_m) * next.normal.y - ball.radius_m <= 0.0 {
@@ -305,6 +335,130 @@ pub(crate) fn first_event(flight: &Flight<'_>, p: Precision) -> Result<FirstEven
                 spin,
             });
         }
+    }
+}
+
+/// Where a flight to a touchdown starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FlightStart {
+    /// The stroke's launch.
+    Launch,
+    /// A bounce: its time, its point on the ground, and the velocity and spin it leaves with.
+    Bounce {
+        time_s: Real,
+        position: Vec3,
+        velocity: Vec3,
+        spin: Vec3,
+    },
+}
+
+/// Where and when a flight meets the ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ReplayedTouchdown {
+    pub time_s: Real,
+    pub position: Vec3,
+    pub velocity: Vec3,
+    /// The whole flight steps before the touchdown.
+    pub steps: u32,
+    /// The time at the end of the last whole step.
+    pub step_end_s: Real,
+}
+
+/// Replays a flight over a planar ground to its touchdown, with the core's flight step operation
+/// for operation. A canopy, an obstacle, the flagstick or the cup on the way is refused.
+pub(crate) fn touchdown(
+    flight: &Flight<'_>,
+    start: FlightStart,
+    p: Precision,
+) -> Result<ReplayedTouchdown, String> {
+    let Flight { ball, ground, .. } = *flight;
+    if !ground.is_planar() {
+        return Err("the ground is not planar".into());
+    }
+    let radius = ball.radius_m;
+    let clearance = |y: Real, below: &GroundSample| (y - below.height_m) * below.normal.y - radius;
+    let dt = flight.dt();
+    let (mut time, position, mut velocity, mut spin, mut below) = match start {
+        FlightStart::Launch => (
+            0.0,
+            p.v(flight.launch.position),
+            p.v(flight.launch.velocity),
+            p.v(flight.launch.spin),
+            flight.lie(p)?,
+        ),
+        FlightStart::Bounce {
+            time_s,
+            position,
+            velocity,
+            spin,
+        } => {
+            // The core leaves a bounce lifted by the contact slop, above the ground it touched.
+            let below = ground.sample_ground(position.x, position.z);
+            (
+                time_s,
+                position + p.scale(below.normal, t::CONTACT_SLOP_M),
+                p.v(velocity),
+                p.v(spin),
+                below,
+            )
+        }
+    };
+    let (mut x, mut y, mut z) = (position.x, position.y, position.z);
+    let mut steps = 0;
+    loop {
+        if time >= t::MAX_SHOT_TIME_S {
+            return Err("no touchdown".into());
+        }
+        let from = Vec3::new(x, y, z);
+        let before = velocity;
+        let (after, travel) = flight.step(p, time, from, below.height_m, before, spin)?;
+        let to = Vec3::new(x + travel.x, from.y + travel.y, z + travel.z);
+        if ground.obstacle_hit(p.v(from), p.v(to), radius).is_some() {
+            return Err("an obstacle on the flight".into());
+        }
+        let next = ground.sample_ground(to.x, to.z);
+        let end = clearance(to.y, &next);
+        let fraction = if end > 0.0 {
+            Real::INFINITY
+        } else {
+            let start = clearance(from.y, &below);
+            if start > 0.0 {
+                start / (start - end)
+            } else {
+                0.0
+            }
+        };
+        if let Some(cup) = flight.cup
+            && (cup::flagstick_hit(from, to, cup, radius).is_some()
+                || cup::rim_hit(from, to, cup.position, radius).is_some()
+                || cup::crosses_rim_height(from, to, cup.position, cup.position.y + radius) <= 1.0
+                || (fraction <= 1.0
+                    && (from.y + travel.y * fraction - cup.position.y - radius).abs() <= radius
+                    && cup::within(from + travel * fraction, cup.position, t::CUP_RADIUS_M)))
+        {
+            return Err("the cup on the flight".into());
+        }
+        if fraction <= 1.0 {
+            let (at_x, at_z) = (x + travel.x * fraction, z + travel.z * fraction);
+            let touched = ground.sample_ground(at_x, at_z);
+            return Ok(ReplayedTouchdown {
+                time_s: time + dt * fraction,
+                position: p.v(Vec3::new(
+                    at_x,
+                    touched.height_m + radius / touched.normal.y,
+                    at_z,
+                )),
+                velocity: p.lerp(before, after, fraction),
+                steps,
+                step_end_s: time,
+            });
+        }
+        (x, y, z) = (to.x, to.y, to.z);
+        velocity = after;
+        spin = p.scale(spin, fm::exp(-t::SPIN_DECAY_PER_S * dt));
+        time += dt;
+        steps += 1;
+        below = next;
     }
 }
 

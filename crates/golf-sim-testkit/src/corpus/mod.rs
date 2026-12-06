@@ -851,7 +851,24 @@ impl FixtureRun {
                         threshold: "rolling stop",
                         first_over_bound: failure.clone(),
                     })
-                    .map_err(|stop| format!("replay from recorded launch: {contact}; stop: {stop}"))
+                    .or_else(|stop| {
+                        physics::playback::verify_touchdown_tick(
+                            expected,
+                            &actual,
+                            &raw,
+                            limits,
+                            step_scale,
+                            |start, precision| {
+                                physics::replay_touchdown(case, course, None, start, precision)
+                            },
+                        )
+                        .map_err(|touchdown| {
+                            format!(
+                                "replay from recorded launch: {contact}; stop: {stop}; \
+                                 touchdown: {touchdown}"
+                            )
+                        })
+                    })
                 })?,
             ),
         };
@@ -924,20 +941,41 @@ impl FixtureRun {
                     |checkpoint| replay(Some(checkpoint)),
                 ) {
                     Ok(_) => "recorded launch, first contact",
-                    Err(contact) => {
-                        physics::playback::verify_stop(
-                            expected,
-                            &replayed,
-                            &raw,
-                            physics::playback::recorded_roll_from(case)?,
-                            limits,
-                            |start, precision| physics::replay_roll(case, course, start, precision),
-                        )
-                        .map_err(|stop| {
-                            format!("replay from recorded launch: {contact}; stop: {stop}")
-                        })?;
-                        "recorded launch, rolling stop"
-                    }
+                    Err(contact) => match physics::playback::verify_stop(
+                        expected,
+                        &replayed,
+                        &raw,
+                        physics::playback::recorded_roll_from(case)?,
+                        limits,
+                        |start, precision| physics::replay_roll(case, course, start, precision),
+                    ) {
+                        Ok(()) => "recorded launch, rolling stop",
+                        Err(stop) => {
+                            physics::playback::verify_touchdown_tick(
+                                expected,
+                                &replayed,
+                                &raw,
+                                limits,
+                                1.0,
+                                |start, precision| {
+                                    physics::replay_touchdown(
+                                        case,
+                                        course,
+                                        Some(&launch),
+                                        start,
+                                        precision,
+                                    )
+                                },
+                            )
+                            .map_err(|touchdown| {
+                                format!(
+                                    "replay from recorded launch: {contact}; stop: {stop}; \
+                                     touchdown: {touchdown}"
+                                )
+                            })?;
+                            "recorded launch, touchdown tick"
+                        }
+                    },
                 }
             }
             Err(failure) => return Err(format!("replay from recorded launch: {failure}").into()),

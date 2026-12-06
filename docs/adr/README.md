@@ -34,6 +34,7 @@ An ADR records one decision that shapes the core. It says what was decided, why,
 | [0026](0026-a-pressed-meter-stroke-keeps-its-forgiveness.md) | A pressed meter stroke keeps its forgiveness | Accepted | 2026-12-06 |
 | [0027](0027-a-ball-s-sitting-height-is-reported-not-simulated.md) | A ball's sitting height is reported, not simulated | Accepted, amended on 2026-12-06 | 2026-12-06 |
 | [0028](0028-a-rolling-stop-replays-the-reference-s-own-roll.md) | A rolling stop replays the reference's own roll | Accepted | 2026-12-06 |
+| [0029](0029-a-touchdown-at-a-step-s-end-is-proved-by-its-replays.md) | A touchdown at a step's end is proved by its replays | Accepted | 2026-12-06 |
 
 ## When to write one
 

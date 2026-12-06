@@ -23,7 +23,8 @@ use super::{
     flight::air_sample,
     impact::{ball, club, delivery, ground_sample, lie},
     reference_precision::{
-        self, FirstEvent, Flight, Grounds, Precision, ReplayedRest, Roll, RollStart,
+        self, FirstEvent, Flight, FlightStart, Grounds, Precision, ReplayedRest, ReplayedTouchdown,
+        Roll, RollStart,
     },
 };
 use crate::corpus::{
@@ -948,6 +949,33 @@ pub(in crate::corpus) fn replay_first_event(
         step_scale: stroke.options.step_scale,
     };
     reference_precision::first_event(&flight, precision)
+}
+
+/// Replays a stroke's flight from `start` to its touchdown, with the core's operations at
+/// `precision`.
+pub(in crate::corpus) fn replay_touchdown(
+    case: &Dict,
+    course: Option<&Course>,
+    recorded: Option<&Launch>,
+    start: FlightStart,
+    precision: Precision,
+) -> Result<ReplayedTouchdown, String> {
+    let stroke = integration(case, course, recorded)?;
+    if stroke.options.release {
+        return Err("a release starts on the ground".into());
+    }
+    let launch = stroke.launch.ok_or("missing recorded launch")?;
+    let flight = Flight {
+        launch: &launch,
+        ball: &stroke.ball,
+        air: &stroke.air,
+        ground: &*stroke.ground,
+        cup: stroke.cup,
+        trunks: &[],
+        t0: stroke.options.time_s,
+        step_scale: stroke.options.step_scale,
+    };
+    reference_precision::touchdown(&flight, start, precision)
 }
 
 /// Replays a stroke's pure roll to its rest, with the core's operations at `precision`.

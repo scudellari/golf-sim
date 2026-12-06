@@ -8,7 +8,9 @@ use golf_sim_physics::{
     integrator::Checkpoint as IntegrationCheckpoint, tunables as t, values::EventKind,
 };
 
-use super::reference_precision::{FirstEvent, Precision, ReplayedRest, Rest, RollStart};
+use super::reference_precision::{
+    FirstEvent, FlightStart, Precision, ReplayedRest, ReplayedTouchdown, Rest, RollStart,
+};
 use crate::tolerance::Layer;
 
 const STEP: Real = f32::EPSILON as Real;
@@ -762,6 +764,286 @@ pub(crate) fn verify_stop(
         return Err(format!("before the rest: {}", failure.message));
     }
     Ok(())
+}
+
+/// Proves a shot whose playback samples part at a touchdown that the two shots put on opposite
+/// sides of a flight step's end. Each whole flight step records a sample, so the shot whose step
+/// ends before its touchdown records one sample more there. The other shot's samples lag one
+/// sample interval behind until its next ground phase, where its shorter steps record one sample
+/// more. A flight that starts at a bounce needs the two shots' bounces within rounding of each
+/// other. `touchdown` replays the flight to the touchdown with the core's operations: from the
+/// reference's start at the reference's precision it must give the recorded touchdown, and from
+/// the core's unadjusted (`raw`) start in double precision the core's exactly. The two replays'
+/// whole steps must differ by one. Without those two samples, every checkpoint must lie within its
+/// row.
+pub(crate) fn verify_touchdown_tick(
+    expected: &Variant,
+    computed: &Variant,
+    raw: &Variant,
+    limits: &Layer,
+    step_scale: Real,
+    touchdown: impl Fn(FlightStart, Precision) -> Result<ReplayedTouchdown, String>,
+) -> Result<VerifiedResponse, String> {
+    let prefix = if expected
+        .as_dict()
+        .is_some_and(|fields| fields.get("playback").is_some())
+    {
+        "playback."
+    } else {
+        ""
+    };
+    let failure =
+        first_failure(expected, computed, prefix, limits).ok_or("no checkpoint leaves its row")?;
+    let refuse = |why: String| format!("{}; {why}", failure.message);
+    if !["times[", "positions["]
+        .iter()
+        .any(|sample| failure.path.starts_with(sample))
+    {
+        return Err(refuse("not a playback sample".into()));
+    }
+    let (reference, core) = (shot_fields(expected)?, shot_fields(raw)?);
+    let touchdowns = |shot| array(shot, "touchdowns").unwrap_or_default();
+    let index = touchdowns(reference)
+        .iter()
+        .zip(touchdowns(core))
+        .map_while(|(a, b)| Some(time(a.as_dict()?)?.min(time(b.as_dict()?)?)))
+        .take_while(|&stamp| stamp <= failure.time)
+        .count()
+        .checked_sub(1)
+        .ok_or_else(|| refuse("no touchdown before it".into()))?;
+    let reference_start = flight_start(reference, index)
+        .map_err(|why| refuse(format!("no replay of touchdowns[{index}]: {why}")))?;
+    let core_start = flight_start(core, index).map_err(|why| {
+        refuse(format!(
+            "no replay of the core's touchdowns[{index}]: {why}"
+        ))
+    })?;
+    if let (
+        FlightStart::Bounce {
+            time_s: a_time,
+            position: a_position,
+            velocity: a_velocity,
+            ..
+        },
+        FlightStart::Bounce {
+            time_s: b_time,
+            position: b_position,
+            velocity: b_velocity,
+            ..
+        },
+    ) = (reference_start, core_start)
+        && ((a_time - b_time).abs() > TIME_BOUND
+            || beyond_rounding(a_position, b_position)
+            || beyond_rounding(a_velocity, b_velocity))
+    {
+        return Err(refuse(format!(
+            "the bounces before touchdowns[{index}] differ by more than rounding"
+        )));
+    }
+    let replayed = touchdown(reference_start, Precision::Reference)
+        .map_err(|why| refuse(format!("no replay of touchdowns[{index}]: {why}")))?;
+    let own = touchdown(core_start, Precision::Double).map_err(|why| {
+        refuse(format!(
+            "no replay of the core's touchdowns[{index}]: {why}"
+        ))
+    })?;
+    let recorded = |shot| -> Result<(Real, Vec3, Vec3), String> {
+        let fields = touchdowns(shot)
+            .get(index)
+            .and_then(Variant::as_dict)
+            .ok_or("missing touchdown")?;
+        let vector = |key| match fields.get(key) {
+            Some(Variant::Vector3(point)) => {
+                let [x, y, z] = point.values;
+                Ok(Vec3::new(x, y, z))
+            }
+            _ => Err(format!("touchdowns[{index}] has no {key}")),
+        };
+        Ok((
+            time(fields).ok_or("missing touchdown time")?,
+            vector("position")?,
+            vector("velocity")?,
+        ))
+    };
+    if recorded(core)? != (own.time_s, own.position, own.velocity) {
+        return Err(refuse(format!(
+            "the flight replayed in double precision differs from the core's touchdowns[{index}]"
+        )));
+    }
+    let (time_s, position, velocity) = recorded(reference)?;
+    if (replayed.time_s - time_s).abs() > CLOCK_EPSILON {
+        return Err(refuse(format!(
+            "the flight replayed at the reference's precision touches down at {:.9} s, the \
+             reference at {time_s:.9} s",
+            replayed.time_s
+        )));
+    }
+    if beyond_rounding(replayed.position, position) {
+        return Err(refuse(
+            "the flight replayed at the reference's precision touches down elsewhere".into(),
+        ));
+    }
+    if beyond_rounding(replayed.velocity, velocity) {
+        return Err(refuse(
+            "the flight replayed at the reference's precision touches down at another velocity"
+                .into(),
+        ));
+    }
+    // The shot with the extra whole step records its end; the other catches up on the ground.
+    let reference_long = if replayed.steps == own.steps + 1 {
+        true
+    } else if own.steps == replayed.steps + 1 {
+        false
+    } else {
+        return Err(refuse(format!(
+            "the touchdowns take {} and {} whole flight steps",
+            replayed.steps, own.steps
+        )));
+    };
+    let (long, short, step_end) = if reference_long {
+        (expected, computed, replayed.step_end_s)
+    } else {
+        (computed, expected, own.step_end_s)
+    };
+    let sample_times = |output| match shot_fields(output)?.get("times") {
+        Some(Variant::PackedFloat64Array(times)) => Ok(times.clone()),
+        _ => Err("missing playback times".to_owned()),
+    };
+    let mut long_times = sample_times(long)?;
+    let extra = long_times
+        .iter()
+        .position(|&stamp| (stamp - step_end).abs() <= CLOCK_EPSILON)
+        .ok_or_else(|| {
+            refuse(format!(
+                "no playback sample at the step's end, {step_end:.9} s"
+            ))
+        })?;
+    long_times.remove(extra);
+    let short_fields = shot_fields(short)?;
+    let half_step = 0.5 * t::PUTTING_GROUND_DT * step_scale;
+    let catch_up = sample_times(short)?
+        .iter()
+        .zip(&long_times)
+        .enumerate()
+        .skip(extra)
+        .find(|(_, (a, b))| (*a - *b).abs() > half_step)
+        .filter(|(_, (a, b))| a < b && !in_flight(short_fields, **a))
+        .map(|(index, _)| index);
+    let long = without_sample(long, extra)?;
+    let short = match catch_up {
+        Some(index) => without_sample(short, index)?,
+        None => short.clone(),
+    };
+    let (a, b) = if reference_long {
+        (long, short)
+    } else {
+        (short, long)
+    };
+    if let Some(after) = first_failure(&a, &b, prefix, limits) {
+        return Err(refuse(format!(
+            "aligned at touchdowns[{index}]: {}",
+            after.message
+        )));
+    }
+    Ok(VerifiedResponse {
+        threshold: "touchdown tick",
+        first_over_bound: failure.message,
+    })
+}
+
+/// Where the flight to a shot's touchdown `index` starts: the launch, or the bounce at the
+/// touchdown before it. Any event on the way but the launch flight's apex is refused.
+fn flight_start(shot: &Dict, index: usize) -> Result<FlightStart, String> {
+    let touchdowns = array(shot, "touchdowns").unwrap_or_default();
+    let stamp = |i: usize| {
+        touchdowns
+            .get(i)
+            .and_then(Variant::as_dict)
+            .and_then(time)
+            .ok_or_else(|| format!("missing touchdowns[{i}]"))
+    };
+    let end = stamp(index)?;
+    let begin = index.checked_sub(1).map(stamp).transpose()?;
+    let events = array(shot, "events").unwrap_or_default();
+    let mut start = None;
+    for event in events.iter().filter_map(Variant::as_dict) {
+        let (Some(stamp), Some(kind)) = (time(event), code(event, "kind")) else {
+            return Err("an event without a time or a kind".into());
+        };
+        if stamp >= end {
+            break;
+        }
+        let at_begin = begin == Some(stamp);
+        if begin.is_some_and(|begin| stamp < begin)
+            || (at_begin && kind != EventKind::Bounce as i64)
+        {
+            continue;
+        }
+        if at_begin {
+            let vector = |key| match event.get(key) {
+                Some(Variant::Vector3(point)) => {
+                    let [x, y, z] = point.values;
+                    Ok(Vec3::new(x, y, z))
+                }
+                _ => Err(format!("the bounce has no {key}")),
+            };
+            start = Some(FlightStart::Bounce {
+                time_s: stamp,
+                position: vector("position")?,
+                velocity: vector("velocity")?,
+                spin: vector("spin")?,
+            });
+        } else if begin.is_some()
+            || ![EventKind::Impact as i64, EventKind::Apex as i64].contains(&kind)
+        {
+            return Err(format!(
+                "an event of kind {kind} before touchdowns[{index}]"
+            ));
+        }
+    }
+    match begin {
+        None => Ok(FlightStart::Launch),
+        Some(_) => start.ok_or_else(|| format!("touchdowns[{}] does not bounce", index - 1)),
+    }
+}
+
+/// Whether `a` and `b` differ in a component by more than 4 single-precision steps at the larger
+/// of their scales.
+fn beyond_rounding(a: Vec3, b: Vec3) -> bool {
+    let scale = [a, b]
+        .iter()
+        .flat_map(|point| [point.x, point.y, point.z])
+        .fold(1.0, |largest: Real, value| largest.max(value.abs()));
+    let off = a - b;
+    [off.x, off.y, off.z]
+        .iter()
+        .any(|delta| delta.abs() > 4.0 * STEP * scale)
+}
+
+/// The output without its playback sample `index`.
+fn without_sample(output: &Variant, index: usize) -> Result<Variant, String> {
+    let mut output = output.clone();
+    let fields = match &mut output {
+        Variant::Dict(fields) if fields.get("playback").is_some() => fields.get_mut("playback"),
+        shot => Some(shot),
+    };
+    let Some(Variant::Dict(shot)) = fields else {
+        return Err("missing shot checkpoints".into());
+    };
+    match shot.get_mut("times") {
+        Some(Variant::PackedFloat64Array(times)) if index < times.len() => {
+            times.remove(index);
+        }
+        _ => return Err(format!("no playback sample {index}")),
+    }
+    if let Some(Variant::PackedVector3Array(positions)) = shot.get_mut("positions")
+        && index < positions.values.len()
+    {
+        positions.values.remove(index);
+    } else {
+        return Err(format!("no playback position {index}"));
+    }
+    Ok(output)
 }
 
 /// Where a recorded case's last pure roll began, in the reference's double precision.
@@ -1832,5 +2114,548 @@ mod tests {
         );
         assert!(recorded_roll_from(&case(Variant::PackedFloat64Array(vec![1.0]))).is_err());
         assert!(recorded_roll_from(&case(Variant::Nil)).is_err());
+    }
+
+    mod touchdown_tick {
+        use golf_sim_base::{Vec2, trace::NoProbe};
+        use golf_sim_physics::{
+            facade::standard_air,
+            integrator::{self, Options},
+            plane::{ConstantAir, PlaneGround},
+            samplers::{GroundSample, GroundSampler},
+            values::{Launch, ShotResult, Zone},
+        };
+
+        use super::super::super::reference_precision::{Flight, touchdown};
+        use super::*;
+
+        fn launch(up: Real) -> Launch {
+            Launch {
+                position: Vec3::new(0.0, t::BALL.radius_m, 0.0),
+                velocity: Vec3::new(4.0, up, 3.0),
+                spin: Vec3::new(-30.0, 0.0, 40.0),
+                ..Launch::default()
+            }
+        }
+
+        fn flat() -> PlaneGround {
+            PlaneGround::new(GroundSample::default(), Vec3::ZERO)
+        }
+
+        fn shot(launch: &Launch, ground: &PlaneGround) -> ShotResult {
+            let air = ConstantAir::new(standard_air());
+            integrator::run(
+                launch,
+                &t::BALL,
+                &air,
+                ground,
+                None,
+                Options::default(),
+                &mut NoProbe,
+            )
+        }
+
+        fn replay(
+            launch: &Launch,
+            ground: &dyn GroundSampler,
+            start: FlightStart,
+        ) -> Result<ReplayedTouchdown, String> {
+            let air = ConstantAir::new(standard_air());
+            let flight = Flight {
+                launch,
+                ball: &t::BALL,
+                air: &air,
+                ground,
+                cup: None,
+                trunks: &[],
+                t0: 0.0,
+                step_scale: 1.0,
+            };
+            touchdown(&flight, start, Precision::Double)
+        }
+
+        fn bounce(shot: &ShotResult, index: usize) -> FlightStart {
+            let bounce = shot
+                .events
+                .iter()
+                .find(|event| {
+                    event.kind == EventKind::Bounce && event.time_s == shot.touchdowns[index].time_s
+                })
+                .expect("the touchdown bounces");
+            FlightStart::Bounce {
+                time_s: bounce.time_s,
+                position: bounce.position,
+                velocity: bounce.velocity,
+                spin: bounce.spin,
+            }
+        }
+
+        /// The flight to touchdown `index` of the launch `up` over a flat ground, replayed in
+        /// double precision from its own start.
+        fn landing(up: Real, index: usize) -> ReplayedTouchdown {
+            let launch = launch(up);
+            let start = match index {
+                0 => FlightStart::Launch,
+                _ => bounce(&shot(&launch, &flat()), index - 1),
+            };
+            replay(&launch, &flat(), start).unwrap()
+        }
+
+        /// Two upward launch speeds whose touchdown `index` lies on either side of the end of one
+        /// flight step, less than `gap` seconds apart.
+        fn straddling(index: usize, gap: Real) -> (Real, Real) {
+            let (mut low, mut high) = (9.0, 9.5);
+            loop {
+                let (early, late) = (landing(low, index), landing(high, index));
+                assert!(early.steps < late.steps);
+                if early.steps + 1 == late.steps && late.time_s - early.time_s < gap {
+                    return (low, high);
+                }
+                let middle = 0.5 * (low + high);
+                if landing(middle, index).steps == early.steps {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+        }
+
+        /// The recorded shots of two launches, the first standing for the reference.
+        struct Pair {
+            reference: Launch,
+            core: Launch,
+            expected: Variant,
+            computed: Variant,
+        }
+
+        impl Pair {
+            fn new(reference: Real, core: Real, ground: &PlaneGround) -> Self {
+                let (reference, core) = (launch(reference), launch(core));
+                Self {
+                    reference,
+                    core,
+                    expected: super::super::super::shot_snapshot(&shot(&reference, ground)),
+                    computed: super::super::super::shot_snapshot(&shot(&core, ground)),
+                }
+            }
+
+            fn replays(
+                &self,
+            ) -> impl Fn(FlightStart, Precision) -> Result<ReplayedTouchdown, String> + '_
+            {
+                move |start, precision| match precision {
+                    Precision::Reference => replay(&self.reference, &flat(), start),
+                    Precision::Double => replay(&self.core, &flat(), start),
+                }
+            }
+
+            fn verify(&self, expected: &Variant) -> Result<VerifiedResponse, String> {
+                self.verify_with(expected, self.replays())
+            }
+
+            fn verify_with(
+                &self,
+                expected: &Variant,
+                replays: impl Fn(FlightStart, Precision) -> Result<ReplayedTouchdown, String>,
+            ) -> Result<VerifiedResponse, String> {
+                verify_touchdown_tick(
+                    expected,
+                    &self.computed,
+                    &self.computed,
+                    &limits(),
+                    1.0,
+                    replays,
+                )
+            }
+        }
+
+        fn limits() -> Layer {
+            Layer::for_fixture(std::path::Path::new(""), "physics/strokes").unwrap()
+        }
+
+        /// A change to a replayed touchdown.
+        type Change = fn(ReplayedTouchdown) -> ReplayedTouchdown;
+
+        /// `value` moved `count` single-precision steps at its scale along x.
+        fn steps(count: Real) -> impl Fn(Vec3) -> Vec3 {
+            move |value| {
+                let scale = [value.x, value.y, value.z]
+                    .iter()
+                    .fold(1.0, |largest: Real, component| largest.max(component.abs()));
+                value + Vec3::new(count * STEP * scale, 0.0, 0.0)
+            }
+        }
+
+        fn samples(shot: &Variant) -> Vec<Real> {
+            Playback::read(shot).unwrap().times.to_vec()
+        }
+
+        /// `shot` with a playback sample at `time` and `position` inserted as sample `index`.
+        fn with_sample(shot: &Variant, index: usize, time: Real, position: [Real; 3]) -> Variant {
+            let mut shot = shot.clone();
+            let Variant::Dict(fields) = &mut shot else {
+                panic!("a shot is a dictionary");
+            };
+            if let Some(Variant::PackedFloat64Array(times)) = fields.get_mut("times") {
+                times.insert(index, time);
+            }
+            if let Some(Variant::PackedVector3Array(points)) = fields.get_mut("positions") {
+                points.values.insert(index, position);
+            }
+            shot
+        }
+
+        #[test]
+        fn the_double_replay_is_the_cores_touchdown_from_a_launch_and_from_a_bounce() {
+            let sloped =
+                PlaneGround::sloped(GroundSample::default(), Vec3::new(1.0, 0.0, 2.0), 0.08);
+            let mut bounces = 0;
+            for ground in [&flat(), &sloped] {
+                for up in [6.0, 9.5, 14.0, 21.0] {
+                    let launch = launch(up);
+                    let shot = shot(&launch, ground);
+                    let first = replay(&launch, ground, FlightStart::Launch).unwrap();
+                    let recorded = shot.touchdowns[0];
+                    assert_eq!(
+                        (first.time_s, first.position, first.velocity),
+                        (recorded.time_s, recorded.position, recorded.velocity),
+                        "launch up {up}"
+                    );
+                    for index in 1..shot.touchdowns.len() {
+                        let next = replay(&launch, ground, bounce(&shot, index - 1)).unwrap();
+                        let recorded = shot.touchdowns[index];
+                        assert_eq!(
+                            (next.time_s, next.position, next.velocity),
+                            (recorded.time_s, recorded.position, recorded.velocity),
+                            "launch up {up}, touchdowns[{index}]"
+                        );
+                        bounces += 1;
+                    }
+                }
+            }
+            assert!(bounces > 4, "the launches bounce");
+        }
+
+        #[test]
+        fn a_flight_starts_at_the_launch_or_at_the_bounce_before_its_touchdown() {
+            let launch = launch(9.25);
+            let result = shot(&launch, &flat());
+            assert!(result.touchdowns.len() > 3, "three bounces");
+            let snapshot = super::super::super::shot_snapshot(&result);
+            let fields = shot_fields(&snapshot).unwrap();
+            assert_eq!(flight_start(fields, 0), Ok(FlightStart::Launch));
+            for index in 1..=3 {
+                assert_eq!(
+                    flight_start(fields, index),
+                    Ok(bounce(&result, index - 1)),
+                    "touchdowns[{index}]"
+                );
+            }
+
+            // A boundary crossed between the first bounce and the next touchdown.
+            let (from, to) = (result.touchdowns[0].position, result.touchdowns[1].position);
+            let mut zoned = flat();
+            zoned.add_zone(
+                Vec2::new(0.5 * (from.x + to.x), -100.0),
+                Vec2::new(100.0, 100.0),
+                Zone::PenaltyArea,
+            );
+            let snapshot = super::super::super::shot_snapshot(&shot(&launch, &zoned));
+            let fields = shot_fields(&snapshot).unwrap();
+            assert_eq!(flight_start(fields, 0), Ok(FlightStart::Launch));
+            let refusal = flight_start(fields, 1).unwrap_err();
+            assert!(refusal.contains("an event of kind"), "{refusal}");
+        }
+
+        #[test]
+        fn the_replay_refuses_a_ground_it_cannot_mirror() {
+            struct Bowl(PlaneGround);
+            impl GroundSampler for Bowl {
+                fn sample_ground(&self, x: Real, z: Real) -> GroundSample {
+                    GroundSample {
+                        height_m: 0.002 * x * x,
+                        normal: Vec3::new(-0.004 * x, 1.0, 0.0).normalized(),
+                        ..self.0.sample_ground(x, z)
+                    }
+                }
+            }
+            let launch = launch(9.25);
+            let refusal = replay(&launch, &Bowl(flat()), FlightStart::Launch).unwrap_err();
+            assert!(refusal.contains("not planar"), "{refusal}");
+
+            let landing = replay(&launch, &flat(), FlightStart::Launch)
+                .unwrap()
+                .position;
+            let mut trunked = flat();
+            trunked.add_trunk(Vec2::new(0.5 * landing.x, 0.5 * landing.z), 0.3, 30.0);
+            let refusal = replay(&launch, &trunked, FlightStart::Launch).unwrap_err();
+            assert!(refusal.contains("an obstacle"), "{refusal}");
+        }
+
+        #[test]
+        fn a_landing_either_side_of_a_step_end_is_proved_by_its_replays_and_aligned_samples() {
+            let (early, late) = straddling(0, 2e-6);
+            // The shot that lands just before a step's end stands for the reference.
+            let pair = Pair::new(early, late, &flat());
+            let failure = verify_response(&pair.expected, &pair.computed, &limits(), 1.0, |_| {
+                Err("no restart".into())
+            })
+            .unwrap_err();
+            assert!(failure.contains("times["), "{failure}");
+            let proof = pair.verify(&pair.expected).unwrap();
+            assert_eq!(proof.threshold, "touchdown tick");
+            assert!(failure.starts_with(&proof.first_over_bound), "{failure}");
+            // The core's shot leaves the step's end recorded; the reference's catches up later.
+            assert_eq!(samples(&pair.expected).len(), samples(&pair.computed).len());
+
+            let altered = |change: Change| {
+                let replays = pair.replays();
+                move |start, precision| {
+                    let touchdown = replays(start, precision)?;
+                    Ok(match precision {
+                        Precision::Reference => change(touchdown),
+                        Precision::Double => touchdown,
+                    })
+                }
+            };
+            let changes: [(Change, Option<&str>); 6] = [
+                (
+                    |touchdown| ReplayedTouchdown {
+                        time_s: touchdown.time_s + t::FLIGHT_DT,
+                        steps: touchdown.steps + 1,
+                        step_end_s: touchdown.step_end_s + t::FLIGHT_DT,
+                        ..touchdown
+                    },
+                    Some("touches down at"),
+                ),
+                (
+                    |touchdown| ReplayedTouchdown {
+                        steps: touchdown.steps + 1,
+                        ..touchdown
+                    },
+                    Some("whole flight steps"),
+                ),
+                (
+                    |touchdown| ReplayedTouchdown {
+                        position: steps(5.0)(touchdown.position),
+                        ..touchdown
+                    },
+                    Some("touches down elsewhere"),
+                ),
+                (
+                    |touchdown| ReplayedTouchdown {
+                        velocity: steps(5.0)(touchdown.velocity),
+                        ..touchdown
+                    },
+                    Some("at another velocity"),
+                ),
+                (
+                    |touchdown| ReplayedTouchdown {
+                        position: steps(3.0)(touchdown.position),
+                        ..touchdown
+                    },
+                    None,
+                ),
+                (
+                    |touchdown| ReplayedTouchdown {
+                        velocity: steps(3.0)(touchdown.velocity),
+                        ..touchdown
+                    },
+                    None,
+                ),
+            ];
+            for (change, refusal) in changes {
+                let result = pair.verify_with(&pair.expected, altered(change));
+                match refusal {
+                    Some(refusal) => {
+                        let error = result.unwrap_err();
+                        assert!(error.contains(refusal), "{error}");
+                    }
+                    None => assert!(result.is_ok(), "{result:?}"),
+                }
+            }
+            let one = |up: Real| move |start, _| replay(&launch(up), &flat(), start);
+            for (replays, refusal) in [
+                (one(late), "touches down at"),
+                (one(early), "differs from the core's"),
+            ] {
+                let error = pair.verify_with(&pair.expected, replays).unwrap_err();
+                assert!(error.contains(refusal), "{error}");
+            }
+
+            let mut moved = pair.expected.clone();
+            if let Variant::Dict(fields) = &mut moved
+                && let Some(Variant::PackedVector3Array(points)) = fields.get_mut("positions")
+            {
+                let late_sample = points.values.len() - 3;
+                points.values[late_sample][0] += 0.1;
+            }
+            let error = pair.verify(&moved).unwrap_err();
+            assert!(error.contains("aligned at touchdowns[0]"), "{error}");
+        }
+
+        #[test]
+        fn a_landing_the_reference_carries_past_a_step_end_is_proved_too() {
+            let (early, late) = straddling(0, 2e-6);
+            let pair = Pair::new(late, early, &flat());
+            let proof = pair.verify(&pair.expected).unwrap();
+            assert_eq!(proof.threshold, "touchdown tick");
+        }
+
+        #[test]
+        fn a_sample_that_cannot_be_the_catch_up_is_refused() {
+            let (early, late) = straddling(0, 2e-6);
+            let pair = Pair::new(early, late, &flat());
+            // The reference's shot without its catch-up sample: the one sample of its own that
+            // lies a ground step from every sample of the core's, where the rest lie microseconds
+            // from one.
+            let core = samples(&pair.computed);
+            let unmatched: Vec<usize> = samples(&pair.expected)
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| core.iter().all(|b| (*a - b).abs() > 1e-4))
+                .map(|(index, _)| index)
+                .collect();
+            let [catch_up] = unmatched[..] else {
+                panic!("one catch-up sample, not {unmatched:?}");
+            };
+            let lagging = without_sample(&pair.expected, catch_up).unwrap();
+            let times = samples(&lagging);
+            let positions = |index: usize| match shot_fields(&lagging).unwrap().get("positions") {
+                Some(Variant::PackedVector3Array(points)) => points.values[index],
+                _ => panic!("a shot has positions"),
+            };
+            let result = shot(&launch(early), &flat());
+            let after = |time: Real| times.iter().position(|&stamp| stamp > time).unwrap();
+
+            // A sample in the flight after the first bounce, half an interval before its
+            // neighbour.
+            let (bounced, next) = (result.touchdowns[0].time_s, result.touchdowns[1].time_s);
+            let flying = after(bounced + 2.0 * t::SAMPLE_INTERVAL_S);
+            assert!(times[flying] < next, "the sample is in flight");
+            let midpoint =
+                |a: [Real; 3], b: [Real; 3]| std::array::from_fn(|i| 0.5 * (a[i] + b[i]));
+            let in_flight = with_sample(
+                &lagging,
+                flying,
+                0.5 * (times[flying - 1] + times[flying]),
+                midpoint(positions(flying - 1), positions(flying)),
+            );
+
+            // A sample on the ground, half an interval after the one it comes before.
+            let rolling = result
+                .events
+                .iter()
+                .find(|event| event.kind == EventKind::PureRoll)
+                .unwrap()
+                .time_s;
+            let grounded = after(rolling + t::SAMPLE_INTERVAL_S);
+            assert!(grounded + 1 < times.len(), "the sample is before the rest");
+            let backward = with_sample(
+                &lagging,
+                grounded,
+                times[grounded] + 0.5 * t::SAMPLE_INTERVAL_S,
+                positions(grounded),
+            );
+
+            for shot in [in_flight, backward] {
+                let error = pair.verify(&shot).unwrap_err();
+                assert!(error.contains("aligned at touchdowns[0]"), "{error}");
+            }
+        }
+
+        #[test]
+        fn a_first_failure_away_from_the_playback_samples_is_refused() {
+            let (early, late) = straddling(0, 2e-6);
+            let pair = Pair::new(early, late, &flat());
+            let mut moved = pair.expected.clone();
+            if let Variant::Dict(fields) = &mut moved
+                && let Some(Variant::Array(events)) = fields.get_mut("events")
+                && let Some(Variant::Dict(apex)) = events.items.iter_mut().find(|event| {
+                    event.as_dict().and_then(|fields| code(fields, "kind"))
+                        == Some(EventKind::Apex as i64)
+                })
+                && let Some(Variant::Vector3(position)) = apex.get_mut("position")
+            {
+                position.values[0] += 0.1;
+            }
+            let error = pair.verify(&moved).unwrap_err();
+            assert!(error.contains("not a playback sample"), "{error}");
+        }
+
+        #[test]
+        fn a_boundary_crossed_on_the_flight_refuses_the_proof() {
+            let (early, late) = straddling(0, 2e-6);
+            let mut zoned = flat();
+            zoned.add_zone(
+                Vec2::new(2.0, -100.0),
+                Vec2::new(3.0, 100.0),
+                Zone::PenaltyArea,
+            );
+            let pair = Pair::new(early, late, &zoned);
+            let error = pair.verify(&pair.expected).unwrap_err();
+            assert!(error.contains("an event of kind"), "{error}");
+        }
+
+        #[test]
+        fn a_bounce_either_side_of_a_step_end_is_proved_when_the_bounces_before_agree() {
+            let (early, late) = straddling(1, 4e-7);
+            let pair = Pair::new(early, late, &flat());
+            let proof = pair.verify(&pair.expected).unwrap();
+            assert_eq!(proof.threshold, "touchdown tick");
+
+            // The reference's bounce moved in one field past rounding of the core's, its time with
+            // its touchdown's.
+            let bounced = landing(early, 0).time_s;
+            let moved = |field: &str| {
+                let mut shot = pair.expected.clone();
+                let Variant::Dict(fields) = &mut shot else {
+                    panic!("a shot is a dictionary");
+                };
+                for key in ["events", "touchdowns"] {
+                    let Some(Variant::Array(items)) = fields.get_mut(key) else {
+                        panic!("a shot has {key}");
+                    };
+                    for item in &mut items.items {
+                        let Variant::Dict(item) = item else { continue };
+                        let bounce = key == "touchdowns"
+                            || code(item, "kind") == Some(EventKind::Bounce as i64);
+                        if !bounce || time(item) != Some(bounced) {
+                            continue;
+                        }
+                        match item.get_mut(field).unwrap() {
+                            Variant::Vector3(point) if key == "events" => {
+                                let [x, y, z] = point.values;
+                                let moved = steps(10.0)(Vec3::new(x, y, z));
+                                point.values = [moved.x, moved.y, moved.z];
+                            }
+                            Variant::Float(_) => {
+                                *item.get_mut(field).unwrap() = Variant::from(bounced + 2e-6);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                shot
+            };
+            for field in ["time_s", "position", "velocity"] {
+                let error = pair.verify(&moved(field)).unwrap_err();
+                assert!(
+                    error.contains("differ by more than rounding"),
+                    "{field}: {error}"
+                );
+            }
+
+            // Launches that part further keep the straddle, but bounce more than a rounding
+            // apart before it.
+            let margin = 5e-5;
+            let (early, late) = (early - margin, late + margin);
+            assert_eq!(landing(early, 1).steps + 1, landing(late, 1).steps);
+            let apart = landing(late, 0).time_s - landing(early, 0).time_s;
+            assert!(apart > TIME_BOUND, "{apart}");
+            let pair = Pair::new(early, late, &flat());
+            let error = pair.verify(&pair.expected).unwrap_err();
+            assert!(error.contains("differ by more than rounding"), "{error}");
+        }
     }
 }
