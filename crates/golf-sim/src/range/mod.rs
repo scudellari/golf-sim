@@ -267,7 +267,9 @@ impl Range {
             rest: input.delivery.lie.ball.spot,
             lie: input.delivery.lie.ball,
         };
-        let report = observe::shot_report(&facts, &result, target);
+        let mut report = observe::shot_report(&facts, &result, target);
+        // The range's card coaches: the miss with its words and its fix.
+        observe::name_miss(&mut report, &facts.played, true, true);
         // The range's shot card coaches, so the breakdown of the stroke is priced as it flies.
         self.breakdown_ready = true;
         self.strokes.watch(result, impact_usec, report)

@@ -410,6 +410,7 @@ impl Stroke {
             ShotCause::Strike => strike.clone(),
             ShotCause::Power => power_words.clone(),
             ShotCause::Timing | ShotCause::None => fault.clone(),
+            ShotCause::Swing => r.miss_name.clone(),
         };
         StrokeNumbers {
             carry_yd: r.carry.exact_m / YARD,

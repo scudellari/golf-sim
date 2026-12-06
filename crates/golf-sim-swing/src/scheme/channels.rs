@@ -79,6 +79,26 @@ pub struct Fault {
 }
 
 impl Fault {
+    /// The fault's name in the table, or its id in words, as the engine capitalizes it:
+    /// SHORT_SWING reads "Short Swing".
+    pub fn name(&self) -> String {
+        if let Some((_, name, _)) = FAULTS.iter().find(|(id, _, _)| *id == self.id) {
+            return (*name).to_owned();
+        }
+        self.id
+            .split('_')
+            .filter(|word| !word.is_empty())
+            .map(|word| {
+                let lower = word.to_lowercase();
+                let mut chars = lower.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect()
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// The table's fix, unless the fault carries its own.
     pub fn fix_text(&self) -> String {
         if !self.fix.is_empty() {

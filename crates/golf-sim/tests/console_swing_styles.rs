@@ -44,10 +44,15 @@ fn int(value: &Variant) -> i64 {
 
 /// A console on the case's hole and seed at Easy, as the reference's golfer played it.
 fn console(input: &golf_sim_base::variant::Dict) -> Console {
+    console_at(input, Mode::Easy)
+}
+
+/// A console on the case's hole and seed at `mode`.
+fn console_at(input: &golf_sim_base::variant::Dict, mode: Mode) -> Console {
     let course = Course::open(&testdata().join("courses/test-course")).unwrap();
     let hole = int(get(input, "hole"));
     let mut setup = HoleSetup::standard(&course, hole, Seed(int(get(input, "seed"))));
-    setup.settings.info_mode = Mode::Easy;
+    setup.settings.info_mode = mode;
     let profile = Profile {
         settings: setup.settings,
         starter_choice_made: true,
@@ -452,4 +457,61 @@ fn the_setup_text_reads_style_putts_only_as_a_bool() {
         None,
         "a value that is not a bool is refused"
     );
+}
+
+/// After a scheme stroke on a hole, Easy names the costliest miss with no words and no fix, as
+/// the reference's card does, and the miss is the cause unless the strike was. Caddie and Tour
+/// show the shot alone.
+#[test]
+fn easy_names_the_costliest_miss_and_the_other_levels_none() {
+    let mut named = 0;
+    for mode in [Mode::Easy, Mode::Caddie, Mode::Tour] {
+        for case in cases() {
+            let id = get(&case, "id").as_str().unwrap().to_owned();
+            let input = get(&case, "input").as_dict().unwrap();
+            let mut console = console_at(input, mode);
+            let Variant::Array(timeline) = get(input, "timeline") else {
+                panic!("{id}: expected a timeline");
+            };
+            let mut reports = Vec::new();
+            for item in &timeline.items {
+                let item = item.as_dict().unwrap();
+                let events = if let Some(Variant::Dict(command)) = item.get("command") {
+                    console.handle(Command::from_dict(command).unwrap())
+                } else {
+                    console.advance(int(get(item, "advance_usec")))
+                };
+                reports.extend(events.unwrap().into_iter().filter_map(|e| e.report));
+            }
+            let strokes: Vec<_> = console
+                .hole()
+                .record()
+                .entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::Stroke(stroke) => Some(stroke.facts.played.clone()),
+                    Entry::Decision(_) => None,
+                })
+                .collect();
+            assert_eq!(reports.len(), strokes.len(), "{id} at {mode:?}");
+            for (report, played) in reports.iter().zip(&strokes) {
+                let Played::Scheme(swing) = played else {
+                    panic!("{id}: a scheme stroke");
+                };
+                let miss = swing.channels.biggest_fault();
+                assert!(
+                    report.miss_text.is_empty() && report.miss_fix.is_empty(),
+                    "{id}"
+                );
+                match (mode, miss) {
+                    (Mode::Easy, Some(miss)) => {
+                        assert_eq!(report.miss_name, miss.name(), "{id}");
+                        named += 1;
+                    }
+                    _ => assert!(report.miss_name.is_empty(), "{id} at {mode:?}"),
+                }
+            }
+        }
+    }
+    assert!(named > 0, "a reference stroke has a miss to name");
 }

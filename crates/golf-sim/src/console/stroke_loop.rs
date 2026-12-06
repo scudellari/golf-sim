@@ -1011,7 +1011,8 @@ fn flier<'a>(
             rest: input.delivery.lie.ball.spot,
             lie: input.delivery.lie.ball,
         };
-        let report = observe::shot_report(&facts, &result, address.situation.target);
+        let mut report = observe::shot_report(&facts, &result, address.situation.target);
+        observe::name_miss(&mut report, &facts.played, world.coaches(), false);
         Flight { result, report }
     }
 }

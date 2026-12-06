@@ -1157,6 +1157,7 @@ pub(super) fn report_value(report: &ShotReport) -> Variant {
         ShotCause::Strike => 1,
         ShotCause::Timing => 2,
         ShotCause::Power => 3,
+        ShotCause::Swing => 4,
     };
     fields.push(("cause", cause.into()));
     Variant::Dict(object_dict(fields))

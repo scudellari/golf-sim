@@ -304,7 +304,10 @@ impl Console {
             .hole
             .last_address()
             .expect("a played stroke has an entry");
-        let report = observe::shot_report(facts, &result, self.strokes.address.situation.target);
+        let mut report =
+            observe::shot_report(facts, &result, self.strokes.address.situation.target);
+        let easy = self.strokes.level(&self.hole) == Mode::Easy;
+        observe::name_miss(&mut report, &facts.played, false, easy);
         self.shown = Some(shown);
         Ok(self.strokes.watch(result, impact, report))
     }
@@ -374,7 +377,10 @@ impl Console {
             .hole
             .last_address()
             .expect("a played stroke has an entry");
-        let report = observe::shot_report(facts, &result, self.strokes.address.situation.target);
+        let mut report =
+            observe::shot_report(facts, &result, self.strokes.address.situation.target);
+        let easy = self.strokes.level(&self.hole) == Mode::Easy;
+        observe::name_miss(&mut report, &facts.played, false, easy);
         self.shown = Some(shown);
         Ok(self.strokes.watch_exact(result, time_usec, report))
     }

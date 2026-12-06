@@ -340,6 +340,8 @@ pub enum ShotCause {
     Timing,
     Strike,
     Power,
+    /// A swing style's costliest miss, which `miss_name` names.
+    Swing,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -387,6 +389,12 @@ pub struct ShotReport {
     pub timing_fault: Real,
     pub timed_out: bool,
     pub on_time: bool,
+    /// A swing style's costliest miss, such as "Over the top": on the range, and on a hole at
+    /// Easy. Empty for the meter, for a swing with no miss, and at Caddie and Tour.
+    pub miss_name: String,
+    /// The miss in the input's words, and its fix: on the range only.
+    pub miss_text: String,
+    pub miss_fix: String,
 }
 
 /// Observe a hole without changing its prompt, records, or simulation state.
@@ -508,9 +516,11 @@ pub fn observe(hole: &Hole, mode: Mode) -> Observation {
         green,
         relief_available,
         relief_offers,
-        last_stroke: hole
-            .last_stroke()
-            .map(|(facts, result)| shot_report(facts, &result, cup)),
+        last_stroke: hole.last_stroke().map(|(facts, result)| {
+            let mut report = shot_report(facts, &result, cup);
+            name_miss(&mut report, &facts.played, false, mode == Mode::Easy);
+            report
+        }),
     }
 }
 
@@ -880,6 +890,33 @@ pub(crate) fn shot_report(facts: &StrokeFacts, result: &StrokeResult, cup: Vec3)
         timing_fault,
         timed_out,
         on_time,
+        miss_name: String::new(),
+        miss_text: String::new(),
+        miss_fix: String::new(),
+    }
+}
+
+/// Names a swing style's costliest miss on `report`, as the reference's card does: with its words
+/// and its fix where the card coaches, as on the range, and its name alone at Easy. A miss names
+/// the cause unless the strike already did.
+pub(crate) fn name_miss(report: &mut ShotReport, played: &Played, coaching: bool, easy: bool) {
+    let Played::Scheme(scheme) = played else {
+        return;
+    };
+    let Some(miss) = scheme.channels.biggest_fault() else {
+        return;
+    };
+    if !(coaching || easy) {
+        return;
+    }
+    report.miss_name = miss.name();
+    if coaching {
+        report.miss_text = miss.text.clone();
+        report.miss_fix = miss.fix_text();
+    }
+    let struck = report.fat || !matches!(report.contact, Contact::Face | Contact::Sand);
+    if !struck {
+        report.cause = ShotCause::Swing;
     }
 }
 

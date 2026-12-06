@@ -9,7 +9,7 @@
       "$ref": "#/$defs/Reply"
     }
   ],
-  "protocol": 3,
+  "protocol": 4,
   "$defs": {
     "Acted": {
       "type": "object",
@@ -1532,12 +1532,21 @@
       ]
     },
     "ShotCause": {
-      "type": "string",
-      "enum": [
-        "none",
-        "timing",
-        "strike",
-        "power"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "none",
+            "timing",
+            "strike",
+            "power"
+          ]
+        },
+        {
+          "description": "A swing style's costliest miss, which `miss_name` names.",
+          "type": "string",
+          "const": "swing"
+        }
       ]
     },
     "ShotReport": {
@@ -1627,6 +1636,17 @@
         "launch_direction_rad": {
           "type": "number",
           "format": "double"
+        },
+        "miss_fix": {
+          "type": "string"
+        },
+        "miss_name": {
+          "description": "A swing style's costliest miss, such as \"Over the top\": on the range, and on a hole at\nEasy. Empty for the meter, for a swing with no miss, and at Caddie and Tour.",
+          "type": "string"
+        },
+        "miss_text": {
+          "description": "The miss in the input's words, and its fix: on the range only.",
+          "type": "string"
         },
         "offline": {
           "$ref": "#/$defs/Distance"
@@ -1725,7 +1745,10 @@
         "timing_error_s",
         "timing_fault",
         "timed_out",
-        "on_time"
+        "on_time",
+        "miss_name",
+        "miss_text",
+        "miss_fix"
       ]
     },
     "Stance": {

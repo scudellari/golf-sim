@@ -94,6 +94,13 @@ fn a_scheme_swing_plays_a_ball_on_the_range() {
         let mark = &view.range.history[0];
         assert_eq!(mark.style_id, style);
         assert!(mark.carry.x > 20.0, "{style}: {mark:?}");
+        // The range's card coaches: a named miss comes with its words.
+        let report = view.stroke.report.as_ref().unwrap();
+        assert_eq!(
+            report.miss_name.is_empty(),
+            report.miss_text.is_empty(),
+            "{style}: {report:?}"
+        );
     }
 }
 
