@@ -12,7 +12,7 @@ use golf_sim::{
 };
 use golf_sim_base::{Seed, corpus, variant::Variant};
 use golf_sim_stroke::played::Played;
-use golf_sim_swing::scheme::channels::Fault;
+use golf_sim_swing::{scheme::channels::Fault, session::Phase as MeterPhase};
 use golf_sim_testkit::reference_records::{ReferenceEntry, decode_hole};
 
 /// The first recorded tape of `style` in the reference's scheme holes, its stamps as commands
@@ -288,13 +288,72 @@ fn the_ideal_key_stops_the_ideal_and_the_once_key_plays_it_once() {
     );
 }
 
-/// The meter's demos are not ported, so its demo key plays nothing, and no event says so, as the
-/// reference's range trace expects.
+/// The meter's demos press the power on the mark and the ring at its close, then the ring two
+/// windows early and two late, and the power short of the mark, each with its card. The demo's
+/// meter is the view's while it swings.
 #[test]
-fn the_meters_demo_key_plays_nothing() {
+fn the_meter_demos_press_on_the_mark_and_the_ring_and_miss_by_two_windows() {
     let mut range = Range::new(RangeSetup::new(Seed(1)), Profile::default());
-    assert!(demo_key(&mut range, 500_000, IDEAL).is_empty());
-    assert!(range.view(500_000).stroke.demo_line.is_empty());
+    let mut t = 1_000_000;
+    assert!(demo_key(&mut range, t, IDEAL).is_empty());
+    let meter = range.view(t + 100_000).stroke.meter;
+    assert!(
+        meter.is_some_and(|meter| !meter.has_reticle),
+        "the demo's meter rises, with no reticle: {meter:?}"
+    );
+    let mut cards = Vec::new();
+    for _ in 0..4 {
+        let line = range.view(t).stroke.demo_line;
+        let card = loop {
+            t += 50_000;
+            range.advance(t);
+            if let Some(report) = range.view(t).stroke.report {
+                break report;
+            }
+            assert!(t < 60_000_000, "no card for {line}");
+        };
+        let note = line
+            .split(": ")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .unwrap_or_default()
+            .to_owned();
+        cards.push((note, card));
+        demo_key(&mut range, t, NEXT);
+    }
+    let notes: Vec<&str> = cards.iter().map(|(note, _)| note.as_str()).collect();
+    assert_eq!(
+        notes,
+        [
+            "ideal swing",
+            "early ring",
+            "late ring",
+            "short of the mark"
+        ]
+    );
+    let ideal = &cards[0].1;
+    assert!(
+        ideal.timing_error_s.abs() < 1e-5
+            && ideal.on_time
+            && (ideal.power - ideal.target_power).abs() < 1e-5,
+        "the ideal presses the power on the mark and the ring at its close: {ideal:?}"
+    );
+    let (early, late) = (&cards[1].1, &cards[2].1);
+    assert!(
+        (early.timing_fault + 2.0).abs() < 1e-3 && (late.timing_fault - 2.0).abs() < 1e-3,
+        "the misses press the ring two windows early and two late: {} {}",
+        early.timing_fault,
+        late.timing_fault
+    );
+    let short = &cards[3].1;
+    assert!(
+        (short.power - (short.target_power - 0.1)).abs() < 1e-5 && short.on_time,
+        "a press short of the mark, on time: {short:?}"
+    );
+    assert!(
+        range.view(t).range.history.is_empty(),
+        "a demo plays no ball of the player's"
+    );
 }
 
 /// Each reference scheme hole's first tape, played as a ball on the range: the card coaches, so a
@@ -433,4 +492,104 @@ fn the_practice_key_during_a_swing_stands_from_the_next_address() {
     let view = range.view(over);
     assert_eq!(view.stroke.phase, Phase::Address);
     assert!(!view.stroke.practising, "a step-out ends it");
+}
+
+/// A meter swing hears a key-down of the press lane as a press, as the reference's meter does,
+/// so a meter tape plays through any meter swing.
+#[test]
+fn a_meter_swing_hears_a_press_lane_key_down_as_a_press() {
+    let marks: Vec<_> = [false, true]
+        .into_iter()
+        .map(|stamped| {
+            let mut range = Range::new(RangeSetup::new(Seed(1)), Profile::default());
+            range.handle(Command::new(1_000_000, Input::SwingPress));
+            for t in [1_900_000, 2_600_000] {
+                range.handle(Command::new(
+                    t,
+                    if stamped {
+                        Input::SwingInput {
+                            kind: 1,
+                            code: 0,
+                            raw: golf_sim_base::Vec2::ZERO,
+                        }
+                    } else {
+                        Input::SwingPress
+                    },
+                ));
+            }
+            range.advance(20_000_000);
+            let history = range.view(20_000_000).range.history;
+            assert_eq!(history.len(), 1, "stamped {stamped}: one ball");
+            history[0].rest
+        })
+        .collect();
+    assert_eq!(marks[0], marks[1]);
+}
+
+/// A scheme style's putt that the style does not play shows the meter's demos, and the style's
+/// own demos show no meter.
+#[test]
+fn a_putt_the_style_does_not_play_shows_the_meters_demos() {
+    let putter = golf_sim_stroke::bag::ids()
+        .iter()
+        .position(|&id| id == golf_sim_base::ClubId::Putter)
+        .unwrap() as i64;
+    let mut range = range_in("rolled_chord");
+    demo_key(&mut range, 500_000, IDEAL);
+    let view = range.view(600_000);
+    assert!(
+        view.stroke.demo_line.starts_with("Demo 1 of ") && view.stroke.meter.is_none(),
+        "the style's demo shows no meter: {}",
+        view.stroke.demo_line
+    );
+    demo_key(&mut range, 700_000, STOP);
+    range.handle(Command::new(800_000, Input::Club(putter)));
+    demo_key(&mut range, 900_000, IDEAL);
+    let view = range.view(1_000_000);
+    assert!(
+        view.stroke
+            .demo_line
+            .starts_with("Demo 1 of 4: ideal swing"),
+        "{}",
+        view.stroke.demo_line
+    );
+    assert!(
+        view.stroke.meter.is_some(),
+        "the meter's demo shows its meter"
+    );
+}
+
+/// The meter's ideal demo presses the power at the first microsecond the meter reaches the mark.
+#[test]
+fn the_meters_ideal_demo_presses_the_power_as_the_meter_reaches_the_mark() {
+    let mut range = Range::new(RangeSetup::new(Seed(1)), Profile::default());
+    let t = 1_000_000;
+    demo_key(&mut range, t, IDEAL);
+    let first = range.view(t).stroke.meter.expect("the demo's meter");
+    let press = t + (first.target_power / first.meter_rate_per_s * 1e6).ceil() as i64;
+    let mut phase_at = |at: i64| {
+        range.advance(at);
+        range.view(at).stroke.meter.expect("the demo's meter").phase
+    };
+    assert_eq!(phase_at(press - 1), MeterPhase::Backswing);
+    assert_eq!(phase_at(press), MeterPhase::Downswing);
+}
+
+/// A key-up of the press lane and a key-down of another lane leave the meter unpressed.
+#[test]
+fn a_meter_swing_hears_only_the_press_lanes_key_down() {
+    let mut range = Range::new(RangeSetup::new(Seed(1)), Profile::default());
+    range.handle(Command::new(1_000_000, Input::SwingPress));
+    for (kind, code) in [(2, 0), (1, 1)] {
+        range.handle(Command::new(
+            1_900_000,
+            Input::SwingInput {
+                kind,
+                code,
+                raw: golf_sim_base::Vec2::ZERO,
+            },
+        ));
+    }
+    let meter = range.view(1_950_000).stroke.meter.expect("the meter rises");
+    assert_eq!(meter.phase, MeterPhase::Backswing);
 }

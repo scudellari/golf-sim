@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The meter's demos.** On the range the demo keys play the meter's four demos, as the reference's demo player does: the power pressed on the mark and the ring at its close, the ring two windows early and two late, and the power 0.1 short of the mark, each with its flight and its card. A demo swings with no reticle. The view's meter is the demo's while it swings. A meter swing also hears a key-down of the press lane as a press, as the reference's meter does, so a meter tape plays through it. The demo's flights are still judged in the call that starts or renews it, where the reference runs them as worker jobs.
+
 ## 0.12.0 (2026-12-06)
 
 The range plays the swing styles with a standing practice key and a demo player, the shot card names a swing style's costliest miss, and the meter takes the swing setup's forgiveness.

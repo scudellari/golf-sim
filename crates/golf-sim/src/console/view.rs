@@ -244,7 +244,10 @@ impl StrokeLoop {
             target: address.situation.target,
             ball_position: address.situation.ball.spot,
             footprint: setup.address.footprint(setup.club),
-            meter: self.meter(now_usec),
+            meter: match demo {
+                Some(demo) => demo.meter_at(now_usec),
+                None => self.meter(now_usec),
+            },
             practising: self.practising(),
             demo_line: demo.map(LiveDemo::line).unwrap_or_default(),
             hud: self.hud(now_usec, world),

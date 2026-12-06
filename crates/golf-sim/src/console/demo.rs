@@ -9,11 +9,15 @@
 //! two stamps never change what the demo shows.
 
 use golf_sim_base::Real;
-use golf_sim_stroke::{played::SchemeSwing, results::StrokeResult};
-use golf_sim_swing::scheme::{OVERRUN_USEC, tape::Tape};
+use golf_sim_stroke::{played::Played, results::StrokeResult};
+use golf_sim_swing::{
+    scheme::{OVERRUN_USEC, tape::Tape},
+    session::SwingView,
+};
 
 use super::{
     command::{Command, Input},
+    swing::LiveSwing,
     swing_styles::LiveScheme,
     watch::{PlaybackView, Watch},
 };
@@ -52,6 +56,66 @@ pub(crate) struct Flight {
     pub report: ShotReport,
 }
 
+/// The swing a demo plays: the meter, or a scheme. The swing the address would start makes the
+/// tapes, and a fresh one judges each.
+#[derive(Debug)]
+pub(crate) enum DemoSwing {
+    Meter(Box<LiveSwing>),
+    Scheme(Box<LiveScheme>),
+}
+
+impl DemoSwing {
+    fn demos(&self, last: Option<&Tape>) -> Vec<Tape> {
+        match self {
+            Self::Meter(meter) => meter.demos(),
+            Self::Scheme(scheme) => scheme.demos(last),
+        }
+    }
+
+    fn demo(&self, tape: &Tape) -> Self {
+        match self {
+            Self::Meter(meter) => Self::Meter(Box::new(meter.demo(tape))),
+            Self::Scheme(scheme) => Self::Scheme(Box::new(scheme.demo(tape))),
+        }
+    }
+
+    fn hear(&mut self, command: &Command) {
+        match self {
+            Self::Meter(meter) => meter.hear(command),
+            Self::Scheme(scheme) => scheme.hear(command),
+        }
+    }
+
+    fn advance(&mut self, now_usec: i64) {
+        match self {
+            Self::Meter(meter) => meter.advance(now_usec),
+            Self::Scheme(scheme) => scheme.advance(now_usec),
+        }
+    }
+
+    /// The impact, once the swing is judged.
+    fn impact_usec(&self) -> Option<i64> {
+        match self {
+            Self::Meter(meter) => meter.impact_usec(),
+            Self::Scheme(scheme) => scheme.done().then(|| scheme.impact_usec()),
+        }
+    }
+
+    fn played(&self) -> Option<Played> {
+        match self {
+            Self::Meter(meter) => meter.played().map(Played::Meter),
+            Self::Scheme(scheme) => scheme.played().map(|swing| Played::Scheme(Box::new(swing))),
+        }
+    }
+
+    fn meter_at(&self, now_usec: i64) -> Option<SwingView> {
+        match self {
+            Self::Meter(meter) => Some(meter.view_at(now_usec)),
+            Self::Scheme(_) => None,
+        }
+    }
+}
+
 /// A flight and its playback, timed from its ball at 0.
 #[derive(Debug)]
 struct Flown {
@@ -62,7 +126,7 @@ struct Flown {
 #[derive(Debug)]
 pub(crate) struct LiveDemo {
     /// The swing the address would start, which the tapes were made on.
-    source: LiveScheme,
+    source: DemoSwing,
     tapes: Vec<Tape>,
     k: usize,
     slow: bool,
@@ -70,7 +134,7 @@ pub(crate) struct LiveDemo {
     /// The session time the tape in hand began to play.
     run_usec: i64,
     /// The tape's judge, fed its stamps as the demo clock passes them, and the next stamp.
-    judge: Option<LiveScheme>,
+    judge: Option<DemoSwing>,
     next: usize,
     /// The tape's impact on its own clock, from the tape judged whole.
     impact_usec: i64,
@@ -83,13 +147,13 @@ impl LiveDemo {
     /// is the last swing that played, for an ideal at its pace. `fly` flies a judged tape's swing
     /// on the address's world and makes its card.
     pub fn new(
-        source: LiveScheme,
+        source: DemoSwing,
         last: Option<&Tape>,
         now_usec: i64,
         k: usize,
         slow: bool,
         once: bool,
-        fly: &mut impl FnMut(&SchemeSwing) -> Flight,
+        fly: &mut impl FnMut(&Played) -> Flight,
     ) -> Self {
         let tapes = source.demos(last);
         let mut demo = Self {
@@ -128,7 +192,7 @@ impl LiveDemo {
         &mut self,
         key: DemoKey,
         now_usec: i64,
-        fly: &mut impl FnMut(&SchemeSwing) -> Flight,
+        fly: &mut impl FnMut(&Played) -> Flight,
     ) -> bool {
         match key {
             DemoKey::Ideal => {
@@ -161,7 +225,7 @@ impl LiveDemo {
 
     /// Moves the demo to `now_usec`: the stamps its clock has passed reach the judge, and the tape
     /// plays again once its loop is over.
-    pub fn advance(&mut self, now_usec: i64, fly: &mut impl FnMut(&SchemeSwing) -> Flight) {
+    pub fn advance(&mut self, now_usec: i64, fly: &mut impl FnMut(&Played) -> Flight) {
         if self.tapes.is_empty() {
             return;
         }
@@ -185,6 +249,11 @@ impl LiveDemo {
         let flight = self.flight()?;
         let ball = self.ball_usec();
         (now_usec >= ball).then(|| flight.watch.view_at(now_usec - ball))
+    }
+
+    /// The meter of a meter demo, as its judge has it on the demo clock.
+    pub fn meter_at(&self, now_usec: i64) -> Option<SwingView> {
+        self.judge.as_ref()?.meter_at(self.tape_usec(now_usec))
     }
 
     /// The demo's card, from `CARD_USEC` after the ball.
@@ -237,7 +306,7 @@ impl LiveDemo {
     }
 
     /// The tape judged whole gives the impact and the flight, and a fresh judge plays the swing.
-    fn play(&mut self, now_usec: i64, fly: &mut impl FnMut(&SchemeSwing) -> Flight) {
+    fn play(&mut self, now_usec: i64, fly: &mut impl FnMut(&Played) -> Flight) {
         let tape = &self.tapes[self.k];
         let mut whole = self.source.demo(tape);
         for stamp in &tape.stamps {
@@ -245,11 +314,7 @@ impl LiveDemo {
             whole.advance(stamp.usec);
         }
         whole.advance(tape.last_usec() + OVERRUN_USEC);
-        self.impact_usec = if whole.done() {
-            whole.impact_usec()
-        } else {
-            tape.last_usec()
-        };
+        self.impact_usec = whole.impact_usec().unwrap_or_else(|| tape.last_usec());
         if self.flights[self.k].is_none()
             && let Some(played) = whole.played()
         {

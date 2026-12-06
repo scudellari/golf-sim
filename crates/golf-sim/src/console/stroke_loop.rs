@@ -6,7 +6,7 @@
 
 use golf_sim_base::{ClubId, Real, Surface, Vec3, trace::NoProbe};
 use golf_sim_conditions::world::World;
-use golf_sim_stroke::played::{Played as PlayedSwing, SchemeSwing};
+use golf_sim_stroke::played::Played as PlayedSwing;
 use golf_sim_stroke::{
     address::{Address, Forgiveness, Preset},
     bag,
@@ -19,7 +19,7 @@ use super::{
     Event, EventKind, NOT_STARTED,
     address::{AddressState, Change, Setup, Situation},
     command::{Command, Input},
-    demo::{DemoKey, Flight, LiveDemo},
+    demo::{DemoKey, DemoSwing, Flight, LiveDemo},
     same_point,
     swing::LiveSwing,
     swing_styles::{LiveScheme, SwingSetup},
@@ -464,22 +464,7 @@ impl StrokeLoop {
                 // The meter takes none, and ends it.
                 self.practising = self.practising && self.start_scheme(now, world, true);
                 if !self.practising && !self.start_scheme(now, world, false) {
-                    let input = world.input(&self.address);
-                    let settings = world.meter_settings(self.profile.settings);
-                    // The meter is judged at the swing setup's forgiveness, or with none at the
-                    // player's level now, as the reference's is. The entry keeps it when it
-                    // differs from the level the record judges by.
-                    let forgiveness = self
-                        .profile
-                        .swing
-                        .as_ref()
-                        .map_or(self.profile.settings.forgiveness(), |setup| {
-                            Forgiveness::from(setup.forgiveness)
-                        });
-                    let spec = stroke::meter_spec(&input, forgiveness, settings.strike_mode());
-                    let seed = stroke::reticle_seed(input.delivery.attempt_seed);
-                    let kept = (forgiveness != settings.forgiveness()).then_some(forgiveness);
-                    let live = LiveSwing::start(spec, input.delivery, now, seed, kept);
+                    let live = self.start_meter(now, world);
                     self.stage = Stage::Swing(Live::Meter(Box::new(live)));
                 }
                 events.push(Event::phase(Phase::Swing, now));
@@ -561,9 +546,27 @@ impl StrokeLoop {
         true
     }
 
+    /// The meter from its first press at `now`. It is judged at the swing setup's forgiveness, or
+    /// with none at the player's level now, as the reference's is. The entry keeps it when it
+    /// differs from the level the record judges by.
+    fn start_meter(&self, now: i64, world: &impl AddressWorld) -> LiveSwing {
+        let input = world.input(&self.address);
+        let settings = world.meter_settings(self.profile.settings);
+        let forgiveness = self
+            .profile
+            .swing
+            .as_ref()
+            .map_or(self.profile.settings.forgiveness(), |setup| {
+                Forgiveness::from(setup.forgiveness)
+            });
+        let spec = stroke::meter_spec(&input, forgiveness, settings.strike_mode());
+        let seed = stroke::reticle_seed(input.delivery.attempt_seed);
+        let kept = (forgiveness != settings.forgiveness()).then_some(forgiveness);
+        LiveSwing::start(spec, input.delivery, now, seed, kept)
+    }
+
     /// The demo keys at address, on the range only: the ideal plays or stops, the next named miss,
-    /// slow motion or real speed, the ideal once, or the demo stops. The meter's demos are not
-    /// ported, so for the meter the keys play nothing, and no event says so, as in the reference.
+    /// slow motion or real speed, the ideal once, or the demo stops.
     fn ask_demo(&mut self, index: i64, now: i64, world: &impl AddressWorld) {
         let Some(key) = DemoKey::from_index(index).filter(|_| self.coaches) else {
             return;
@@ -571,21 +574,21 @@ impl StrokeLoop {
         let mut fly = flier(&self.address, world);
         self.demo = match (key, self.demo.take()) {
             (DemoKey::Stop, _) => None,
-            (DemoKey::Once, _) => self.new_demo(now, world, 0, false, true, &mut fly),
-            (_, None) => self.new_demo(
+            (DemoKey::Once, _) => Some(self.new_demo(now, world, 0, false, true, &mut fly)),
+            (_, None) => Some(self.new_demo(
                 now,
                 world,
                 usize::from(key == DemoKey::Next),
                 key == DemoKey::Slow,
                 false,
                 &mut fly,
-            ),
+            )),
             (_, Some(mut demo)) => demo.ask(key, now, &mut fly).then_some(demo),
         };
     }
 
-    /// A demo of the swing the address would start, on tape `k`, from `now`. None for the meter
-    /// and for a putt the style does not play.
+    /// A demo of the swing the address would start, on tape `k`, from `now`: the style's, or the
+    /// meter's for the meter and for a putt the style does not play.
     fn new_demo(
         &self,
         now: i64,
@@ -593,26 +596,27 @@ impl StrokeLoop {
         k: usize,
         slow: bool,
         once: bool,
-        fly: &mut impl FnMut(&SchemeSwing) -> Flight,
-    ) -> Option<LiveDemo> {
+        fly: &mut impl FnMut(&PlayedSwing) -> Flight,
+    ) -> LiveDemo {
         let input = world.input(&self.address);
-        let source = LiveScheme::start(self.profile.swing.as_ref()?, &input.delivery, now)?;
-        Some(LiveDemo::new(
-            source,
-            self.last_tape.as_ref(),
-            now,
-            k,
-            slow,
-            once,
-            fly,
-        ))
+        let source = match self
+            .profile
+            .swing
+            .as_ref()
+            .and_then(|setup| LiveScheme::start(setup, &input.delivery, now))
+        {
+            Some(scheme) => DemoSwing::Scheme(Box::new(scheme)),
+            None => DemoSwing::Meter(Box::new(self.start_meter(now, world))),
+        };
+        LiveDemo::new(source, self.last_tape.as_ref(), now, k, slow, once, fly)
     }
 
     /// The demo again on the address as it now stands, at the same tape and speed.
     fn renew_demo(&mut self, now: i64, world: &impl AddressWorld) {
         if let Some(demo) = self.demo.take() {
             let mut fly = flier(&self.address, world);
-            self.demo = self.new_demo(now, world, demo.index(), demo.slow(), demo.once(), &mut fly);
+            self.demo =
+                Some(self.new_demo(now, world, demo.index(), demo.slow(), demo.once(), &mut fly));
         }
     }
 
@@ -991,10 +995,10 @@ impl StrokeLoop {
 fn flier<'a>(
     address: &'a AddressState,
     world: &'a impl AddressWorld,
-) -> impl FnMut(&SchemeSwing) -> Flight + 'a {
-    move |swing: &SchemeSwing| {
+) -> impl FnMut(&PlayedSwing) -> Flight + 'a {
+    move |played: &PlayedSwing| {
         let input = world.input(address);
-        let played = PlayedSwing::Scheme(Box::new(swing.clone()));
+        let played = played.clone();
         let result = world.read(address.situation.clock_s, |at_clock| {
             stroke::play(&input, &played, at_clock, &mut NoProbe)
         });
