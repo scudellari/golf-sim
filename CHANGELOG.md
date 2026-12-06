@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 (2026-12-06)
+
+A ball on the ground is struck where its roll starts, the views report the ball's sitting height at address and at rest, the range plays the meter's demos, and a hole's record keeps the swing setup it began with.
 
 - **The strike's event of a ball on the ground.** A ball that starts on the ground is put on it before its Impact event, which keeps the launch velocity, so a putt's Impact event, its first sample and its RollStart share one position at t = 0. Only that event moves, by 2 to 4 mm on a putt. Physics 0.16.1.
 - **The ball's sitting height in the views.** The roll keeps the ball one radius above the ground. `AddressView::ball_sits_m` gives the height the strike uses at address, the tee height on a tee and the lie's sitting height elsewhere, so a host draws a teed ball on its tee. On a hole, `PlaybackView::rest_sits_m` gives the sitting height of the lie the stroke's ball comes to rest in, for a host to ease the ball to, and None unless the stroke ends at rest on a hole: on the range, and for a ball holed, in water or timed out (ADR 0027). Both can be negative in sand. The binding carries both, the second as NaN when there is none.
