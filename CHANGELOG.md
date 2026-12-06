@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 (2026-12-05)
+
+The console plays the swing styles, putts can play them as an option, and Weighted Club judges a replayed tape as live play did.
 
 - **Swing styles at the console.** A session takes the swing setup command. With a scheme style, the swing key steps in at address, lane edges and raw pointer motion feed the scheme, and its finished swing plays the stroke through the hole, timed from the address. A putt plays the meter unless the setup plays putts in the style. Esc steps out before the first press. The setup is heard in every phase and kept on the profile, so it lasts across a round's holes, and text that does not read changes nothing. A calibrating style's first swings are practice, and the practice key at address steps into one: each is judged, makes no entry, keeps the new calibration in the profile's setup and gives a `Calibrated` event. The meter takes no practice swing. A hole and a round refuse the demo keys in every phase, and the range's demo key plays nothing. The `Calibrated` event carries no payload: the host reads `Profile::swing`. Not ported yet: the demo player, the range's standing practice key, the meter at the setup's forgiveness, the scheme's panels and cue, and Easy's naming of the costliest miss.
 - **A scheme spec and a calibration's record form.** `stroke::channels::spec` builds the spec a scheme judges a stroke against, and `Calibration::to_variant` and `from_variant` give a calibration's record form, as a tape stores it.
