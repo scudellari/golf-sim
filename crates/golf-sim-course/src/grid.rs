@@ -12,7 +12,7 @@ impl SplitHeight {
         self.datum_m + self.offset_m
     }
 
-    pub(crate) fn blend(self, near: Self, depth: Real, width: Real, inward: Vec2) -> Self {
+    pub fn blend(self, near: Self, depth: Real, width: Real, inward: Vec2) -> Self {
         let t = depth / width;
         let weight = t * t * (3.0 - 2.0 * t);
         let gap = near.datum_m - self.datum_m + near.offset_m - self.offset_m;
@@ -101,7 +101,7 @@ impl HeightGrid {
         left.min(right).min(top.min(bottom))
     }
 
-    pub(crate) fn inner_direction(&self, p: Vec2) -> Vec2 {
+    pub fn inner_direction(&self, p: Vec2) -> Vec2 {
         let [left, right, top, bottom] = self.edge_distances(p);
         let nearest = left.min(right).min(top.min(bottom));
         if nearest == left {

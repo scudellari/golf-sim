@@ -6,8 +6,11 @@
 //! precision it reproduces the core's. The first event is the apex or a trunk contact; any other contact before
 //! the apex is refused.
 
-use golf_sim_base::{Real, Surface, Vec3, fm, num::smoothstep};
-use golf_sim_course::course::Course;
+use golf_sim_base::{Real, Surface, Vec2, Vec3, fm, num::smoothstep};
+use golf_sim_course::{
+    course::{Course, FINE_BLEND_M, PROPERTY_BLEND_M},
+    grid::{HeightGrid, SplitHeight},
+};
 use golf_sim_physics::{
     air, cup,
     flight::coefficients,
@@ -376,6 +379,142 @@ fn trunk_response(
     (velocity, p.add(spin, turn))
 }
 
+/// A course's height and normal at a plan point, as the reference samples them: the core's
+/// Catmull-Rom split in single-precision vectors (the weights, the rows above the datum, their dot
+/// products and the tile blends), the height summed from its two parts in double, and the normal
+/// normalized in single precision.
+pub(crate) fn course_surface(course: &Course, x: Real, z: Real) -> (Real, Vec3) {
+    let split = course_split(course, Vec2::new(x, z));
+    let p = Precision::Reference;
+    let normal = p.normalized(p.v(Vec3::new(-split.slope.x, 1.0, -split.slope.y)));
+    (split.height(), normal)
+}
+
+fn course_split(course: &Course, at: Vec2) -> SplitHeight {
+    let data = course.data();
+    for tile in &data.fine_tiles {
+        let depth = tile.inner_distance(at);
+        if depth >= FINE_BLEND_M {
+            return grid_split(tile, at);
+        }
+        if depth > 0.0 {
+            let coarse = coarse_split(course, at);
+            return single_blend(coarse, grid_split(tile, at), depth, FINE_BLEND_M, tile, at);
+        }
+    }
+    coarse_split(course, at)
+}
+
+#[allow(
+    clippy::indexing_slicing,
+    reason = "the course loader refuses a course without terrain tiles"
+)]
+fn coarse_split(course: &Course, at: Vec2) -> SplitHeight {
+    let data = course.data();
+    let mut tile = &data.terrain_tiles[0];
+    let mut depth = tile.inner_distance(at);
+    for candidate in &data.terrain_tiles[1..] {
+        let distance = candidate.inner_distance(at);
+        if distance > depth {
+            (tile, depth) = (candidate, distance);
+        }
+    }
+    let property = match &data.property {
+        Some(property) if depth < PROPERTY_BLEND_M => &property.terrain,
+        _ => return grid_split(tile, at),
+    };
+    let coarse = grid_split(property, at);
+    if depth <= 0.0 {
+        return coarse;
+    }
+    single_blend(
+        coarse,
+        grid_split(tile, at),
+        depth,
+        PROPERTY_BLEND_M,
+        tile,
+        at,
+    )
+}
+
+/// The blend across a tile's edge band, which the reference computes in double and stores in a
+/// single-precision vector.
+fn single_blend(
+    coarse: SplitHeight,
+    near: SplitHeight,
+    depth: Real,
+    width: Real,
+    tile: &HeightGrid,
+    at: Vec2,
+) -> SplitHeight {
+    let blended = coarse.blend(near, depth, width, tile.inner_direction(at));
+    let p = Precision::Reference;
+    SplitHeight {
+        datum_m: blended.datum_m,
+        offset_m: p.s(blended.offset_m),
+        slope: Vec2::new(p.s(blended.slope.x), p.s(blended.slope.y)),
+    }
+}
+
+#[allow(
+    clippy::indexing_slicing,
+    reason = "the course loader checks that a grid holds its width times its height of nodes, at \
+              least four each way, and the cell's 4 by 4 window is clamped inside"
+)]
+fn grid_split(grid: &HeightGrid, at: Vec2) -> SplitHeight {
+    let frame = grid.frame();
+    let [width, height] = frame.size;
+    let gx = (at.x - frame.origin.x) / frame.cell_m;
+    let gz = (at.y - frame.origin.y) / frame.cell_m;
+    let i = (fm::floor(gx) as usize).clamp(1, width - 3);
+    let j = (fm::floor(gz) as usize).clamp(1, height - 3);
+    let (wx, dx) = spline_weights((gx - i as Real).clamp(0.0, 1.0));
+    let (wz, dz) = spline_weights((gz - j as Real).clamp(0.0, 1.0));
+    let heights = grid.heights();
+    let datum = heights[j * width + i] as f32;
+    let row = |r: usize| {
+        let start = (j - 1 + r) * width + i - 1;
+        [0, 1, 2, 3].map(|k| heights[start + k] as f32 - datum)
+    };
+    let rows = [row(0), row(1), row(2), row(3)];
+    let along = rows.map(|row| dot4(row, wx));
+    let across = rows.map(|row| dot4(row, dx));
+    let p = Precision::Reference;
+    SplitHeight {
+        datum_m: Real::from(datum),
+        offset_m: Real::from(dot4(wz, along)),
+        slope: Vec2::new(
+            p.s(Real::from(dot4(wz, across)) / frame.cell_m),
+            p.s(Real::from(dot4(dz, along)) / frame.cell_m),
+        ),
+    }
+}
+
+/// The Catmull-Rom weights and their derivatives, each computed in double in the reference's order
+/// of operations and stored in a single-precision vector.
+fn spline_weights(t: Real) -> ([f32; 4], [f32; 4]) {
+    let t2 = t * t;
+    let half = |weights: [Real; 4]| weights.map(|w| 0.5 * w as f32);
+    (
+        half([
+            -t2 * t + 2.0 * t2 - t,
+            3.0 * t2 * t - 5.0 * t2 + 2.0,
+            -3.0 * t2 * t + 4.0 * t2 + t,
+            t2 * t - t2,
+        ]),
+        half([
+            -3.0 * t2 + 4.0 * t - 1.0,
+            9.0 * t2 - 10.0 * t,
+            -9.0 * t2 + 8.0 * t + 1.0,
+            3.0 * t2 - 2.0 * t,
+        ]),
+    )
+}
+
+fn dot4(a: [f32; 4], b: [f32; 4]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+}
+
 /// The state at a pure roll event, from which the roll to rest is replayed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RollStart {
@@ -385,9 +524,25 @@ pub(crate) struct RollStart {
     pub spin: Vec3,
 }
 
+/// A ground as each precision samples it.
+#[derive(Clone, Copy)]
+pub(crate) struct Grounds<'a> {
+    pub reference: &'a dyn GroundSampler,
+    pub double: &'a dyn GroundSampler,
+}
+
+impl<'a> Grounds<'a> {
+    fn at(self, p: Precision) -> &'a dyn GroundSampler {
+        match p {
+            Precision::Reference => self.reference,
+            Precision::Double => self.double,
+        }
+    }
+}
+
 pub(crate) struct Roll<'a> {
     pub ball: &'a BallSpec,
-    pub ground: &'a dyn GroundSampler,
+    pub ground: Grounds<'a>,
     pub cup: Option<Cup>,
     pub density: Real,
     pub viscosity: Real,
@@ -453,11 +608,10 @@ pub(crate) fn roll_to_rest(roll: &Roll<'_>, p: Precision) -> Result<ReplayedRest
     let ball = roll.ball;
     let k = ball.inertia_factor;
     let radius = ball.radius_m;
-    let planar = roll.ground.is_planar();
+    let sampler = roll.ground.at(p);
+    let planar = sampler.is_planar();
     let state = roll.start;
-    let start = roll
-        .ground
-        .sample_ground(state.position.x, state.position.z);
+    let start = sampler.sample_ground(state.position.x, state.position.z);
     let dt = roll.step_scale
         * if matches!(start.surface, Surface::Green | Surface::Fringe) {
             t::PUTTING_GROUND_DT
@@ -506,10 +660,11 @@ pub(crate) fn roll_to_rest(roll: &Roll<'_>, p: Precision) -> Result<ReplayedRest
             }
             next_velocity = moved;
         }
-        let travel = p.scale(next_velocity, dt);
+        // The reference moves the ball by its single-precision velocity times the double step,
+        // and keeps the product in double.
+        let travel = next_velocity * dt;
         let (tx, tz) = (x + travel.x, z + travel.z);
-        // The reference queries its ground at a vector.
-        let next = roll.ground.sample_ground(p.s(tx), p.s(tz));
+        let next = sampler.sample_ground(tx, tz);
         let ty = next.height_m + radius / next.normal.y;
         let extra_height = if planar {
             0.0
@@ -522,8 +677,7 @@ pub(crate) fn roll_to_rest(roll: &Roll<'_>, p: Precision) -> Result<ReplayedRest
         {
             return Err("the roll leaves the ground".into());
         }
-        if roll
-            .ground
+        if sampler
             .obstacle_hit(p.v(Vec3::new(x, y, z)), p.v(Vec3::new(tx, ty, tz)), radius)
             .is_some()
         {
@@ -571,5 +725,69 @@ pub(crate) fn roll_to_rest(roll: &Roll<'_>, p: Precision) -> Result<ReplayedRest
         if stopped {
             return rest(time, x, y, z, RestBy::Step);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use golf_sim_base::variant::{Components, Dict, Variant};
+
+    use super::*;
+    use crate::corpus::{FixtureRun, projection, read};
+
+    fn fixture(key: &str) -> FixtureRun {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        FixtureRun::read(&root.join(key).join("fixture.bin"), None, &[]).unwrap()
+    }
+
+    fn cases<'a>(run: &'a FixtureRun, call: &'a str) -> impl Iterator<Item = Dict> + 'a {
+        projection::rows(&run.header)
+            .filter(move |case| read::text_at(case, "call").ok() == Some(call))
+            .cloned()
+    }
+
+    #[test]
+    fn the_course_split_is_the_references_on_its_recorded_points() {
+        let mut run = fixture("course/grids");
+        let mut compared = 0;
+        for case in cases(&run, "ground_split_at").collect::<Vec<_>>() {
+            let course = run.require_course(&case).unwrap();
+            let input = read::dict_at(&case, "input").unwrap();
+            let at = read::input_at(input, "p", read::vec2).unwrap();
+            let Some(Variant::Vector4(Components { values, .. })) = case.get("output") else {
+                panic!("a ground split records a Vector4");
+            };
+            let split = course_split(&course, at);
+            let mirrored = [split.datum_m, split.offset_m, split.slope.x, split.slope.y];
+            assert_eq!(mirrored, *values, "{}", projection::id(&case));
+            compared += 1;
+        }
+        assert!(compared > 0, "no recorded ground splits");
+    }
+
+    #[test]
+    fn the_course_surface_is_the_references_on_its_recorded_samples() {
+        let mut run = fixture("world/constant");
+        let mut compared = 0;
+        for case in cases(&run, "course_ground.sample_ground").collect::<Vec<_>>() {
+            let course = run.require_course(&case).unwrap();
+            let input = read::dict_at(&case, "input").unwrap();
+            let at = read::input_at(input, "position", read::vec3).unwrap();
+            let output = read::dict_at(&case, "output").unwrap();
+            let recorded = (
+                read::real_at(output, "height_m").unwrap(),
+                read::vec3_at(output, "normal").unwrap(),
+            );
+            assert_eq!(
+                course_surface(&course, at.x, at.z),
+                recorded,
+                "{}",
+                projection::id(&case)
+            );
+            compared += 1;
+        }
+        assert!(compared > 0, "no recorded course samples");
     }
 }

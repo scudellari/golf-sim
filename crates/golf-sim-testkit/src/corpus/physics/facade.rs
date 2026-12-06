@@ -22,7 +22,9 @@ use golf_sim_physics::{
 use super::{
     flight::air_sample,
     impact::{ball, club, delivery, ground_sample, lie},
-    reference_precision::{self, FirstEvent, Flight, Precision, ReplayedRest, Roll, RollStart},
+    reference_precision::{
+        self, FirstEvent, Flight, Grounds, Precision, ReplayedRest, Roll, RollStart,
+    },
 };
 use crate::corpus::{
     read::{self, FieldError, Read},
@@ -125,10 +127,18 @@ struct CourseGround<'a> {
     moisture: Real,
     green_speed_m: Real,
     zones: Vec<(Zone, Vec<Vec2>)>,
+    /// Whether it samples the height and the normal as the core does or as the reference does.
+    precision: Precision,
 }
 
 impl<'a> CourseGround<'a> {
-    fn new(course: &'a Course, firmness: Real, moisture: Real, green_speed_m: Real) -> Self {
+    fn new(
+        course: &'a Course,
+        firmness: Real,
+        moisture: Real,
+        green_speed_m: Real,
+        precision: Precision,
+    ) -> Self {
         let data = course.data();
         let grids = data
             .surface_tiles
@@ -162,6 +172,7 @@ impl<'a> CourseGround<'a> {
             moisture,
             green_speed_m,
             zones,
+            precision,
         }
     }
 }
@@ -169,10 +180,17 @@ impl<'a> CourseGround<'a> {
 impl GroundSampler for CourseGround<'_> {
     fn sample_ground(&self, x: Real, z: Real) -> GroundSample {
         let point = Vec2::new(x, z);
-        let split = self.course.ground_split_at(point);
+        let (height_m, normal) = match self.precision {
+            Precision::Double => {
+                let split = self.course.ground_split_at(point);
+                let normal = Vec3::new(-split.slope.x, 1.0, -split.slope.y).normalized();
+                (split.height(), normal)
+            }
+            Precision::Reference => reference_precision::course_surface(self.course, x, z),
+        };
         let mut sample = GroundSample {
-            height_m: split.height(),
-            normal: Vec3::new(-split.slope.x, 1.0, -split.slope.y).normalized(),
+            height_m,
+            normal,
             surface: Surface::Rough,
             firmness: self.firmness,
             moisture: self.moisture,
@@ -613,13 +631,18 @@ impl GroundSampler for MownGround<'_> {
     }
 }
 
-fn ground<'a>(value: &Variant, course: Option<&'a Course>) -> Read<Box<dyn GroundSampler + 'a>> {
+/// A ground from a case's description, sampled at `precision` where it is a course.
+fn ground<'a>(
+    value: &Variant,
+    course: Option<&'a Course>,
+    precision: Precision,
+) -> Read<Box<dyn GroundSampler + 'a>> {
     let input = read::dict(value)?;
     let number = |key| read::real_at(input, key);
     Ok(match read::text_at(input, "kind")? {
         "plane" => Box::new(plane(value)?),
         "mown_ground" => Box::new(MownGround(read::at(input, "ground", |inner| {
-            ground(inner, course)
+            ground(inner, course, precision)
         })?)),
         "practice_ground" => Box::new(PracticeGround {
             plane: read::at(input, "plane", plane)?,
@@ -635,6 +658,7 @@ fn ground<'a>(value: &Variant, course: Option<&'a Course>) -> Read<Box<dyn Groun
                 number("firmness")?,
                 number("moisture")?,
                 number("green_speed_m")?,
+                precision,
             ))
         }
         kind => {
@@ -645,7 +669,9 @@ fn ground<'a>(value: &Variant, course: Option<&'a Course>) -> Read<Box<dyn Groun
 
 /// Reads `input.ground` into its sampler.
 fn input_ground<'a>(input: &Dict, course: Option<&'a Course>) -> Read<Box<dyn GroundSampler + 'a>> {
-    read::input_at(input, "ground", |value| ground(value, course))
+    read::input_at(input, "ground", |value| {
+        ground(value, course, Precision::Double)
+    })
 }
 
 fn ball_output(ball: BallSpec) -> Variant {
@@ -932,12 +958,18 @@ pub(in crate::corpus) fn replay_roll(
     precision: Precision,
 ) -> Result<ReplayedRest, String> {
     let stroke = integration(case, course, None)?;
+    let reference_ground = read::input_at(read::dict_at(case, "input")?, "ground", |value| {
+        ground(value, course, Precision::Reference)
+    })?;
     let air = stroke
         .air
         .sample_air(stroke.options.time_s + start.time_s, start.position);
     let roll = Roll {
         ball: &stroke.ball,
-        ground: &*stroke.ground,
+        ground: Grounds {
+            reference: &*reference_ground,
+            double: &*stroke.ground,
+        },
         cup: stroke.cup,
         density: golf_sim_physics::air::density(&air),
         viscosity: golf_sim_physics::air::viscosity(&air),
@@ -1213,7 +1245,7 @@ mod precision_tests {
                 .join("../../testdata/courses/test-course"),
         )
         .unwrap();
-        let ground = CourseGround::new(&course, 0.5, 0.3, 3.05);
+        let ground = CourseGround::new(&course, 0.5, 0.3, 3.05, Precision::Double);
         let air = ConstantAir::new(sim::standard_air());
         let trunks = reference_precision::trunks(Some(&course));
         let mut contacts = 0;

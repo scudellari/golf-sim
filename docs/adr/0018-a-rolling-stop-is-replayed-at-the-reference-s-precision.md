@@ -30,3 +30,4 @@ The reference holds the rolling ball's velocity in single precision. The roll sl
 - The replay mirrors `roll::step`, the ground step's travel, the rise that stops a roll and the terrain following. A change to any of them must change the replay too, or the double-precision check refuses the proof.
 - One stroke still stops a step from the single-precision replay. The reference's roll there differs from the replay in some operation not yet found, and it stays a failure.
 - The precision ledger lists the proved strokes, publicly and from a consumer's real course, as `golf corpus precision` writes it.
+- [ADR 0028](0028-a-rolling-stop-replays-the-reference-s-own-roll.md) changes the replay: it queries the ground in double precision and samples a course as the reference does, moves the ball by its unrounded travel, and starts from the reference's own double-precision start when the case records it.

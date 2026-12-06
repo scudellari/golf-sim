@@ -7,8 +7,8 @@ use crate::{
     grid::{HeightGrid, SplitHeight, SurfaceGrid},
 };
 
-const FINE_BLEND_M: Real = 1.0;
-const PROPERTY_BLEND_M: Real = 4.0;
+pub const FINE_BLEND_M: Real = 1.0;
+pub const PROPERTY_BLEND_M: Real = 4.0;
 
 #[derive(Debug, PartialEq)]
 pub struct Course {

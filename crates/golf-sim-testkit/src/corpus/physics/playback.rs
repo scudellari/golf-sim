@@ -689,11 +689,14 @@ fn verify_resumed(
 /// rest, and agree within their rows when cut at the earlier rest. `roll` replays the pure roll to
 /// rest with the core's operations: from the reference's pure roll at the reference's precision it
 /// must give the recorded rest time, and from the core's unadjusted (`raw`) pure roll in double
-/// precision the core's rest exactly.
+/// precision the core's rest exactly. `reference_from` is where the reference's pure roll began in
+/// its own double precision, when the case records it. The event's position is that point rounded
+/// to single precision.
 pub(crate) fn verify_stop(
     expected: &Variant,
     computed: &Variant,
     raw: &Variant,
+    reference_from: Option<Vec3>,
     limits: &Layer,
     roll: impl Fn(RollStart, Precision) -> Result<ReplayedRest, String>,
 ) -> Result<(), String> {
@@ -705,7 +708,16 @@ pub(crate) fn verify_stop(
     } else {
         ""
     };
-    let (reference_start, reference_rest) = roll_to_rest_of(shot_fields(expected)?)?;
+    let (mut reference_start, reference_rest) = roll_to_rest_of(shot_fields(expected)?)?;
+    if let Some(from) = reference_from {
+        let single = |x: Real| Real::from(x as f32);
+        if Vec3::new(single(from.x), single(from.y), single(from.z)) != reference_start.position {
+            return Err(
+                "the recorded pure roll start does not round to the pure roll event".into(),
+            );
+        }
+        reference_start.position = from;
+    }
     let (core_start, core_rest) = roll_to_rest_of(shot_fields(raw)?)?;
     let reference = roll(reference_start, Precision::Reference)
         .map_err(|why| format!("no replay of the roll at the reference's precision: {why}"))?;
@@ -750,6 +762,18 @@ pub(crate) fn verify_stop(
         return Err(format!("before the rest: {}", failure.message));
     }
     Ok(())
+}
+
+/// Where a recorded case's last pure roll began, in the reference's double precision.
+pub(crate) fn recorded_roll_from(case: &Dict) -> Result<Option<Vec3>, String> {
+    match case.get("pure_roll_from") {
+        None => Ok(None),
+        Some(Variant::PackedFloat64Array(point)) => match point[..] {
+            [x, y, z] => Ok(Some(Vec3::new(x, y, z))),
+            _ => Err("pure_roll_from holds three numbers".into()),
+        },
+        Some(_) => Err("pure_roll_from is not a PackedFloat64Array".into()),
+    }
 }
 
 /// The pure roll and the rest that end a shot.
@@ -1578,7 +1602,7 @@ mod tests {
             values::Launch,
         };
 
-        use super::super::reference_precision::{Roll, roll_to_rest};
+        use super::super::reference_precision::{Grounds, Roll, roll_to_rest};
 
         let green = GroundSample {
             surface: Surface::Green,
@@ -1593,7 +1617,10 @@ mod tests {
             roll_to_rest(
                 &Roll {
                     ball: &t::BALL,
-                    ground: &ground,
+                    ground: Grounds {
+                        reference: &ground,
+                        double: &ground,
+                    },
                     cup: None,
                     density: golf_sim_physics::air::density(&standard_air()),
                     viscosity: golf_sim_physics::air::viscosity(&standard_air()),
@@ -1633,7 +1660,10 @@ mod tests {
             let replayed = roll_to_rest(
                 &Roll {
                     ball: &t::BALL,
-                    ground: &sloped,
+                    ground: Grounds {
+                        reference: &sloped,
+                        double: &sloped,
+                    },
                     cup: None,
                     density: golf_sim_physics::air::density(&standard_air()),
                     viscosity: golf_sim_physics::air::viscosity(&standard_air()),
@@ -1697,11 +1727,11 @@ mod tests {
         })
         .unwrap_err();
         assert!(failure.contains("stop"), "{failure}");
-        verify_stop(&expected, &computed, &computed, &limits, roll).unwrap();
+        verify_stop(&expected, &computed, &computed, None, &limits, roll).unwrap();
 
         let dt = t::PUTTING_GROUND_DT;
         let late = recorded(reference_rest.time_s + dt);
-        let failure = verify_stop(&late, &computed, &computed, &limits, roll).unwrap_err();
+        let failure = verify_stop(&late, &computed, &computed, None, &limits, roll).unwrap_err();
         assert!(failure.contains("the reference at"), "{failure}");
 
         let faster = |start: RollStart, precision| {
@@ -1717,6 +1747,7 @@ mod tests {
             &expected,
             &computed,
             &computed,
+            None,
             &limits,
             |start, precision| match precision {
                 Precision::Double => faster(start, precision),
@@ -1732,7 +1763,74 @@ mod tests {
         {
             points.values[2][2] += 0.1;
         }
-        let failure = verify_stop(&moved, &computed, &computed, &limits, roll).unwrap_err();
+        let failure = verify_stop(&moved, &computed, &computed, None, &limits, roll).unwrap_err();
         assert!(failure.contains("before the rest"), "{failure}");
+
+        // A recorded double start replaces the event's single-precision position as the start of
+        // the replay at the reference's precision, and must round to that position.
+        let (start, _) = tail(&expected);
+        let single = |x: Real| Real::from(x as f32);
+        let rounded_start = Vec3::new(
+            single(start.position.x),
+            single(start.position.y),
+            single(start.position.z),
+        );
+        assert_ne!(rounded_start, start.position, "the start needs rounding");
+        let mut rounded = expected.clone();
+        if let Variant::Dict(fields) = &mut rounded
+            && let Some(Variant::Array(events)) = fields.get_mut("events")
+            && let Some(Variant::Dict(pure_roll)) = events.items.iter_mut().rev().nth(1)
+        {
+            *pure_roll.get_mut("position").unwrap() =
+                vector_variant([rounded_start.x, rounded_start.y, rounded_start.z]);
+        }
+        let from_recorded_start = |from: RollStart, precision| {
+            if precision == Precision::Reference && from.position != start.position {
+                return Err("not the recorded start".to_owned());
+            }
+            roll(from, precision)
+        };
+        let failure = verify_stop(
+            &rounded,
+            &computed,
+            &computed,
+            None,
+            &limits,
+            from_recorded_start,
+        )
+        .unwrap_err();
+        assert!(failure.contains("not the recorded start"), "{failure}");
+        verify_stop(
+            &rounded,
+            &computed,
+            &computed,
+            Some(start.position),
+            &limits,
+            from_recorded_start,
+        )
+        .unwrap();
+        let elsewhere = start.position + Vec3::new(1e-3, 0.0, 0.0);
+        let failure = verify_stop(
+            &rounded,
+            &computed,
+            &computed,
+            Some(elsewhere),
+            &limits,
+            roll,
+        )
+        .unwrap_err();
+        assert!(failure.contains("does not round"), "{failure}");
+    }
+
+    #[test]
+    fn a_recorded_pure_roll_start_reads_as_three_numbers() {
+        let case = |value: Variant| Dict::new(vec![("pure_roll_from".into(), value)]);
+        assert_eq!(recorded_roll_from(&Dict::default()), Ok(None));
+        assert_eq!(
+            recorded_roll_from(&case(Variant::PackedFloat64Array(vec![1.0, 2.0, 3.0]))),
+            Ok(Some(Vec3::new(1.0, 2.0, 3.0)))
+        );
+        assert!(recorded_roll_from(&case(Variant::PackedFloat64Array(vec![1.0]))).is_err());
+        assert!(recorded_roll_from(&case(Variant::Nil)).is_err());
     }
 }

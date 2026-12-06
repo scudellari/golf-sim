@@ -843,6 +843,7 @@ impl FixtureRun {
                         expected,
                         &actual,
                         &raw,
+                        physics::playback::recorded_roll_from(case)?,
                         limits,
                         |start, precision| physics::replay_roll(case, course, start, precision),
                     )
@@ -928,6 +929,7 @@ impl FixtureRun {
                             expected,
                             &replayed,
                             &raw,
+                            physics::playback::recorded_roll_from(case)?,
                             limits,
                             |start, precision| physics::replay_roll(case, course, start, precision),
                         )
@@ -1321,9 +1323,11 @@ mod malformed_cases {
             "records/holes" => &["decoded"],
             _ => &[],
         };
+        // A pure roll's recorded start is read only by a stop proof, which falls back to the event.
         Dict::new(
             case.entries()
                 .iter()
+                .filter(|(name, _)| name.as_str() != Some("pure_roll_from"))
                 .map(|(name, value)| {
                     let omit = match name.as_str() {
                         Some("input") => optional_input,
