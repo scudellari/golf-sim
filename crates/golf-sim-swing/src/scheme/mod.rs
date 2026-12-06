@@ -15,6 +15,7 @@
 pub mod channels;
 pub mod checkpoint;
 pub mod forgiveness;
+pub mod panel;
 pub mod rolled_chord;
 pub mod stamp;
 pub mod tape;
@@ -78,6 +79,8 @@ pub trait Scheme {
     fn judged_without(&self, _derived_id: &str) -> Option<Channels> {
         self.judged(&[]).map(|judged| judged.channels)
     }
+    /// What the scheme shows at `usec` on the swing clock: its lanes, hint and pendulum.
+    fn panel_at(&self, usec: i64) -> panel::Panel;
     /// Once done, where the judge wanted each input.
     fn windows(&self) -> Vec<Window>;
     /// The ideal swing first, then each named miss, on this scheme's head. `last` is the player's

@@ -10,7 +10,7 @@ use golf_sim_swing::scheme::{
     stamp::{Input, Stamp},
     tape::{Calibration, ClubBody, Tape},
     weighted_club::{
-        self, reference, table,
+        self, club_mapping, reference, table,
         tapes::{self, Script},
     },
 };
@@ -314,4 +314,39 @@ fn a_putt_half_again_past_its_mark_is_an_overswing() {
         "{:?}",
         channels.faults
     );
+}
+
+/// The panel shows the hold, the pendulum and its reach mark at address, the arm's trail on the
+/// way back, and past the top the let-go's window and its arm angle.
+#[test]
+fn the_panel_shows_the_pendulum_the_reach_mark_and_the_let_go() {
+    let head = head(false);
+    let tape = tapes::examples(&head)
+        .into_iter()
+        .find(|tape| tape.note == "clean")
+        .unwrap();
+    let s = scheme::replay(&tape).unwrap();
+    let style = scheme::find(weighted_club::ID).unwrap();
+    let at_address = style.make(&tape.head()).panel_at(tape.start_usec);
+    let pendulum = at_address.pendulum.unwrap();
+    assert!(
+        !at_address.hint.is_empty() && at_address.lanes.len() == 1 && !at_address.lanes[0].held
+    );
+    assert!(
+        (pendulum.reach_rad - tape.spec.swing_length * club_mapping::full_turn_rad()).abs() < 1e-9
+    );
+    let top = s.top_usec();
+    let before_top = s.panel_at(top - 200_000);
+    let pendulum = before_top.pendulum.unwrap();
+    assert!(before_top.lanes[0].held && before_top.lanes[0].target.is_none());
+    assert!(pendulum.top_rad.is_nan() && pendulum.arm_rad > 0.5 && !pendulum.trail.is_empty());
+    let after_top = s.panel_at(top + 50_000);
+    let target = after_top.lanes[0].target.unwrap();
+    let pendulum = after_top.pendulum.unwrap();
+    assert!(target.from_usec < target.at_usec && target.at_usec < target.to_usec);
+    assert_eq!(s.windows()[0].at_usec, target.at_usec);
+    assert!(pendulum.top_rad > 0.0 && pendulum.target_release_rad > 0.0);
+    assert!(pendulum.target_release_rad < pendulum.top_rad);
+    let done = s.panel_at(s.impact_usec() + 100_000);
+    assert!(!done.lanes[0].held && done.lanes[0].up_usec > 0);
 }

@@ -1,10 +1,11 @@
 //! The meter swing in hand: the stamped presses and steers a person makes, judged as they come.
 
-use golf_sim_base::{Real, Seed, Vec2};
+use golf_sim_base::{Real, Seed, Vec2, num::roundi};
 use golf_sim_stroke::{address::Forgiveness, delivery::DeliveryInput};
 use golf_sim_swing::{
     execution::Execution,
     scheme::{
+        panel::{Lane, Panel, Target},
         stamp::{Input as StampInput, Stamp},
         tape::Tape,
     },
@@ -195,5 +196,31 @@ impl LiveSwing {
         let mut view = self.session.view_at(now_usec);
         view.club_speed_mps = self.delivery.expected_speed_mps(view.meter);
         view
+    }
+
+    /// The finished swing's ring against its window, for the range's timeline: one lane, pressed
+    /// at the impact, its target the ring's close. None before the swing is judged.
+    pub fn shot_panel(&self) -> Option<Panel> {
+        let execution = self.session.execution()?;
+        let close = self.session.close_usec();
+        let ring = Lane {
+            label: "swing".to_owned(),
+            target_on_press: true,
+            down_usec: if execution.timed_out {
+                -1
+            } else {
+                execution.impact_usec
+            },
+            target: Some(Target {
+                from_usec: close - roundi(self.spec.window_early_s * 1e6),
+                to_usec: close + roundi(self.spec.window_late_s * 1e6),
+                at_usec: close,
+            }),
+            ..Lane::default()
+        };
+        Some(Panel {
+            lanes: vec![ring],
+            ..Panel::default()
+        })
     }
 }

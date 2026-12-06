@@ -11,6 +11,7 @@ use golf_sim_stroke::{channels, delivery::DeliveryInput, played::SchemeSwing};
 use golf_sim_swing::scheme::{
     self, Scheme, SchemeResult, Style,
     forgiveness::Level,
+    panel::Panel,
     stamp::Stamp,
     tape::{Calibration, Pointer, SchemeSpec, Tape},
 };
@@ -189,6 +190,12 @@ pub struct LiveScheme {
     practice: bool,
     calibration_at_start: Calibration,
     judged: Option<SchemeResult>,
+    /// A line carried from the swing before, such as a practice swing's note.
+    note: String,
+    /// True for a demo: it plays a demo tape, never practice, and its panel has no note of its own.
+    demo: bool,
+    /// The practice swing this one follows. Its panel shows while this one stands stepped in.
+    before: Option<Box<dyn Scheme>>,
 }
 
 impl std::fmt::Debug for LiveScheme {
@@ -229,9 +236,60 @@ impl LiveScheme {
             practice: false,
             calibration_at_start: calibration,
             judged: None,
+            note: String::new(),
+            demo: false,
+            before: None,
         };
         live.practice = live.calibrating();
         Some(live)
+    }
+
+    /// The panel at address of the swing `start` would begin: the style's lanes at rest and its
+    /// help, under its name. None for the meter, whose gauge shows at address on its own.
+    pub fn address_panel(setup: &SwingSetup, delivery: &DeliveryInput) -> Option<Panel> {
+        if delivery.club == ClubId::Putter && !setup.style_putts {
+            return None;
+        }
+        let style = setup.style()?;
+        let head = style.head(
+            channels::spec(delivery),
+            setup.forgiveness,
+            setup.calibration(),
+            0,
+        );
+        let mut panel = style.make(&head).panel_at(-1);
+        style.name.clone_into(&mut panel.note);
+        panel.guide = setup.guide;
+        Some(panel)
+    }
+
+    /// The swing's panel. Stepped in after a practice swing, it shows that swing's lanes under this
+    /// one's hint. The note counts a calibrating style's practice swings, or says what the swing
+    /// before was.
+    pub fn panel_at(&self, now_usec: i64) -> Panel {
+        let mut panel = self.scheme.panel_at(now_usec);
+        if self.demo {
+            return panel;
+        }
+        if let Some(before) = self.before.as_ref().filter(|_| self.stepped_in()) {
+            let hint = std::mem::take(&mut panel.hint);
+            panel = before.panel_at(now_usec);
+            panel.hint = hint;
+        }
+        if self.calibrating() {
+            panel.note = format!(
+                "Practice swing {} of {}",
+                self.setup.calibration().swings + 1,
+                self.practice_swings
+            );
+        } else if self.practice {
+            "Practice swing".clone_into(&mut panel.note);
+        } else if self.stepped_in() && !self.note.is_empty() {
+            panel.note.clone_from(&self.note);
+        }
+        panel.guide = self.setup.guide;
+        panel.at_usec = now_usec;
+        panel
     }
 
     /// A lane edge, a button edge or the pointer's motion, and the practice key while stepped in.
@@ -320,10 +378,18 @@ impl LiveScheme {
     }
 
     /// The next swing after a practice swing, stepped in at `now_usec`, with the calibration the
-    /// practice swing made.
-    pub fn again(&self, now_usec: i64) -> Self {
-        Self::on(&self.setup(), self.spec.clone(), now_usec)
-            .expect("a scheme's style plays its next swing")
+    /// practice swing made. It shows the practice swing while it stands stepped in.
+    pub fn again(self, now_usec: i64) -> Self {
+        let mut next = Self::on(&self.setup(), self.spec.clone(), now_usec)
+            .expect("a scheme's style plays its next swing");
+        let note = self.scheme.practice_note();
+        next.note = if note.is_empty() {
+            "Practice swing: no shot".to_owned()
+        } else {
+            note
+        };
+        next.before = self.practice.then_some(self.scheme);
+        next
     }
 
     /// The style's demos on this swing's head, the ideal first, at the pace of `last`, the last
@@ -349,6 +415,9 @@ impl LiveScheme {
             practice: false,
             calibration_at_start: tape.calibration.clone(),
             judged: None,
+            note: String::new(),
+            demo: true,
+            before: None,
         }
     }
 

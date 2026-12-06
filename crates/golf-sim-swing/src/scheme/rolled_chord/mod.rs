@@ -29,6 +29,7 @@ use super::{
     checkpoint::Window,
     forgiveness::{Forgiveness, Level},
     maxf,
+    panel::{Lane, Panel, Target},
     stamp::{Input, Stamp},
     tape::Tape,
 };
@@ -158,6 +159,15 @@ impl RolledChord {
             wind_ms,
             self.wind_max(),
         )
+    }
+
+    /// The wind's length so far: from the first press to the latest.
+    fn wind_ms_so_far(&self) -> Real {
+        let last = self
+            .slots()
+            .iter()
+            .fold(self.first_press, |last, &k| last.max(self.press[k]));
+        (last - self.first_press) as Real / 1000.0
     }
 
     fn on_press(&mut self, slot: usize, usec: i64) {
@@ -445,6 +455,53 @@ impl Scheme for RolledChord {
 
     fn judged_without(&self, derived_id: &str) -> Option<Channels> {
         self.judged_with(&[], derived_id).map(|j| j.channels)
+    }
+
+    /// The lanes, each lit while held, with the window its lift should land in once the lift before
+    /// it is in: its target after that lift, the band either side. The first lane leads and has none.
+    fn panel_at(&self, usec: i64) -> Panel {
+        let mut panel = Panel::default();
+        if self.first_press < 0 || usec < self.first_press {
+            panel.hint = self.help();
+        } else if self.first_lift < 0 || usec < self.first_lift {
+            panel.hint = if self.two_key {
+                format!(
+                    "Hold at the top as long as you like, then lift the body key, and the hands key {} ms later.",
+                    roundi(3.0 * self.target_gap(self.wind_ms_so_far()))
+                )
+            } else {
+                "Hold at the top as long as you like, then roll the keys off: hips, chest, arms, hands.".to_owned()
+            };
+        }
+        let slots = self.slots();
+        let gap = self.target_gap(self.wind_ms_so_far());
+        let f = &self.forgiveness;
+        let plateau = r::gap_width(gap, f.tolerance, f.level, self.two_key) * f.tolerance;
+        let ids = judge::gap_ids(self.two_key);
+        let seen = |at: i64| if at >= 0 && at <= usec { at } else { -1 };
+        for (n, &k) in slots.iter().enumerate() {
+            let down_usec = seen(self.press[k]);
+            let up_usec = seen(self.lift[k]);
+            let before = if n > 0 { self.lift[slots[n - 1]] } else { -1 };
+            let target = (before >= 0 && before <= usec).then(|| {
+                let at = before + usec_of(if self.two_key { 3.0 } else { 1.0 } * gap);
+                Target {
+                    from_usec: at - usec_of(plateau),
+                    to_usec: at + usec_of(plateau),
+                    at_usec: at,
+                }
+            });
+            panel.lanes.push(Lane {
+                label: r::NAMES[k].to_owned(),
+                held: down_usec >= 0 && up_usec < 0,
+                down_usec,
+                up_usec,
+                target,
+                target_on_press: false,
+                checkpoint_id: if n == 0 { judge::HANG } else { ids[n - 1] }.to_owned(),
+            });
+        }
+        panel
     }
 
     /// Each lift's window: its target after the lift before it, the band either side. The roll's

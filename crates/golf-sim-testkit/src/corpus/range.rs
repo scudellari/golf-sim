@@ -28,9 +28,9 @@ use super::{
     Result,
     console::{
         address_value, dict, events_value, hud_value, integer, meter_value, object, object_dict,
-        phase_of, playback_value, reference_address, reference_events, reference_hud,
-        reference_meter, reference_playback, reference_report, report_value, step, vec2, vec3,
-        wide,
+        panel_value, phase_of, playback_value, reference_address, reference_events, reference_hud,
+        reference_meter, reference_panel, reference_playback, reference_report, report_value, step,
+        vec2, vec3, wide,
     },
     projection::{Pair, Projected, compared, rows},
 };
@@ -116,6 +116,11 @@ fn run_case(case: &Dict) -> Result<Pair> {
                 let Ok(at) = usize::try_from(integer(argument, "index")?) else {
                     continue;
                 };
+                // A demo's flights, which the reference runs as a job with no class name and the
+                // console flies when the demo starts.
+                if argument.get("job").and_then(Variant::as_str) == Some("") {
+                    continue;
+                }
                 let job = range.pending_previews().get(at).copied();
                 if let Some(job) = job {
                     range.finish_preview(job);
@@ -168,6 +173,8 @@ fn run_case(case: &Dict) -> Result<Pair> {
                 }
                 reference.push(("meter", reference_meter(result, &path)?));
                 ours.push(("meter", meter_value(stroke.meter.as_ref())));
+                reference.push(("swing_panel", reference_panel(result, &path)?));
+                ours.push(("swing_panel", panel_value(stroke.swing_panel.as_ref())));
                 reference.push(("range", reference_range(dict(result, "range_view")?)?));
                 ours.push(("range", range_value(&view.range)));
                 (

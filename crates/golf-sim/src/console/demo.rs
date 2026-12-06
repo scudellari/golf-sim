@@ -11,7 +11,7 @@
 use golf_sim_base::Real;
 use golf_sim_stroke::{played::Played, results::StrokeResult};
 use golf_sim_swing::{
-    scheme::{OVERRUN_USEC, tape::Tape},
+    scheme::{OVERRUN_USEC, panel::Panel, tape::Tape},
     session::SwingView,
 };
 
@@ -112,6 +112,13 @@ impl DemoSwing {
         match self {
             Self::Meter(meter) => Some(meter.view_at(now_usec)),
             Self::Scheme(_) => None,
+        }
+    }
+
+    fn panel_at(&self, now_usec: i64) -> Option<Panel> {
+        match self {
+            Self::Meter(_) => None,
+            Self::Scheme(scheme) => Some(scheme.panel_at(now_usec)),
         }
     }
 }
@@ -254,6 +261,11 @@ impl LiveDemo {
     /// The meter of a meter demo, as its judge has it on the demo clock.
     pub fn meter_at(&self, now_usec: i64) -> Option<SwingView> {
         self.judge.as_ref()?.meter_at(self.tape_usec(now_usec))
+    }
+
+    /// A scheme demo's panel on the tape's clock. None for the meter's demos.
+    pub fn panel_at(&self, now_usec: i64) -> Option<Panel> {
+        self.judge.as_ref()?.panel_at(self.tape_usec(now_usec))
     }
 
     /// The demo's card, from `CARD_USEC` after the ball.

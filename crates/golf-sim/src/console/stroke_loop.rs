@@ -13,7 +13,10 @@ use golf_sim_stroke::{
     results::{Preview, StrokeResult},
     stroke::{self, StrokeInput},
 };
-use golf_sim_swing::{scheme::tape::Tape, session::SwingView};
+use golf_sim_swing::{
+    scheme::{panel::Panel, tape::Tape},
+    session::SwingView,
+};
 
 use super::{
     Event, EventKind, NOT_STARTED,
@@ -831,16 +834,20 @@ impl StrokeLoop {
             return Step::Still;
         };
         let impact = live.impact_usec();
-        let mut next = live.again(impact);
-        if self.practising {
-            next.hear(&Command::new(impact, Input::Practice));
-        }
         let calibrated = live.calibrated().map(|calibration| {
             let style = live.style_id().to_owned();
             if let Some(setup) = &mut self.profile.swing {
                 *setup = setup.with_calibration_for(&style, calibration);
             }
         });
+        let Stage::Swing(Live::Scheme(live)) = std::mem::replace(&mut self.stage, Stage::Address)
+        else {
+            unreachable!("the stage was a scheme's swing");
+        };
+        let mut next = live.again(impact);
+        if self.practising {
+            next.hear(&Command::new(impact, Input::Practice));
+        }
         self.stage = Stage::Swing(Live::Scheme(Box::new(next)));
         if calibrated.is_some() {
             Step::Calibrated(impact)
@@ -945,6 +952,25 @@ impl StrokeLoop {
             .map_or(self.address.situation.target, |point| {
                 Vec3::new(point.x, 0.0, point.y)
             })
+    }
+
+    /// A style's panel: at address the style's lanes at rest, through the swing the scheme's, and
+    /// on the range through the watch the finished swing's timing, the meter's too. A stroke
+    /// committed draws no targets. None for the meter outside the watch, and at a pause.
+    pub(super) fn swing_panel(&self, now_usec: i64, world: &impl AddressWorld) -> Option<Panel> {
+        match &self.stage {
+            Stage::Address => self.profile.swing.as_ref().and_then(|setup| {
+                LiveScheme::address_panel(setup, &world.input(&self.address).delivery)
+            }),
+            Stage::Swing(Live::Scheme(live)) => Some(live.panel_at(now_usec)),
+            Stage::Commit(Live::Scheme(live)) => Some(Panel {
+                guide: false,
+                ..live.panel_at(now_usec)
+            }),
+            Stage::Watch(Some(Live::Scheme(live))) if self.coaches => Some(live.panel_at(now_usec)),
+            Stage::Watch(Some(Live::Meter(live))) if self.coaches => live.shot_panel(),
+            _ => None,
+        }
     }
 
     /// The meter, from the swing key until the watch of its stroke ends.

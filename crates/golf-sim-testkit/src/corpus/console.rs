@@ -28,7 +28,7 @@ use golf_sim_base::{
     Real, Vec3,
     variant::{Array, Components, Dict, FloatWidth, Variant},
 };
-use golf_sim_swing::session::SwingView;
+use golf_sim_swing::{scheme::panel::Panel, session::SwingView};
 
 use super::{
     FixtureRun, Result,
@@ -316,6 +316,8 @@ pub(super) fn play(console: &mut impl Played, input: &Dict, output: &Dict) -> Re
                     };
                 reference.push(("meter", reference_meter(result, &path)?));
                 ours.push(("meter", meter_value(view.stroke.meter.as_ref())));
+                reference.push(("swing_panel", reference_panel(result, &path)?));
+                ours.push(("swing_panel", panel_value(view.stroke.swing_panel.as_ref())));
                 (
                     Variant::Dict(object_dict(reference)),
                     Variant::Dict(object_dict(ours)),
@@ -716,6 +718,136 @@ pub(super) fn address_value(view: &LoopView, planning: bool) -> Vec<(&'static st
     fields.push(("height", i64::from(address.height).into()));
     fields.push(("slot", address.slot.into()));
     fields
+}
+
+/// A swing style's panel as a trace records it: the reference drops its text, the hint, the note
+/// and each lane's label.
+pub(super) fn reference_panel(view: &Dict, path: &str) -> Result<Variant> {
+    let Some(Variant::Dict(panel)) = view.get("swing_panel") else {
+        return Ok(Variant::Nil);
+    };
+    let path = format!("{path}.swing_panel");
+    let field = |fields: &Dict, key: &str| fields.get(key).cloned().unwrap_or(Variant::Nil);
+    let Some(Variant::Array(lanes)) = panel.get("lanes") else {
+        return Err(format!("{path}.lanes: expected array").into());
+    };
+    let lanes = lanes
+        .items
+        .iter()
+        .map(|lane| {
+            let lane = lane
+                .as_dict()
+                .ok_or_else(|| format!("{path}.lanes: expected dictionaries"))?;
+            let target = match lane.get("target") {
+                Some(Variant::Dict(target)) => object([
+                    ("from_usec", integer(target, "from_usec")?.into()),
+                    ("to_usec", integer(target, "to_usec")?.into()),
+                    ("at_usec", integer(target, "at_usec")?.into()),
+                ]),
+                _ => Variant::Nil,
+            };
+            Ok(object([
+                ("held", field(lane, "held")),
+                ("down_usec", integer(lane, "down_usec")?.into()),
+                ("up_usec", integer(lane, "up_usec")?.into()),
+                ("target", target),
+                ("target_on_press", field(lane, "target_on_press")),
+                ("checkpoint_id", field(lane, "checkpoint_id")),
+            ]))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let pendulum = match panel.get("pendulum") {
+        Some(Variant::Dict(pendulum)) => {
+            let trail = match pendulum.get("trail") {
+                Some(Variant::PackedVector2Array(trail)) => trail
+                    .values
+                    .iter()
+                    .map(|&[arm, club]| vec2(arm, club))
+                    .collect(),
+                _ => return Err(format!("{path}.pendulum.trail: expected vectors").into()),
+            };
+            let mut values = vec![("holding", field(pendulum, "holding"))];
+            for key in PENDULUM_REALS {
+                values.push((key, real(pendulum, key, &path)?.into()));
+            }
+            values.push(("trail", Variant::Array(Array::new(trail))));
+            Variant::Dict(object_dict(values))
+        }
+        _ => Variant::Nil,
+    };
+    Ok(object([
+        ("lanes", Variant::Array(Array::new(lanes))),
+        ("pendulum", pendulum),
+        ("guide", field(panel, "guide")),
+        ("at_usec", integer(panel, "at_usec")?.into()),
+    ]))
+}
+
+const PENDULUM_REALS: [&str; 5] = [
+    "arm_rad",
+    "club_rad",
+    "top_rad",
+    "target_release_rad",
+    "reach_rad",
+];
+
+/// The fields of `reference_panel`, in its order.
+pub(super) fn panel_value(panel: Option<&Panel>) -> Variant {
+    let Some(panel) = panel else {
+        return Variant::Nil;
+    };
+    let lanes = panel
+        .lanes
+        .iter()
+        .map(|lane| {
+            object([
+                ("held", Variant::Bool(lane.held)),
+                ("down_usec", lane.down_usec.into()),
+                ("up_usec", lane.up_usec.into()),
+                (
+                    "target",
+                    lane.target.map_or(Variant::Nil, |target| {
+                        object([
+                            ("from_usec", target.from_usec.into()),
+                            ("to_usec", target.to_usec.into()),
+                            ("at_usec", target.at_usec.into()),
+                        ])
+                    }),
+                ),
+                ("target_on_press", Variant::Bool(lane.target_on_press)),
+                ("checkpoint_id", lane.checkpoint_id.as_str().into()),
+            ])
+        })
+        .collect();
+    let pendulum = panel.pendulum.as_ref().map_or(Variant::Nil, |pendulum| {
+        let reals = [
+            pendulum.arm_rad,
+            pendulum.club_rad,
+            pendulum.top_rad,
+            pendulum.target_release_rad,
+            pendulum.reach_rad,
+        ];
+        let mut values = vec![("holding", Variant::Bool(pendulum.holding))];
+        values.extend(
+            PENDULUM_REALS
+                .into_iter()
+                .zip(reals)
+                .map(|(key, value)| (key, value.into())),
+        );
+        let trail = pendulum
+            .trail
+            .iter()
+            .map(|&[arm, club]| vec2(arm, club))
+            .collect();
+        values.push(("trail", Variant::Array(Array::new(trail))));
+        Variant::Dict(object_dict(values))
+    });
+    object([
+        ("lanes", Variant::Array(Array::new(lanes))),
+        ("pendulum", pendulum),
+        ("guide", Variant::Bool(panel.guide)),
+        ("at_usec", panel.at_usec.into()),
+    ])
 }
 
 pub(super) fn meter_value(meter: Option<&SwingView>) -> Variant {

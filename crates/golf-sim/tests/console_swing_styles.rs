@@ -651,3 +651,64 @@ fn a_record_with_an_unreadable_swing_setup_is_refused() {
     let refusal = HoleRecord::from_bytes(&record.to_bytes().unwrap()).unwrap_err();
     assert!(refusal.to_string().contains("swing setup"), "{refusal}");
 }
+
+#[test]
+fn the_panel_shows_the_style_at_address_and_a_practice_swing_while_stepped_in() {
+    let mut console = playing("rolled_chord", 0);
+    let at_address = console
+        .view(400_000)
+        .stroke
+        .swing_panel
+        .expect("the style's panel");
+    assert_eq!(at_address.note, "Rolled Chord");
+    assert_eq!(at_address.at_usec, -1);
+    assert_eq!(at_address.lanes.len(), 4);
+    assert!(
+        at_address
+            .lanes
+            .iter()
+            .all(|lane| !lane.held && lane.target.is_none())
+    );
+    console
+        .handle(Command::new(500_000, Input::Practice))
+        .unwrap();
+    let stepped = console.view(550_000).stroke.swing_panel.unwrap();
+    assert_eq!(stepped.note, "Practice swing");
+    assert_eq!(stepped.at_usec, 550_000);
+    let (_, over) = swing(&mut console, "rolled_chord", 600_000);
+    let after = console.view(over).stroke.swing_panel.unwrap();
+    assert_eq!(after.note, "Practice swing: no shot");
+    assert!(
+        after
+            .lanes
+            .iter()
+            .any(|lane| lane.target.is_some() && lane.up_usec >= 0),
+        "the practice swing's lifts stand against their windows while the next one stands"
+    );
+
+    let mut meter = playing("rolled_chord", 0);
+    meter
+        .handle(Command::new(
+            300_000,
+            Input::SwingSetup(setup_text("meter", 0)),
+        ))
+        .unwrap();
+    assert_eq!(
+        meter.view(400_000).stroke.swing_panel,
+        None,
+        "the meter has no panel"
+    );
+}
+
+#[test]
+fn a_calibrating_style_counts_its_practice_swings_on_the_panel() {
+    let mut console = playing("weighted_club", 1);
+    console
+        .handle(Command::new(500_000, Input::SwingPress))
+        .unwrap();
+    let panel = console.view(520_000).stroke.swing_panel.unwrap();
+    assert_eq!(panel.note, "Practice swing 2 of 3");
+    assert!(!panel.guide, "the setup's guide is off");
+    let pendulum = panel.pendulum.expect("Weighted Club swings a pendulum");
+    assert!(pendulum.top_rad.is_nan() && pendulum.trail.is_empty());
+}

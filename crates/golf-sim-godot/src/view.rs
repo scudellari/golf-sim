@@ -161,6 +161,34 @@ fn stroke(view: &LoopView) -> VarDictionary {
         "report_final" => view.report_final,
         "practising" => view.practising,
         "demo_line" => view.demo_line.as_str(),
+        "swing_panel" => view.swing_panel.as_ref().map(|panel| fields! {
+            "hint" => panel.hint.as_str(),
+            "note" => panel.note.as_str(),
+            "lanes" => panel.lanes.iter().map(|lane| fields! {
+                "label" => lane.label.as_str(),
+                "held" => lane.held,
+                "down_usec" => lane.down_usec,
+                "up_usec" => lane.up_usec,
+                "target" => lane.target.map(|target| fields! {
+                    "from_usec" => target.from_usec,
+                    "to_usec" => target.to_usec,
+                    "at_usec" => target.at_usec,
+                }.to_variant()),
+                "target_on_press" => lane.target_on_press,
+                "checkpoint_id" => lane.checkpoint_id.as_str(),
+            }.to_variant()).collect::<VarArray>().to_variant(),
+            "pendulum" => panel.pendulum.as_ref().map(|pendulum| fields! {
+                "arm_rad" => pendulum.arm_rad,
+                "club_rad" => pendulum.club_rad,
+                "holding" => pendulum.holding,
+                "top_rad" => pendulum.top_rad,
+                "target_release_rad" => pendulum.target_release_rad,
+                "reach_rad" => pendulum.reach_rad,
+                "trail" => pendulum.trail.iter().map(|&[arm, club]| Vector2::new(arm as f32, club as f32)).collect::<PackedVector2Array>().to_variant(),
+            }.to_variant()),
+            "guide" => panel.guide,
+            "at_usec" => panel.at_usec,
+        }.to_variant()),
     }
 }
 

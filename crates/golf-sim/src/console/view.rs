@@ -10,7 +10,7 @@ use golf_sim_stroke::{
     caddie::{self, CaddieRead, Term},
     results::Preview,
 };
-use golf_sim_swing::session::SwingView;
+use golf_sim_swing::{scheme::panel::Panel, session::SwingView};
 
 pub use super::watch::PlaybackView;
 use super::{
@@ -67,6 +67,9 @@ pub struct LoopView {
     pub footprint: StanceFootprint,
     /// The meter, at address none, and from the swing key until the watch of its stroke ends.
     pub meter: Option<SwingView>,
+    /// A swing style's panel, from address through the swing, and on the range the finished
+    /// swing's timing through the watch. None for the meter until the range's watch.
+    pub swing_panel: Option<Panel>,
     /// On the range, true while every swing is a practice swing.
     pub practising: bool,
     /// While the range's demo player plays at address, which demo and at what speed: "Demo 2 of
@@ -251,6 +254,10 @@ impl StrokeLoop {
             meter: match demo {
                 Some(demo) => demo.meter_at(now_usec),
                 None => self.meter(now_usec),
+            },
+            swing_panel: match demo {
+                Some(demo) => demo.panel_at(now_usec),
+                None => self.swing_panel(now_usec, world),
             },
             practising: self.practising(),
             demo_line: demo.map(LiveDemo::line).unwrap_or_default(),

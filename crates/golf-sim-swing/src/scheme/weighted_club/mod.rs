@@ -37,9 +37,14 @@ use super::{
     checkpoint::{Checkpoint, Window},
     forgiveness::{Forgiveness, Level, soft},
     maxf, minf,
+    panel::{self, Lane, Panel, Target},
     stamp::{Input, Stamp},
     tape::{Calibration, SchemeSpec, Tape, option},
 };
+
+/// The pendulum's trail on the panel: this many samples, this far apart.
+const TRAIL_SAMPLES: i64 = 12;
+const TRAIL_STEP_USEC: i64 = 12_000;
 
 pub const ID: &str = "weighted_club";
 pub const JUDGE_VERSION: &str = "weighted_club/5";
@@ -555,6 +560,13 @@ impl WeightedClub {
 
     fn reach(&self) -> Real {
         self.p.theta_max / m::full_turn_rad()
+    }
+
+    /// The let-go's window once the top is known: from, to and at, on the swing clock.
+    fn release_window(&self) -> [i64; 3] {
+        let at = self.start + self.p.top_usec + self.reference.release_after_top_usec;
+        let edges = release_edges_usec(self.forgiveness.level);
+        [at - edges[0], at + edges[1], at]
     }
 
     /// The target reach: the address swing length.
@@ -1406,20 +1418,100 @@ impl Scheme for WeightedClub {
         Some(self.channels_of(measured, measures, measures.m, &[], &mut unused, channel))
     }
 
+    fn panel_at(&self, usec: i64) -> Panel {
+        let t = usec - self.start;
+        let pressed = self.pressed_at >= 0 && t >= self.pressed_at;
+        let let_go = self.let_go_at >= 0 && t >= self.let_go_at;
+        let top = self.top_usec();
+        let topped = top >= 0 && usec >= top;
+        let hint = if !pressed {
+            "Hold the left button or the hold key, then turn back with the mouse to the mark."
+        } else if !topped {
+            "Turn back to the mark, then unwind."
+        } else if !let_go {
+            "Let go on the way down."
+        } else {
+            ""
+        };
+        let note = if self.practice {
+            format!(
+                "Practice swing {} of {PRACTICE}",
+                self.tape.calibration.swings + 1
+            )
+        } else {
+            String::new()
+        };
+        let lane = Lane {
+            label: self.lanes()[HOLD_LANE as usize].to_owned(),
+            held: pressed && !let_go,
+            down_usec: if pressed {
+                self.start + self.pressed_at
+            } else {
+                -1
+            },
+            up_usec: if let_go {
+                self.start + self.let_go_at
+            } else {
+                -1
+            },
+            target: topped.then(|| {
+                let [from_usec, to_usec, at_usec] = self.release_window();
+                Target {
+                    from_usec,
+                    to_usec,
+                    at_usec,
+                }
+            }),
+            target_on_press: false,
+            checkpoint_id: RELEASE.to_owned(),
+        };
+        let mut pendulum = panel::Pendulum {
+            reach_rad: self.target() * m::full_turn_rad(),
+            holding: lane.held,
+            ..panel::Pendulum::default()
+        };
+        let p = &self.p;
+        if !p.rec_usec.is_empty() {
+            let k = p.row_at(t);
+            pendulum.arm_rad = p.rec_th[k];
+            pendulum.club_rad = p.rec_th[k] + p.rec_be[k];
+            for n in (1..=TRAIL_SAMPLES).rev() {
+                let at = t - n * TRAIL_STEP_USEC;
+                let back = p.row_at(at);
+                if p.rec_usec[back] <= at {
+                    pendulum
+                        .trail
+                        .push([p.rec_th[back], p.rec_th[back] + p.rec_be[back]]);
+                }
+            }
+        }
+        if topped {
+            pendulum.top_rad = p.theta_max;
+            pendulum.target_release_rad =
+                self.reference.release_share(m::reach_step(self.reach())) * p.theta_max;
+        }
+        Panel {
+            hint: hint.to_owned(),
+            note,
+            lanes: vec![lane],
+            pendulum: Some(pendulum),
+            ..Panel::default()
+        }
+    }
+
     fn windows(&self) -> Vec<Window> {
         if !self.is_done() || self.practice {
             return Vec::new();
         }
-        let at = self.start + self.p.top_usec + self.reference.release_after_top_usec;
-        let edges = release_edges_usec(self.forgiveness.level);
+        let [from_usec, to_usec, at_usec] = self.release_window();
         vec![Window {
             checkpoint_id: RELEASE,
             lane: HOLD_LANE,
             row: "",
             edge_up: true,
-            from_usec: at - edges[0],
-            to_usec: at + edges[1],
-            at_usec: at,
+            from_usec,
+            to_usec,
+            at_usec,
             bound: false,
             label: "let go: lag, speed",
         }]

@@ -367,3 +367,39 @@ fn a_calibration_round_trips_through_its_record_form_as_its_tape_stores_it() {
         "every style's demo tape"
     );
 }
+
+/// The panel lights each lane while held, and shows each lift's window once the lift before it is
+/// in: before the hands lift, the face window on the hands lane.
+#[test]
+fn the_panel_follows_the_lifts() {
+    let style = scheme::find(rolled_chord::ID).unwrap();
+    let head = style.head(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        0,
+    );
+    let ideal = style.make(&head).demos(None).remove(0);
+    let s = scheme::replay(&ideal).unwrap();
+    let face = s.windows().into_iter().find(|w| w.label == "face").unwrap();
+    let hands_lift = ideal.stamps.last().unwrap().usec;
+    let at_top = s.panel_at(hands_lift - 1);
+    let lane = &at_top.lanes[HANDS];
+    let target = lane.target.expect("the hands lane shows the face window");
+    assert!(lane.held, "the hands are held before they lift");
+    assert!(
+        (target.from_usec - face.from_usec).abs() <= 1
+            && (target.to_usec - face.to_usec).abs() <= 1
+    );
+    let before = s.panel_at(ideal.stamps[0].usec - 1);
+    assert_eq!(before.hint, s.help());
+    assert_eq!(before.lanes.len(), 4);
+    assert!(
+        before
+            .lanes
+            .iter()
+            .all(|lane| !lane.held && lane.target.is_none())
+    );
+    let done = s.panel_at(s.impact_usec() + 1);
+    assert!(done.hint.is_empty() && done.lanes.iter().all(|lane| lane.up_usec >= 0));
+}
