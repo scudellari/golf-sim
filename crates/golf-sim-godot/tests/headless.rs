@@ -171,6 +171,10 @@ fn a_headless_godot_plays_hole_one_to_the_cup() {
         "a dictionary that is not a tape is refused"
     );
     assert_eq!(scheme["replays"], true, "its record replays");
+    assert_eq!(
+        scheme["partial_slower"], true,
+        "a tape planned at a partial swing length plays that length"
+    );
     assert!(number("record_bytes") > 0.0, "the record holds the strokes");
     assert_eq!(
         number("resumed_strokes"),

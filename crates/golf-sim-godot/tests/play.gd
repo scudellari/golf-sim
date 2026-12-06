@@ -151,7 +151,8 @@ func _doubles(shot: Dictionary) -> Dictionary:
 
 
 ## A scheme stroke from the first address with the first tape the reference played on this hole,
-## a tape that is not one refused, and the record replayed.
+## a tape that is not one refused, the record replayed, and the same tape planned at a partial
+## swing length launched slower.
 func _scheme(course: GolfCourse, profile: Dictionary) -> Dictionary:
 	var path := OS.get_cmdline_user_args()[0].path_join("../../records/scheme_holes/fixture.bin")
 	var fixture: Dictionary = bytes_to_var(FileAccess.get_file_as_bytes(path).slice(12))
@@ -163,8 +164,15 @@ func _scheme(course: GolfCourse, profile: Dictionary) -> Dictionary:
 	var refused := session.stroke_scheme(t, entry["club_id"], entry["aim"], {"format": "none"}, null)
 	var played := session.stroke_scheme(t, entry["club_id"], entry["aim"], tape, entry["swing"].get("guide"))
 	var resumed := GolfSession.resume(course, session.record(), 0, profile, 0)
+	var full: Vector3 = session.last_result()["launch"]["velocity"]
+	var partial: Dictionary = tape.duplicate(true)
+	partial["spec"]["swing_length"] = 0.6
+	var short := GolfSession.open_hole(course, 1, "middle", null, 1, profile, 0)
+	short.stroke_scheme(t, entry["club_id"], entry["aim"], partial, entry["swing"].get("guide"))
+	var shorter: Vector3 = short.last_result()["launch"]["velocity"]
 	session.advance(t + 60_000_000)
 	return {
+		"partial_slower": shorter.length() < 0.9 * full.length(),
 		"kinds": played.map(func(event: Dictionary) -> int: return event["kind"]),
 		"strokes": session.view(t + 60_000_000)["hole"]["strokes"],
 		"refused": refused[0]["text"] if refused.size() == 1 else "",

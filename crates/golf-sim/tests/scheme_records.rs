@@ -414,3 +414,49 @@ fn a_stroke_with_an_execution_and_a_scheme_swing_is_refused() {
     let error = Hole::resume(course, &mixed).err().unwrap();
     assert!(error.to_string().contains("execution"), "{error}");
 }
+
+/// A partial Rolled Chord tape plays its planned swing length at the console, as it does through
+/// `Hole::act` with the address at that length: its power channel takes the address's length.
+#[test]
+fn a_partial_scheme_tape_plays_its_planned_length_at_the_console() {
+    let (club, aim, swing) = first_stroke();
+    assert!(
+        swing.tape.scheme.starts_with("rolled_chord"),
+        "{}",
+        swing.tape.scheme
+    );
+    let mut tape = swing.tape.clone();
+    tape.spec.swing_length = 0.6;
+    let partial = SchemeSwing::from_tape(&tape, None).unwrap();
+    assert!(
+        partial.channels.power.is_nan(),
+        "Rolled Chord's power is the address's length"
+    );
+
+    let course = course();
+    let setup = HoleSetup::standard(&course, 1, Seed(1));
+    let profile = Profile {
+        settings: setup.settings,
+        ..Profile::default()
+    };
+    let mut console = Console::new(Hole::start(course.clone(), setup).unwrap(), profile);
+    let mut hole = console.hole().clone();
+    let now = partial.tape.start_usec;
+    console.advance(now).unwrap();
+    console
+        .stroke_scheme(now, club, aim, partial.clone())
+        .unwrap();
+    let at_console = console.last_result().unwrap().playback.launch.unwrap();
+
+    let mut choice = StrokeChoice::stock(club, Vec3::ZERO)
+        .with_aim_direction(aim)
+        .with_scheme(partial);
+    choice.address.swing_length = 0.6;
+    let step = hole.act(Action::Stroke(choice)).unwrap();
+    let through_hole = step.stroke.unwrap().playback.launch.unwrap();
+    assert_eq!(
+        at_console, through_hole,
+        "the console plays the tape at its planned length: {:?} against {:?}",
+        at_console.velocity, through_hole.velocity
+    );
+}
