@@ -68,6 +68,7 @@ fn close(a: Real, b: Real) -> bool {
 fn a_hole_played_in_each_style_from_its_stamps_gives_the_references_entries() {
     let cases = cases();
     assert_eq!(cases.len(), 6);
+    let mut sloped = 0;
     for case in cases {
         let id = get(&case, "id").as_str().unwrap().to_owned();
         let input = get(&case, "input").as_dict().unwrap();
@@ -76,6 +77,9 @@ fn a_hole_played_in_each_style_from_its_stamps_gives_the_references_entries() {
         let Variant::Array(timeline) = get(input, "timeline") else {
             panic!("{id}: expected a timeline");
         };
+        // The hole before each stroke, to build the stroke's spec through the public call.
+        let mut before = console.hole().clone();
+        let mut specs = 0;
         for item in &timeline.items {
             let item = item.as_dict().unwrap();
             if let Some(Variant::Dict(command)) = item.get("command") {
@@ -88,7 +92,32 @@ fn a_hole_played_in_each_style_from_its_stamps_gives_the_references_entries() {
                     .advance(int(get(item, "advance_usec")))
                     .unwrap_or_else(|e| panic!("{id}: {e:?}"));
             }
+            let strokes: Vec<_> = console
+                .hole()
+                .record()
+                .entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::Stroke(stroke) => Some(&stroke.facts),
+                    Entry::Decision(_) => None,
+                })
+                .collect();
+            if strokes.len() > specs {
+                let facts = strokes[specs];
+                let Played::Scheme(swing) = &facts.played else {
+                    panic!("{id}: expected a scheme stroke");
+                };
+                let spec = before.scheme_spec(facts.club_id, &facts.address, facts.aim);
+                assert_eq!(
+                    spec, swing.tape.spec,
+                    "{id}[{specs}]: Hole::scheme_spec builds the console's spec"
+                );
+                specs += 1;
+                sloped += usize::from(spec.tilt_rad != 0.0);
+                before = console.hole().clone();
+            }
         }
+        assert!(specs > 0, "{id}: a stroke's spec was built");
         let Variant::PackedByteArray(bytes) = get(output, "record") else {
             panic!("{id}: expected a record");
         };
@@ -155,6 +184,7 @@ fn a_hole_played_in_each_style_from_its_stamps_gives_the_references_entries() {
         let resumed = Hole::resume(course, &bytes).unwrap_or_else(|e| panic!("{id}: {e}"));
         assert_eq!(resumed.record().to_bytes().unwrap(), bytes, "{id}: replays");
     }
+    assert!(sloped > 0, "a stroke's spec on a sloped lie");
 }
 
 fn setup_text(style: &str, swings: i64) -> String {

@@ -19,6 +19,7 @@ use golf_sim_rules::{
 };
 use golf_sim_stroke::{
     address::{Address, Setting},
+    channels,
     delivery::DeliveryInput,
     played::{Played, SchemeSwing},
     results::{DropResult, StrokeOutcome, StrokeResult},
@@ -27,6 +28,7 @@ use golf_sim_stroke::{
 use golf_sim_swing::{
     execution::Execution,
     hands::{Profile, Swing},
+    scheme::tape::SchemeSpec,
     session::SwingSession,
     spec::SwingSpec,
 };
@@ -163,6 +165,16 @@ impl Hole {
             swing,
             address_usec: Some(address_usec),
         })))
+    }
+
+    /// The spec a scheme style judges a stroke of `club` from `address` against, aimed along
+    /// `aim`, a horizontal direction: the stance on this lie, its slope included, as the console
+    /// builds it. A host judges its tape against this spec, then plays the swing through
+    /// [`Hole::act`].
+    pub fn scheme_spec(&self, club: ClubId, address: &Address, aim: Vec3) -> SchemeSpec {
+        let flagstick_in = self.ball_lie.surface != golf_sim_base::Surface::Green;
+        let input = self.address_input(club, &address.clone().fit(club), aim, flagstick_in);
+        channels::spec(&input.delivery)
     }
 
     /// The stroke input of a setup at address: what the console judges a person's presses
